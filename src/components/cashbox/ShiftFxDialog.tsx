@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2 } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { getEnabledCurrencies, toUsd, fromUsd, round8 } from '@/lib/money-engine';
@@ -57,25 +56,17 @@ export function ShiftFxDialog({ open, onOpenChange, shiftId, onDone }: { open: b
         <DialogBody className="space-y-4">
           <div className="text-xs text-muted-foreground">يخرج المبلغ الأول من الصندوق ويدخل المبلغ الثاني بعملة أخرى. عدّل المبلغ الثاني إن اختلف سعر الصرف الفعلي.</div>
           <div className="flex items-center gap-2">
-            <Select value={from} onValueChange={v => { setFrom(v); suggest(fromAmt, v, to); }}>
-              <SelectTrigger className="min-h-11 sm:min-h-10 w-28 shrink-0 rounded-[14px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-h-[min(20rem,60dvh)] overflow-y-auto">
-                {currencies.map(c => <SelectItem key={c.code} value={c.code}>{c.code}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <select className="min-h-11 sm:min-h-10 w-28 shrink-0 rounded-[14px] border border-input bg-background px-2 text-sm"
+              value={from} onChange={e => { const v = e.target.value; setFrom(v); suggest(fromAmt, v, to); }}>
+              {currencies.map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
+            </select>
             <Input dir="ltr" className="tabular-nums" type="number" inputMode="decimal" placeholder="المبلغ الخارج" value={fromAmt} onChange={e => { setFromAmt(e.target.value); suggest(e.target.value, from, to); }} />
           </div>
           <div className="flex items-center gap-2">
-            <Select value={to} onValueChange={v => { setTo(v); suggest(fromAmt, from, v); }}>
-              <SelectTrigger className="min-h-11 sm:min-h-10 w-28 shrink-0 rounded-[14px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-h-[min(20rem,60dvh)] overflow-y-auto">
-                {currencies.map(c => <SelectItem key={c.code} value={c.code}>{c.code}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <select className="min-h-11 sm:min-h-10 w-28 shrink-0 rounded-[14px] border border-input bg-background px-2 text-sm"
+              value={to} onChange={e => { const v = e.target.value; setTo(v); suggest(fromAmt, from, v); }}>
+              {currencies.map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
+            </select>
             <Input dir="ltr" className="tabular-nums" type="number" inputMode="decimal" placeholder="المبلغ الداخل" value={toAmt} onChange={e => setToAmt(e.target.value)} />
           </div>
         </DialogBody>

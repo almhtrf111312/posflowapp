@@ -208,6 +208,12 @@ export const runDailyLocalBackupOnOpen = async (): Promise<boolean> => {
     const config = loadBackupConfig();
     if (!config.enabled || !config.autoLocalStorage) return false;
 
+    // Signed out (login screen): nothing to back up yet, and the backup would fail with «يجب تسجيل الدخول أولاً»
+    // (round-3 logcat). It runs on the next app open after signing in.
+    const { supabase } = await import('@/integrations/supabase/client');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return false;
+
     const today = formatLocalDay(new Date());
     try {
       if (localStorage.getItem(DAILY_BACKUP_DAY_KEY) === today) return false;

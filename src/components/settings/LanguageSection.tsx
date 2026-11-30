@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useLanguage } from '@/hooks/language-context';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Globe, Check, Save } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
@@ -44,29 +43,18 @@ export function LanguageSection() {
           <Globe className="w-4 h-4 text-muted-foreground" />
           <span className="text-sm font-medium">{t('settings.language')}</span>
         </div>
-        <Select value={pendingLanguage || 'ar'} onValueChange={handleLanguageSelect}>
-          <SelectTrigger className="w-40 min-h-9">
-            <SelectValue placeholder={selectedLanguage?.nativeName || 'العربية'}>
-              <span className="text-sm font-medium">{selectedLanguage?.nativeName || 'العربية'}</span>
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent 
-            side="bottom" 
-            align="start"
-            className="max-h-80 overflow-y-auto z-50"
-            position="popper"
-            sideOffset={4}
-          >
-            {languages.map((lang) => (
-              <SelectItem key={lang.code} value={lang.code} className="py-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{lang.nativeName}</span>
-                  <span className="text-muted-foreground text-xs">({lang.name})</span>
-                </div>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {/* Native <select>: the Radix dropdown did not take the choice on the Android device (round-3 test), like the
+            other dropdowns that failed there; native selects (e.g. the drawer deposit currency) worked. */}
+        <select
+          className="w-40 min-h-9 rounded-md border border-input bg-background px-2 text-sm font-medium"
+          value={pendingLanguage || 'ar'}
+          onChange={e => handleLanguageSelect(e.target.value)}
+          aria-label={t('settings.language')}
+        >
+          {languages.map((lang) => (
+            <option key={lang.code} value={lang.code}>{lang.nativeName} ({lang.name})</option>
+          ))}
+        </select>
       </div>
 
       {hasChanges && (

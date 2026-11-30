@@ -108,6 +108,9 @@ const saveExcelNative = async (wb: ExcelJS.Workbook, fileName: string): Promise<
       dialogTitle: 'حفظ ملف Excel',
     });
   } catch (error) {
+    // Closing the Android share sheet without choosing an app rejects with "Share canceled": the file was created, so this
+    // is not an export failure (round-3 test showed «فشل في تصدير التقرير» for it).
+    if (/cancel/i.test(String((error as { message?: unknown })?.message ?? error))) return;
     console.error('Error saving Excel on native:', error);
     throw error;
   }

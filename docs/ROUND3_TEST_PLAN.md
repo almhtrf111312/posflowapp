@@ -134,7 +134,7 @@ For each report × currency × period write in `reports.csv`:
 
 For every report and screen that has «تصدير» / «مشاركة» / PDF / Excel / صورة / طباعة (also: invoices list, single invoice,
 debt statement, customer statement, shift details, general drawer details, products list, backup file):
-1. Export it. Pull the file: `adb shell ls -t /sdcard/Download /sdcard/Documents "/sdcard/Documents/PosFlow App"`, then `adb pull`.
+1. Export it. The Android share sheet opens: choose «Files»/«الملفات» → save to Downloads (closing the sheet without choosing is not an error any more). Pull the file: `adb shell ls -t /sdcard/Download /sdcard/Documents "/sdcard/Documents/PosFlow App"`, then `adb pull`.
 2. Open it on the computer (PDF reader, Excel/LibreOffice, image viewer) and check:
    - **Numbers:** every total equals the screen it came from and your ledger; decimals correct (2 for USD, 0 for SYP if the app
      uses 0); thousands separators; no `NaN`, `undefined`, `Infinity`, `0.30000000004`.

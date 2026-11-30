@@ -325,7 +325,11 @@ export default function Expenses() {
       setStats(statsData);
       setShowAddDialog(false);
       resetForm();
-      toast.success(t('expenses.expenseAdded'));
+      toast.success(t('expenses.expenseAdded'), {
+        description: expenseShiftId && expenseShiftId === getCachedGeneralDrawerId()
+          ? (isRTL ? 'دُفع من الصندوق العام' : 'Paid from the general drawer')
+          : expenseShiftId ? (isRTL ? 'دُفع من الوردية المفتوحة' : 'Paid from the open shift') : undefined,
+      });
       import('@/lib/activity-log').then(({ logActivity }) => logActivity('expense_added', `إضافة مصروف (${formData.type}): ${amountUSD}`, { id: created.id, amount: amountUSD, type: formData.type }));
     } catch (err) {
       // رفض الخادم (مثل فترة مغلقة) يُعرض برسالته الحقيقية بدل نجاح وهمي
@@ -984,13 +988,17 @@ export default function Expenses() {
             {canChooseExpenseSource && (
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold block text-muted-foreground">{isRTL ? 'يُدفع من' : 'Paid from'}</label>
-                <Select value={expenseSource} onValueChange={(v) => setExpenseSource(v as 'shift' | 'general')}>
-                  <SelectTrigger className="min-h-11 sm:min-h-10 rounded-[14px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="shift">{isRTL ? 'الوردية المفتوحة' : 'The open shift'}</SelectItem>
-                    <SelectItem value="general">{isRTL ? 'الصندوق العام' : 'The general drawer'}</SelectItem>
-                  </SelectContent>
-                </Select>
+                {/* Two buttons instead of a dropdown: the choice is visible and one tap sets it (round-3 test: the
+                    dropdown choice did not reach the saved expense on the device). */}
+                <div className="grid grid-cols-2 gap-2" role="radiogroup">
+                  {([['shift', isRTL ? 'الوردية المفتوحة' : 'The open shift'], ['general', isRTL ? 'الصندوق العام' : 'The general drawer']] as const).map(([value, label]) => (
+                    <Button key={value} type="button" role="radio" aria-checked={expenseSource === value}
+                      variant={expenseSource === value ? 'default' : 'outline'} className="min-h-11 sm:min-h-10 rounded-[14px]"
+                      onClick={() => setExpenseSource(value)}>
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </div>
             )}
 

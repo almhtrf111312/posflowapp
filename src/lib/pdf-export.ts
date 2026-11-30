@@ -128,6 +128,9 @@ const savePDFNative = async (doc: jsPDF, fileName: string): Promise<void> => {
       dialogTitle: 'حفظ ملف PDF',
     });
   } catch (error) {
+    // Closing the Android share sheet without choosing an app rejects with "Share canceled": the file was created, so this
+    // is not an export failure (round-3 test showed «فشل في تصدير التقرير» for it).
+    if (/cancel/i.test(String((error as { message?: unknown })?.message ?? error))) return;
     console.error('Error saving PDF on native:', error);
     throw error;
   }

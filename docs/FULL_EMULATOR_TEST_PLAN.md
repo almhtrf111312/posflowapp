@@ -119,6 +119,7 @@
 |---|---|---|
 | EX-1 | Expense 15 USD from the general drawer (no shift) | Drawer −15 |
 | EX-2 | Owner with shift: expense 5 USD «يُدفع من» = the shift | Shift −5, general unchanged |
+| EX-2b | Owner WITH an open own shift: expense 8 USD, «يُدفع من» = «الصندوق العام» (screenshot the chooser before saving) | General drawer −8, the shift unchanged |
 | EX-3 | Expense in TRY 50 | TRY line −50 |
 | EX-4 | Delete EX-3 | TRY line restored; history kept (not silently vanished in reports) |
 | EX-5 | Expense with 0 or negative amount | Refused |

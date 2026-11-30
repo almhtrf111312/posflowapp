@@ -1,0 +1,116 @@
+# PosFlow — Final round 2: full data, many currencies, every report
+
+> **For the testing agent (Antigravity).** Report in Arabic; keep IDs, numbers and labels as they are.
+> This round runs ONE long scenario: reset once, fill the store with realistic data in several currencies, change rates
+> in the middle, then read EVERY report in several currencies, periods and filters and check it against your own ledger.
+> All tests of `docs/FULL_EMULATOR_TEST_PLAN.md` are part of this round (§4 below says which ones). Owner TEST accounts only.
+
+---
+
+## 0. Proof rules (the last two rounds failed on these — they are mandatory)
+
+1. **Proof of save.** After every «حفظ» / «تأكيد» / «تصفير»: close the screen, reopen it and screenshot the saved value.
+   For user permissions: close the dialog, reopen it, screenshot the switches. No reopened proof = the step did not happen.
+2. **Proof of choice.** Before confirming any chooser (currency, «يُدفع من», period, cashier, payment method), screenshot
+   the control showing the chosen value. If an Android picker does not take the tap, use `adb shell input` coordinates or
+   keyboard navigation — never report a result for a choice that was not proven.
+3. **Proof of reset.** After §1 reset: «الورديات» must show the general drawer at 0 and «الفواتير» empty. If not, STOP
+   and report — every later number depends on it.
+4. **Field order.** In multi-currency count/close dialogs, screenshot the filled fields before confirming and check each
+   amount is in the right currency row (last round 300 and 35 were swapped between USD and TRY).
+5. **Toasts:** `adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml` right after the tap, then search the
+   XML for the text. Write the exact text found, or «لم تُلتقط».
+6. Device time for every money operation; `ledger.csv` row for every money operation (columns of the previous plan, plus
+   `currency_units` and `rate_used`).
+7. Fuzz/monkey only as cashier B. Never touch the database or code.
+
+---
+
+## 1. Reset (once, only here)
+
+| ID | Step | Expected |
+|---|---|---|
+| Z1 | Owner → «الإعدادات» → «تصفير جميع البيانات» → password → wait for the countdown → confirm | Success message (screenshot) |
+| Z2 | Kill + reopen the app. «الورديات», «الفواتير», «العملاء», sync log | Drawer 0, lists empty, sync log empty of failures |
+| Z3 | Write the time. If Z2 fails, stop (rule 3) | — |
+
+## 2. Currencies (many, and changing)
+
+| ID | Step | Expected |
+|---|---|---|
+| C1 | Enable **TRY = 10**, **EUR = 0.9**, **SYP = 13000**, **SAR = 3.75** (or the nearest available four). Reopen settings, screenshot | All saved |
+| C2 | Choose a non-USD display/POS currency (TRY), then EUR, then SYP; open POS, invoices, customers, reports each time | Base amounts shown with the right symbol or converted, never a USD number with another symbol |
+| C3 | Large numbers: SYP prices give totals in millions | No overflow, no scientific notation, separators correct |
+| C4 | **Mid-test rate change** (do it after §3 day 1): TRY 10 → 12, EUR 0.9 → 0.95 | Old invoices keep their original rate (snapshot); new ones use the new rate |
+| C5 | Disable SAR after it was used in a sale | Old SAR invoices still display; SAR not offered for new sales |
+| C6 | Switch report currency USD → TRY → EUR → SYP on the same report | Values = USD × the current rate of that currency; labels change |
+
+## 3. Fill the store (realistic data so every report has rows)
+
+Create at least: 15 products in 4 categories (2 multi-unit, 2 with serial/barcode, 2 low stock, 1 zero stock), 8 customers,
+3 suppliers, both cashiers active. Then run three "days" (if you cannot change the date, run three blocks and use the time
+filters; write which).
+
+**Each block, do ALL of the following, spread across USD, TRY, EUR, SYP, SAR and mixed payments:**
+- 15 cash sales (owner without shift → general drawer; cashier A in his shift; cashier B without shift).
+- 5 digital (card/transfer) sales; 5 credit sales (full and partial) to different customers.
+- 3 refunds (full, partial, of a credit invoice) and 1 refund in a non-USD currency.
+- 4 debt payments in different currencies; 1 debt write-off; 1 standalone cash debt.
+- 4 expenses (2 from the general drawer, 1 from a shift, 1 in a non-USD currency); 1 recurring expense paid automatically.
+- 2 purchase invoices (one paid in TRY), 1 supplier payment, 1 supplier return.
+- 1 stock count with a difference; 1 damaged item if the feature exists.
+- 1 currency exchange inside a shift (`تحويل عملة`), 1 general drawer count with a shortage, 1 deposit in EUR.
+- Shift closes: one exact, one with surplus, one with shortage (decide it on the next start: once «قبول», once the other option).
+- Discounts: 1 percent, 1 fixed, 1 on a single item.
+
+Record every operation in `ledger.csv`.
+
+## 4. Re-run the earlier plan
+
+Run every ID of `docs/FULL_EMULATOR_TEST_PLAN.md` §2 to §16 that was **not** ✅ in `REPORT_FINAL.md`, with the proof rules
+above. Mandatory again: X8, X10a, X10b, X13, W5, W7, EX-2b, R1–R3, E2, I3, M-1..M-4 (second emulator: create a second AVD
+with less RAM, 2 GB), F-6, F-7, PU-1..PU-6, PR-1..PR-8, RF-2..RF-7, DB-2..DB-6, O-1, O-3..O-5, UI-1, UI-3..UI-7, PT-1, BK-3, BK-4.
+
+**X13-bis (adoption):** owner opens a shift, sells 50 TRY, makes `تحويل عملة` 10 USD → 100 TRY. Then «الإعدادات» →
+data management → **clear local data only** if it exists — otherwise log in to the same owner account on the second
+emulator. Open «الورديات» there. Expected: the open shift shows the TRY line (50 + 100 TRY) and the USD line correctly.
+Write exactly what each currency line shows.
+
+## 5. Read EVERY report
+
+Open «التقارير». For **each** report below, read it in: currencies **USD, TRY, EUR** (and SYP once), periods **اليوم,
+الأسبوع, الشهر, مخصص (block 1 only), الكل**, and every extra filter it has (الكاشير, طريقة الدفع, الحالة, المنتج, المورد).
+Export/share once per report if a button exists (PDF/Excel/image) and open the file.
+
+Reports: «الأرباح والخسائر», «ملخص المبيعات اليومية», «المبيعات حسب وسيلة الدفع», «المرتجعات والخصومات», «مقارنة الفترات»,
+«التدفق النقدي», «أعمار ديون العملاء», «الديون والبيع المؤجل», «سجل الديون المشطوبة», «ذمم ومستحقات الموردين»,
+«فواتير المشتريات», «المخزون وقيمته», «حركة منتج», «الجرد وفروقات المخزون», «الأكثر مبيعاً», «ربحية المنتجات»,
+«المخزون الراكد وبطيء الحركة», «الإغلاق اليومي», «إقفال الفترة», «أداء الكاشير», «إقرار وملخص الضرائب», «الميزانية العمومية»,
+«ميزان المراجعة», the smart and the professional display modes («الواجهة الذكية» / «الواجهة الاحترافية»), and any report
+in the list not named here. A report showing «قريباً» or «يتطلب بيانات إضافية»: write it, screenshot, move on.
+
+For each report × currency × period write in `reports.csv`:
+`report,currency,period,filter,key_numbers_on_screen,expected_from_ledger,match(✅/❌),screenshot`
+
+**Cross-checks that must hold (write both numbers):**
+1. Sales (P&L) = sum of sales in ledger − refunds, same period.
+2. Sales by payment method: cash + digital + credit = total sales.
+3. Cash flow / daily closing: cash in − cash out = change of (general drawer + all shifts).
+4. Debts aging total = debts report total = sum of customer balances on «العملاء».
+5. Supplier payables = purchases − supplier payments − returns.
+6. Inventory value = Σ stock × average cost (pick 3 products and compute by hand).
+7. Top products / product profitability: quantities match the invoices.
+8. Cashier performance: each cashier's sales = his invoices.
+9. Same report in TRY = USD value × the rate in force (and old periods: check what rate the report uses — write it).
+10. Period «الكل» ≥ «الشهر» ≥ «الأسبوع» ≥ «اليوم» for every total.
+11. Trial balance: debits = credits (if the report exists).
+
+## 6. Final report
+
+`REPORT_ROUND2.md` + `shots/` + `ledger.csv` + `reports.csv` + `fuzz*.txt`:
+1. Build, reset proof, currencies used and rate changes with times.
+2. Results table of every ID: `✅ / ❌ / لم يُختبر / لم تُلتقط` with the proof screenshot (rule 1–2).
+3. Reports table summary: how many report×currency×period readings, how many matched.
+4. A written **reading of the reports** (in Arabic, for the owner): what the store earned, cost, owes and is owed in each
+   currency and period, which products/cashiers stand out, and anything that looks inconsistent.
+5. Every ❌ with exact steps, message and screenshots. 6. Not tested and why.

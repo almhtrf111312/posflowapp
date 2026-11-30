@@ -143,7 +143,7 @@ debt statement, customer statement, shift details, general drawer details, produ
    - **Language:** Arabic text readable and in the right direction (RTL), letters joined (not isolated ﻡ ﺭ ﺡ), no `???`, no
      boxes, no mojibake (`Ø§Ù`), no raw keys like `reports.totalSales`. Numbers in Western digits as the app shows them.
    - **Content:** store name, date range and currency written on the file; columns not cut; every row present (count them).
-3. Repeat one export in English and one in Turkish (after switching the app language) and check the same.
+3. Repeat one export in English (after switching the app language) and check the same. The app has only Arabic and English.
 Write `exports.csv`: `source,format,currency,period,file_name,numbers_match,language_ok,issues`.
 
 ## 5-B. Logs — read them
@@ -157,9 +157,10 @@ Write `exports.csv`: `source,format,currency,period,file_name,numbers_match,lang
 
 ## 5-C. Language and numbers on screen
 
-1. Switch the app language AR → EN → TR (and FA/KU if offered) by real taps; on each: POS, invoices, one report, shifts,
-   settings. Check: no raw keys, no mixed languages in one label, RTL only for AR/FA/KU, numbers formatted the same way.
-2. One invoice printed/shared in each language: labels translated, amounts identical.
+1. Switch the app language AR → EN → AR by real taps (only these two languages exist); on each: POS, invoices, one report,
+   shifts, settings. Check: no raw keys, no mixed languages in one label, RTL only in AR, numbers formatted the same way.
+   Spend the saved time on currencies (§2, §3, C1–C6): every operation type in every enabled currency.
+2. One invoice printed/shared in Arabic and in English: labels translated, amounts identical.
 3. Long numbers: an SYP invoice of several million; a report total over 1,000,000 — no overflow or cut digits on screen and in files.
 
 ## 6. Final report

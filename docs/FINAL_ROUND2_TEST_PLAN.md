@@ -30,7 +30,7 @@
 
 | ID | Step | Expected |
 |---|---|---|
-| Z1 | Owner → «الإعدادات» → «تصفير جميع البيانات» → password → wait for the countdown → confirm | Success message (screenshot) |
+| Z1 | `git pull` and rebuild first (the reset fix is in `main`). Owner → «الإعدادات» → «تصفير جميع البيانات» → password → wait for the countdown → final button. If the Android folder picker opens, choose `Documents/PosFlow App` and tap «استخدام هذا المجلد» / «السماح». Dump the UI (rule 5) right after | Success message; if it fails, the exact error toast text (an error is now always shown) |
 | Z2 | Kill + reopen the app. «الورديات», «الفواتير», «العملاء», sync log | Drawer 0, lists empty, sync log empty of failures |
 | Z3 | Write the time. If Z2 fails, stop (rule 3) | — |
 

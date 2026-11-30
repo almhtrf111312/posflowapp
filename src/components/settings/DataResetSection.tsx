@@ -25,7 +25,7 @@ import { useLanguage } from '@/hooks/language-context';
 // KD-08: the owner waits this long after entering the password before the final button is enabled
 const RESET_COUNTDOWN_SECONDS = 10;
 
-export default function DataResetSection({ askFolderAccess }: { askFolderAccess: () => Promise<boolean> }) {
+export default function DataResetSection() {
   const { language } = useLanguage();
   const { user } = useAuth();
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
@@ -91,6 +91,12 @@ export default function DataResetSection({ askFolderAccess }: { askFolderAccess:
     }
   };
 
+  // A failure is shown in the dialog AND as a toast, so it is never silent if the dialog is no longer on screen.
+  const fail = (message: string) => {
+    setError(message);
+    toast.error(message);
+  };
+
   const handleExecuteReset = async () => {
     if (isLocalDataMode()) {
       setError(t('settings.resetNeedsOnline', language));
@@ -104,8 +110,10 @@ export default function DataResetSection({ askFolderAccess }: { askFolderAccess:
       // 1. Save a backup on this device right before the wipe. If it cannot be saved, nothing is deleted.
       const { buildFullBackup, backupFileName } = await import('@/lib/full-backup');
       const { downloadFile, prepareBackupFolder, usesAndroidBackupFolder, saveAndroidBackup } = await import('@/lib/file-download');
-      if (!(await prepareBackupFolder(askFolderAccess))) {
-        setError(t('settings.resetBackupFailed', language));
+      // The owner already confirmed the reset (password + countdown): go straight to the system folder picker instead of a
+      // second consent dialog stacked on this one (round-2 test: the reset dialog closed and nothing was deleted).
+      if (!(await prepareBackupFolder(async () => true))) {
+        fail(t('settings.resetBackupFailed', language));
         return;
       }
       const backup = await buildFullBackup();
@@ -115,14 +123,14 @@ export default function DataResetSection({ askFolderAccess }: { askFolderAccess:
         ? await saveAndroidBackup(filename, content)
         : await downloadFile({ filename, content, mimeType: 'application/json' });
       if (!saved.success) {
-        setError(t('settings.resetBackupFailed', language));
+        fail(t('settings.resetBackupFailed', language));
         return;
       }
 
       // 2. Cloud first (server confirms), then this device
       const success = await clearAllDataCompletely();
       if (!success) {
-        setError(t('settings.resetDataFailed', language));
+        fail(t('settings.resetDataFailed', language));
         return;
       }
 
@@ -137,7 +145,7 @@ export default function DataResetSection({ askFolderAccess }: { askFolderAccess:
       }, 1200);
     } catch (err) {
       console.error('Reset error:', err);
-      setError(t('settings.resetDataFailed', language));
+      fail(t('settings.resetDataFailed', language));
     } finally {
       setIsVerifying(false);
     }

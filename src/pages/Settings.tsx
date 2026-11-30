@@ -2306,7 +2306,7 @@ export default function Settings() {
         return <Partners />;
 
       case 'reset':
-        return <DataResetSection askFolderAccess={askFolderAccess} />;
+        return <DataResetSection />;
 
       case 'about': {
         // Read version injected at build time by vite.config.ts from version.json

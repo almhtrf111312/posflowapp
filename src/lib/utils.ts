@@ -62,7 +62,9 @@ export function formatNumber(num: number, decimals: number = 3): string {
 export function formatCurrency(amount: number, symbol?: string, decimals: number = 2, currencyCode?: string, currencyName?: string): string {
   let effectiveSymbol = symbol;
   if (!effectiveSymbol) {
-    effectiveSymbol = getActiveStoreCurrency().symbol;
+    // No symbol = a base (USD) amount, or an amount in currencyCode. The active POS currency's symbol was used here
+    // before, so USD values showed as «10.5 ₺» without conversion when the active currency was TRY (X8/X9).
+    effectiveSymbol = currencyCode ? getCurrencySymbolByCode(currencyCode) : getCurrencyDef('USD').symbol;
   }
   const code = currencyCode ? normalizeCurrencyCode(currencyCode) : undefined;
   const definition = code ? getCurrencyDef(code) : undefined;

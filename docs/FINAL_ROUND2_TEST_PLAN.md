@@ -9,6 +9,15 @@
 
 ## 0. Proof rules (the last two rounds failed on these — they are mandatory)
 
+0. **REAL INPUT ONLY — the most important rule.** Never change a value with JavaScript / DevTools / CDP `Runtime.evaluate`
+   (setting `.value`, `.checked`, dispatching synthetic events, "select:TRY"). The app is React: such changes only alter the
+   screen, the app state stays the same, and nothing is saved. Round 2 proved it: the database still has TRY = 10 (not 12),
+   no EUR/SAR at all, SYP = 14500, and cashier A's permissions unchanged since 00:04 — although the report showed them as
+   changed. Use only `adb shell input tap X Y`, `adb shell input text`, `adb shell input keyevent`, or CDP
+   `Input.dispatchTouchEvent` / `Input.insertText`. JavaScript may be used ONLY to READ the screen.
+   **Persisted proof:** after changing a setting, kill and reopen the app (`am force-stop`) and screenshot it again. A value
+   that does not survive the restart was not saved.
+
 1. **Proof of save.** After every «حفظ» / «تأكيد» / «تصفير»: close the screen, reopen it and screenshot the saved value.
    For user permissions: close the dialog, reopen it, screenshot the switches. No reopened proof = the step did not happen.
 2. **Proof of choice.** Before confirming any chooser (currency, «يُدفع من», period, cashier, payment method), screenshot

@@ -340,7 +340,10 @@ export default function Expenses() {
     }
   };
 
+  const recurringSavingRef = useRef(false);
   const handleAddRecurringExpense = async () => {
+    // Double tap on «حفظ» created the same fixed expense twice (round-5 test: two rows 1 s apart).
+    if (recurringSavingRef.current) return;
     if (!recurringForm.name || recurringForm.amount <= 0) {
       toast.error(t('expenses.fillAllFields'));
       return;
@@ -357,6 +360,7 @@ export default function Expenses() {
       ? `${recurringForm.notes}${currencySuffix}`
       : (currencySuffix.trim() || undefined);
 
+    recurringSavingRef.current = true;
     try {
       const newExpense = await addRecurringExpenseCloud({
         name: recurringForm.name,
@@ -419,6 +423,8 @@ export default function Expenses() {
     } catch (err) {
       console.error('[Expenses] Error adding recurring expense:', err);
       toast.error(t('expenses.addRecurringError') || 'فشل في إضافة المصروف الثابت');
+    } finally {
+      recurringSavingRef.current = false;
     }
   };
 

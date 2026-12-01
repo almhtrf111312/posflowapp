@@ -18,7 +18,7 @@ import { reportSecurityTamper } from '@/lib/security-tamper';
  * المفتاح العام لتوقيع الحزم (Ed25519، base64 خام 32 بايت). القيمة الفارغة = التحديث الحي معطّل (يفشل مغلقاً).
  * المفتاح الخاص المقابل هو سر GitHub باسم BUNDLE_SIGNING_PRIVATE_KEY ولا يوجد في المستودع.
  */
-export const BUNDLE_PUBLIC_KEY_B64 = '';
+export const BUNDLE_PUBLIC_KEY_B64 = 'DUdZKJLV46f95XOdEZ/tAu8daQRZdYaflpfNZAOlIEM=';
 
 const BUCKET = 'app-bundles';
 const CHANNEL_KEY = 'posflow_update_channel';

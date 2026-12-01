@@ -104,9 +104,16 @@ const isNative = (): boolean => {
   try { return Capacitor.isNativePlatform(); } catch { return false; }
 };
 
-async function loadUpdater() {
+type UpdaterPlugin = (typeof import('@capgo/capacitor-updater'))['CapacitorUpdater'];
+
+/**
+ * IMPORTANT: never return the plugin object itself from an async function. Capacitor plugins are Proxies that throw on any
+ * unknown property, and a Promise resolution reads `.then` from the returned value -> "CapacitorUpdater.then() is not
+ * implemented on android". Wrap it in a plain object (same trap for any other Capacitor plugin).
+ */
+async function loadUpdater(): Promise<{ u: UpdaterPlugin }> {
   const mod = await import('@capgo/capacitor-updater');
-  return mod.CapacitorUpdater;
+  return { u: mod.CapacitorUpdater };
 }
 
 async function getNativeCode(): Promise<number> {
@@ -120,7 +127,7 @@ async function getNativeCode(): Promise<number> {
 export async function markAppReady(): Promise<void> {
   if (!isNative()) return;
   try {
-    const updater = await loadUpdater();
+    const { u: updater } = await loadUpdater();
     await updater.notifyAppReady();
     const cur = await updater.current();
     lsSet(BUNDLE_VERSION_KEY, cur?.bundle?.version || 'builtin');
@@ -140,7 +147,7 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
   let bundleVersion = getCachedWebBundleVersion();
   if (isNative()) {
     try {
-      const cur = await (await loadUpdater()).current();
+      const cur = await (await loadUpdater()).u.current();
       bundleVersion = cur?.bundle?.version || 'builtin';
       lsSet(BUNDLE_VERSION_KEY, bundleVersion);
     } catch { /* keep cached */ }
@@ -172,7 +179,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     if (error || !data || data.length === 0) return 'up-to-date';
     const target = data[0];
 
-    const updater = await loadUpdater();
+    const { u: updater } = await loadUpdater();
     const current = await updater.current();
     const currentVersion = current?.bundle?.version || 'builtin';
     // Already running it, or already staged it (or tried it and it was rolled back): do nothing.
@@ -219,7 +226,7 @@ export async function applyStagedBundleNow(): Promise<'applied' | 'busy' | 'none
   if (!isNative() || !stagedBundle) return 'none';
   if (getActiveLocks().length > 0) return 'busy';
   try {
-    await (await loadUpdater()).set({ id: stagedBundle.id });
+    await (await loadUpdater()).u.set({ id: stagedBundle.id });
     return 'applied';
   } catch (err) {
     console.warn('[LiveUpdate] apply failed:', err);

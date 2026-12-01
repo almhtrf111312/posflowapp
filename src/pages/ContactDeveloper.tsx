@@ -210,6 +210,7 @@ export default function ContactDeveloper() {
           </p>
           <p className="text-[11px] text-muted-foreground" onClick={onBundleTap}>
             {isEn ? "Interface" : "الواجهة"} <bdi>{webBundle}</bdi>{betaChannel && <> · <bdi>beta</bdi></>}
+            {' · '}<bdi>اختبار التحديث الحي W1 ✅</bdi>
           </p>
         </div>
         <Button type="button" size="sm" className="shrink-0 gap-1.5" disabled={checkingUpdate} onClick={() => void checkUpdate()}>

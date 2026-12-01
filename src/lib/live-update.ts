@@ -155,7 +155,9 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     const current = await updater.current();
     const currentVersion = current?.bundle?.version || 'builtin';
     // Already running it, or already staged it (or tried it and it was rolled back): do nothing.
-    if (target.version === currentVersion || readTried().includes(target.version)) return 'up-to-date';
+    // 'tried' is keyed by APK versionCode: a new APK wipes downloaded bundles (resetWhenUpdate), so it may take the same bundle again.
+    const triedKey = `${nativeCode}:${target.version}`;
+    if (target.version === currentVersion || readTried().includes(triedKey)) return 'up-to-date';
 
     if (!(await verifyBundleSignature(target))) {
       try {
@@ -168,7 +170,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     const url = supabase.storage.from(BUCKET).getPublicUrl(target.storage_path).data.publicUrl;
     const bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
     await updater.next({ id: bundle.id });
-    lsSet(TRIED_KEY, JSON.stringify([...readTried(), target.version].slice(-20)));
+    lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
 
     try {
       const { showSmartToast } = await import('@/hooks/use-smart-toast');

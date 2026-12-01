@@ -377,6 +377,17 @@ export const refreshLocalShiftFromCloud = (cloudShift: CloudShiftLike, currentUs
   return merged;
 };
 
+// Replace this device's per-currency breakdown of an open shift with the one rebuilt from the cloud movements
+// (adopted or refreshed shift). Totals in USD are left as they are (they already follow the server, F-18).
+export const applyCloudCurrencyBreakdown = (shiftId: string, currencies: ShiftCurrenciesMap): void => {
+  const shifts = loadShifts();
+  const idx = shifts.findIndex(s => s.id === shiftId && s.status === 'open');
+  if (idx === -1) return;
+  shifts[idx] = { ...shifts[idx], currencies };
+  saveShifts(shifts);
+  emitEvent(EVENTS.CASH_SHIFTS_UPDATED, shifts);
+};
+
 // The server refused a shift this device opened (another one is already open for the cashier): forget the local one
 // so the device adopts the server's open shift on the next load of the shifts page.
 export const dropLocalShift = (shiftId: string): void => {

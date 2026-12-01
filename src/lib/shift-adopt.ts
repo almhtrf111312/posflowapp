@@ -156,3 +156,38 @@ export function decideCashDrawer(input: {
   if (input.activeShiftId) return { drawerId: input.activeShiftId, shiftRequired };
   return { drawerId: shiftRequired ? null : (input.generalDrawerId || null), shiftRequired };
 }
+
+export interface ShiftCurrencyMovement { type: string; amount: number | string; currency?: string | null; currency_amount?: number | string | null }
+
+/**
+ * Per-currency breakdown of a shift rebuilt from its cloud movements (units of each currency), for a shift adopted or
+ * refreshed from the server. Without it an adopted shift showed only a USD total: the TRY of a currency exchange or of
+ * TRY sales was lost on the device (found in round-3/4 tests). Same direction table as the closing (F-18).
+ */
+export function currenciesFromMovements(
+  openingByCurrency: Record<string, number | string> | null | undefined,
+  openingUsd: number | string,
+  movements: ShiftCurrencyMovement[],
+): ShiftCurrenciesMap {
+  const map: ShiftCurrenciesMap = {};
+  const row = (code: string) => (map[code] ||= { opening: 0, sales: 0, expenses: 0, deposits: 0, withdrawals: 0 });
+  const byCcy = openingByCurrency && typeof openingByCurrency === 'object' ? openingByCurrency : null;
+  if (byCcy && Object.keys(byCcy).length > 0) {
+    Object.entries(byCcy).forEach(([k, v]) => { row(k.toUpperCase()).opening = round8(Number(v) || 0); });
+  } else {
+    row('USD').opening = round8(Number(openingUsd) || 0);
+  }
+  for (const m of movements) {
+    const code = (m.currency || 'USD').toUpperCase();
+    const units = m.currency_amount !== null && m.currency_amount !== undefined && m.currency_amount !== ''
+      ? Number(m.currency_amount) : Number(m.amount);
+    if (!Number.isFinite(units)) continue;
+    const r = row(code);
+    if (m.type === 'sale' || m.type === 'debt_payment') r.sales = round8(r.sales + units);
+    else if (m.type === 'expense') r.expenses = round8(r.expenses + units);
+    else if (INFLOW_TYPES.includes(m.type)) r.deposits = round8(r.deposits + units);
+    else if (OUTFLOW_TYPES.includes(m.type)) r.withdrawals = round8(r.withdrawals + units);
+  }
+  if (!map.USD) row('USD');
+  return map;
+}

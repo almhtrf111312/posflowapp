@@ -1,5 +1,5 @@
 // Production-code test: rules for adopting a shift open in the cloud but unknown on this device (cross-device sync).
-import { buildAdoptedShift, expectedFromMovements, expectedCashOfShift, isShiftAlreadyOpenError, decideLocalShiftSync } from '../shift-adopt';
+import { buildAdoptedShift, expectedFromMovements, expectedCashOfShift, isShiftAlreadyOpenError, decideLocalShiftSync, currenciesFromMovements } from '../shift-adopt';
 
 let failed = 0;
 let passed = 0;
@@ -69,6 +69,23 @@ const mc = buildAdoptedShift({ ...cloud, id: 's-mc', opening_balance: 50, expect
 eq('SYNC multi-currency: USD opening is its own units (20)', mc?.currencies?.USD.opening, 20);
 eq('SYNC multi-currency: TRY opening is 300 lira', mc?.currencies?.TRY?.opening, 300);
 eq('SYNC multi-currency: total opening value stays 50 USD', mc?.openingCash, 50);
+
+// Per-currency breakdown from cloud movements (round-4 case: opening 50 USD, expense 3 TRY, exchange 10 USD -> 120 TRY).
+const br = currenciesFromMovements({ USD: 50 }, 50, [
+  { type: 'expense', amount: 0.25, currency: 'TRY', currency_amount: 3 },
+  { type: 'fx_out', amount: 10, currency: 'USD', currency_amount: 10 },
+  { type: 'fx_in', amount: 10, currency: 'TRY', currency_amount: 120 },
+  { type: 'sale', amount: 2, currency: 'EUR', currency_amount: 1.8 },
+  { type: 'digital_sale', amount: 5, currency: 'USD', currency_amount: 5 },
+]);
+const unitsOf = (c: { opening: number; sales: number; deposits: number; expenses: number; withdrawals: number } | undefined) =>
+  c ? Math.round((c.opening + c.sales + c.deposits - c.expenses - c.withdrawals) * 1e8) / 1e8 : null;
+eq('SYNC breakdown: USD drawer = 50 - 10 exchanged = 40', unitsOf(br.USD), 40);
+eq('SYNC breakdown: TRY drawer = 120 in - 3 expense = 117', unitsOf(br.TRY), 117);
+eq('SYNC breakdown: any enabled currency (EUR) is kept, not folded into USD', unitsOf(br.EUR), 1.8);
+eq('SYNC breakdown: a digital sale never touches the drawer', br.USD.sales, 0);
+const br2 = currenciesFromMovements(null, 25, []);
+eq('SYNC breakdown: no per-currency opening falls back to the USD opening', br2.USD.opening, 25);
 
 console.log(`${failed ? 'FAIL' : 'PASS'} cashbox-shift-adopt: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -39,6 +39,10 @@ interface PurchaseInvoiceData {
   amountPaid?: number;
   paidFrom?: 'drawer' | 'external';
   paidShiftId?: string;
+  /** Currency the cash was paid in (USD or an enabled currency), its units and rate (server checks them, F-01). */
+  paidCurrency?: string;
+  paidCurrencyAmount?: number;
+  paidRate?: number;
   invoiceDate: string;
   notes?: string;
   imageUrl?: string;
@@ -124,6 +128,18 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
         throw new Error(`تعذر تنظيف بنود الفاتورة: ${extractErrorMessage(clearErr)}`);
       }
       invoiceId = stableId;
+      // The payment chosen at finalize time must reach an invoice that already exists in the cloud too (before, only a
+      // new invoice got amount_paid, so an online draft finalized offline lost its cash payment).
+      const { error: payErr } = await supabase.from('purchase_invoices').update({
+        amount_paid: data.amountPaid || 0,
+        paid_from: data.amountPaid ? data.paidFrom || 'external' : null,
+        paid_shift_id: data.paidFrom === 'drawer' ? data.paidShiftId || null : null,
+        paid_currency: data.amountPaid ? data.paidCurrency || 'USD' : null,
+        paid_currency_amount: data.amountPaid && data.paidCurrency && data.paidCurrency !== 'USD' ? data.paidCurrencyAmount ?? null : null,
+        paid_rate: data.amountPaid && data.paidCurrency && data.paidCurrency !== 'USD' ? data.paidRate ?? null : null,
+        payment_method: data.amountPaid ? 'cash' : 'credit',
+      } as never).eq('id', stableId);
+      if (payErr) throw new Error(`تعذر تسجيل دفعة الفاتورة: ${extractErrorMessage(payErr)}`);
     }
   }
 
@@ -139,6 +155,9 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
       amount_paid: data.amountPaid || 0,
       paid_from: data.amountPaid ? data.paidFrom || 'external' : null,
       paid_shift_id: data.paidFrom === 'drawer' ? data.paidShiftId || null : null,
+      paid_currency: data.amountPaid ? data.paidCurrency || 'USD' : null,
+      paid_currency_amount: data.amountPaid && data.paidCurrency && data.paidCurrency !== 'USD' ? data.paidCurrencyAmount ?? null : null,
+      paid_rate: data.amountPaid && data.paidCurrency && data.paidCurrency !== 'USD' ? data.paidRate ?? null : null,
       payment_method: data.amountPaid ? 'cash' : 'credit',
       invoice_date: data.invoiceDate,
       expected_items_count: 0,

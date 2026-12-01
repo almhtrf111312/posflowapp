@@ -392,7 +392,8 @@ export const discardStuckOperation = async (operationQueueId: string): Promise<D
         }
 
         if (cashToReverse > 0 || profitToReverse > 0 || cogsToReverse > 0) {
-          const shiftCurr = (bundle.currency === 'TRY' || bundle.currency === 'SYP') ? bundle.currency : 'USD';
+          // Any currency the sale was paid in (the enabled ones change per store; TRY/SYP only sent EUR or SAR back as USD).
+          const shiftCurr = (typeof bundle.currency === 'string' && bundle.currency.trim()) ? bundle.currency.trim().toUpperCase() : 'USD';
           reverseSaleFromShift(
             cashToReverse,
             profitToReverse,

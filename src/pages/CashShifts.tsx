@@ -26,7 +26,7 @@ import { useActionGuard } from '@/hooks/use-action-guard';
 import { cn, formatCurrency, formatMoney, formatDateTime, formatNumber } from '@/lib/utils';
 import { getCurrencyDisplayLabel } from '@/lib/currencies';
 import { getEnabledCurrencies, toUsd, fromUsd, round8, roundForCurrency } from '@/lib/money-engine';
-import { openShiftCloud, closeShiftCloud, loadCloudShifts, loadShiftExpectedFromMovements, loadShiftVarianceTolerance, loadDeferredShiftVariances, resolveShiftVarianceCloud, DeferredShiftVariance, isGeneralDrawerRow } from '@/lib/cloud/cashbox-cloud';
+import { openShiftCloud, closeShiftCloud, loadCloudShifts, loadShiftExpectedFromMovements, loadShiftVarianceTolerance, loadDeferredShiftVariances, resolveShiftVarianceCloud, DeferredShiftVariance, isGeneralDrawerRow, syncShiftCurrencyBreakdown } from '@/lib/cloud/cashbox-cloud';
 import { useUserRole } from '@/hooks/user-role-context';
 import { addActivityLog } from '@/lib/activity-log';
 import { Button } from '@/components/ui/button';
@@ -178,7 +178,8 @@ export default function CashShifts() {
           } else if (decision === 'refresh' && cloudCopy && cloudExpected !== null) {
             const refreshed = refreshLocalShiftFromCloud({ ...cloudCopy, expected_balance: cloudExpected }, user?.id);
             if (refreshed) {
-              setOpenShift(refreshed);
+              await syncShiftCurrencyBreakdown(cloudCopy as never);
+              setOpenShift(getActiveShift() || refreshed);
               setShiftStatus(calculateShiftStatus(refreshed));
             }
           }
@@ -193,7 +194,8 @@ export default function CashShifts() {
             user?.id
           );
           if (adopted) {
-            setOpenShift(adopted);
+            await syncShiftCurrencyBreakdown(cloudOpen as never);
+            setOpenShift(getActiveShift() || adopted);
             setShiftStatus(calculateShiftStatus(adopted));
           }
         }

@@ -278,6 +278,19 @@ export const loadShiftExpectedFromMovements = async (shiftId: string, opening: n
   }
 };
 
+/** Rebuild the per-currency breakdown of an open shift on this device from its cloud movements. */
+export const syncShiftCurrencyBreakdown = async (shift: { id: string; opening_balance: number | string; opening_by_currency?: Record<string, number | string> | null }): Promise<void> => {
+  try {
+    const { data, error } = await sb.from('shift_transactions').select('type, amount, currency, currency_amount').eq('shift_id', shift.id);
+    if (error) throw error;
+    const { currenciesFromMovements } = await import('../shift-adopt');
+    const { applyCloudCurrencyBreakdown } = await import('../cashbox-store');
+    applyCloudCurrencyBreakdown(shift.id, currenciesFromMovements(shift.opening_by_currency, shift.opening_balance, (data || []) as never));
+  } catch (e) {
+    console.warn('[cashbox] currency breakdown sync failed:', e);
+  }
+};
+
 export interface ShiftMovementRow {
   id: string; type: string; amount: number; notes: string | null; reference_id: string | null;
   currency: string | null; currency_amount: number | null; created_at: string;
@@ -522,5 +535,6 @@ export const reconcileDrawerWithCloud = async (userId: string | null | undefined
   if (!open) return 'none';
   const fromMovements = await loadShiftExpectedFromMovements(open.id, open.opening_balance);
   const adopted = adoptCloudOpenShift(fromMovements === null ? open : { ...open, expected_balance: fromMovements }, userId);
+  if (adopted) await syncShiftCurrencyBreakdown(open as never);
   return adopted ? 'adopted' : 'none';
 };

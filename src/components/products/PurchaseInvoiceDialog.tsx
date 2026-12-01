@@ -30,6 +30,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { addWithdrawalFromShift, getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
+import { getEnabledCurrencies, round8 } from '@/lib/money-engine';
 import { loadSuppliersCloud, createSupplierCloud, SupplierBalance } from '@/lib/cloud/suppliers-cloud';
 import { addActivityLog } from '@/lib/activity-log';
 import { formatMoney } from '@/lib/utils';
@@ -83,6 +84,11 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit'>('cash');
+  // Cash paid in any currency enabled in Settings (owner rule: USD + the enabled currencies apply everywhere).
+  // The server stores paid_currency / paid_currency_amount / paid_rate and checks them against amount_paid (USD).
+  const [payCurrency, setPayCurrency] = useState('USD');
+  const payCurrencies = getEnabledCurrencies();
+  const payRate = payCurrency === 'USD' ? 1 : (payCurrencies.find(c => c.code === payCurrency)?.rate || 0);
 
   // Invoice state
   const [currentInvoice, setCurrentInvoice] = useState<PurchaseInvoice | null>(null);
@@ -423,7 +429,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     // تسجيل سحب مصروفات نقدية من الوردية النشطة إذا كان السداد نقداً لمنع عجز الصندوق
     const recordShiftCashWithdrawal = async () => {
       if (paymentMethod === 'cash' && paidFrom === 'drawer' && totalCost > 0) {
-        addWithdrawalFromShift(totalCost, 'USD');
+        addWithdrawalFromShift(totalCost, payCurrency, round8(totalCost * payRate));
         try {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
@@ -450,6 +456,9 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
         amountPaid: paymentMethod === 'cash' ? totalCost : 0,
         paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
         paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
+        paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
+        paidCurrencyAmount: paymentMethod === 'cash' ? round8(totalCost * payRate) : undefined,
+        paidRate: paymentMethod === 'cash' ? payRate : undefined,
         invoiceDate: currentInvoice.invoice_date,
         notes: currentInvoice.notes || undefined,
         imageUrl: invoiceImageUrl || undefined,
@@ -479,6 +488,11 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     try {
       // سجّل بيانات السداد على الفاتورة قبل الاعتماد (يُنشئ الخادم قيد المورد وحركة الصندوق ذرّياً)
       const payingCash = paymentMethod === 'cash' && totalCost > 0;
+      if (payingCash && !(payRate > 0)) {
+        setLoading(false);
+        toast.error('لا يوجد سعر صرف لعملة الدفع المختارة');
+        return;
+      }
       if (payingCash && paidFrom === 'drawer' && !getCashDrawerId()) {
         setLoading(false);
         toast.error('لا توجد وردية مفتوحة للدفع من الصندوق، اختر «مصدر خارجي» أو افتح وردية');
@@ -491,6 +505,9 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
           paid_from: payingCash ? paidFrom : null,
           paid_shift_id: payingCash && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : null,
           payment_method: paymentMethod,
+          paid_currency: payingCash ? payCurrency : null,
+          paid_currency_amount: payingCash ? round8(totalCost * payRate) : null,
+          paid_rate: payingCash ? payRate : null,
         } as never)
         .eq('id', currentInvoice.id);
       if (payErr) throw payErr;
@@ -534,6 +551,9 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
         amountPaid: paymentMethod === 'cash' ? totalCost : 0,
         paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
         paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
+        paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
+        paidCurrencyAmount: paymentMethod === 'cash' ? round8(totalCost * payRate) : undefined,
+        paidRate: paymentMethod === 'cash' ? payRate : undefined,
         invoiceDate: currentInvoice.invoice_date,
         notes: currentInvoice.notes || undefined,
         imageUrl: invoiceImageUrl || undefined,
@@ -772,7 +792,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
                       <div className="flex items-center gap-2 cursor-pointer">
                         <RadioGroupItem value="drawer" id="invoice-src-drawer" disabled={!activeShift} />
                         <Label htmlFor="invoice-src-drawer" className="cursor-pointer text-xs sm:text-sm">
-                          من الصندوق (الغلة){!activeShift ? ' — لا توجد وردية مفتوحة' : ''}
+                          {!activeShift ? 'من الصندوق — لا توجد وردية مفتوحة' : getActiveShift() ? 'من الوردية المفتوحة' : 'من الصندوق العام'}
                         </Label>
                       </div>
                       <div className="flex items-center gap-2 cursor-pointer">
@@ -782,6 +802,24 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
                         </Label>
                       </div>
                     </RadioGroup>
+                  )}
+                  {paymentMethod === 'cash' && payCurrencies.length > 1 && (
+                    <div className="space-y-1.5 pt-2 border-t border-border/40">
+                      <p className="text-xs text-muted-foreground">عملة الدفع</p>
+                      <div className="flex flex-wrap gap-2" role="radiogroup">
+                        {payCurrencies.map(c => (
+                          <Button key={c.code} type="button" size="sm" role="radio" aria-checked={payCurrency === c.code}
+                            variant={payCurrency === c.code ? 'default' : 'outline'} onClick={() => setPayCurrency(c.code)}>
+                            {c.code}
+                          </Button>
+                        ))}
+                      </div>
+                      {currentInvoice && payCurrency !== 'USD' && payRate > 0 && (
+                        <p className="text-xs text-muted-foreground" dir="ltr">
+                          {m.fmt(currentInvoice.actual_grand_total || 0)} = {round8((currentInvoice.actual_grand_total || 0) * payRate)} {payCurrency}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

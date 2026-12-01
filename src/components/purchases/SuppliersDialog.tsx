@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2, ArrowLeft, Truck, Plus } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { getActiveShift, addWithdrawalFromShift, addDepositToShift, getCashDrawerId } from '@/lib/cashbox-store';
@@ -187,21 +186,19 @@ export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenC
                     <Input dir="ltr" className="tabular-nums" type="number" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} />
                   </div>
                   {currencies.length > 1 && (
-                    <Select value={ccy} onValueChange={setCcy}>
-                      <SelectTrigger className="min-h-11 sm:min-h-10 w-full rounded-[14px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="max-h-[min(20rem,60dvh)] overflow-y-auto">
-                        {currencies.map(c => <SelectItem key={c.code} value={c.code}>{c.code}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="عملة الدفعة">
+                      {currencies.map(c => (
+                        <Button key={c.code} type="button" size="sm" role="radio" aria-checked={ccy === c.code}
+                          variant={ccy === c.code ? 'default' : 'outline'} onClick={() => setCcy(c.code)}>{c.code}</Button>
+                      ))}
+                    </div>
                   )}
                   <Input placeholder="ملاحظة (اختياري)" value={note} onChange={e => setNote(e.target.value)} />
                   <RadioGroup value={source} onValueChange={v => setSource(v as SupplierMoneySource)} className="space-y-2">
                     <div className="flex items-center gap-2">
                       <RadioGroupItem value="drawer" id="sup-src-drawer" disabled={!shift} />
                       <Label htmlFor="sup-src-drawer" className="text-sm">
-                        {mode === 'pay' ? 'من الصندوق (الغلة)' : 'يدخل الصندوق'}{!shift ? ' — لا توجد وردية مفتوحة' : ''}
+                        {mode === 'pay' ? 'من الصندوق' : 'يدخل الصندوق'}{!shift ? ' — لا توجد وردية مفتوحة' : getActiveShift() ? ' (الوردية المفتوحة)' : ' (الصندوق العام)'}
                       </Label>
                     </div>
                     <div className="flex items-center gap-2">

@@ -232,7 +232,7 @@ export default function ContactDeveloper() {
           </p>
           <p className="text-[11px] text-muted-foreground" onClick={onBundleTap}>
             {isEn ? "Interface" : "الواجهة"} <bdi>{webBundle}</bdi>{betaChannel && <> · <bdi>beta</bdi></>}
-            {' · '}<bdi>اختبار التحديث الحي W1 ✅</bdi>
+            {' · '}<bdi>اختبار التحديث الحي W6 ✅</bdi>
           </p>
           {betaChannel && (
             <div className="mt-1 flex flex-wrap items-center gap-1.5">

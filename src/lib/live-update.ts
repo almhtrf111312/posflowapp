@@ -26,6 +26,8 @@ const LAST_CHECK_KEY = 'posflow_web_last_check';
 const BUNDLE_VERSION_KEY = 'posflow_web_bundle_version';
 const TRIED_KEY = 'posflow_web_tried_versions';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+/** Beta (test) devices check far more often so a fresh test bundle is not missed for an hour. */
+const BETA_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 10_000;
 
 export type UpdateChannel = 'beta' | 'stable';
@@ -136,7 +138,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
   try {
     if (isLocalDataMode()) return 'skipped';
     const now = Date.now();
-    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < CHECK_INTERVAL_MS) return 'skipped';
+    const interval = getUpdateChannel() === 'beta' ? BETA_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS;
+    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < interval) return 'skipped';
     lsSet(LAST_CHECK_KEY, String(now));
 
     const channels = getUpdateChannel() === 'beta' ? ['beta', 'stable'] : ['stable'];

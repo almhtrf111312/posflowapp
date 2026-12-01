@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/sonner-bridge';
 import { CURRENT_VERSION_NAME } from '@/lib/remote-updates';
-import { getCachedWebBundleVersion, getUpdateChannel, setUpdateChannel, getUpdateStatus } from '@/lib/live-update';
+import { getCachedWebBundleVersion, getUpdateChannel, setUpdateChannel, getUpdateStatus, checkForWebUpdate, applyStagedBundleNow } from '@/lib/live-update';
 import { checkTelegramRelease, compareReleaseVersions } from '@/lib/telegram-updates';
 import { Download, Loader2 } from 'lucide-react';
 import { InlineSupportChatPanel } from '@/components/support/InlineSupportChatPanel';
@@ -29,6 +29,28 @@ export default function ContactDeveloper() {
   const [webBundle, setWebBundle] = useState<string>(getCachedWebBundleVersion());
   const [betaChannel, setBetaChannel] = useState<boolean>(getUpdateChannel() === 'beta');
   const [bundleTaps, setBundleTaps] = useState(0);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [liveMsg, setLiveMsg] = useState('');
+  const [canApplyNow, setCanApplyNow] = useState(false);
+  const checkLiveNow = async () => {
+    setLiveBusy(true); setLiveMsg('');
+    const r = await checkForWebUpdate({ force: true });
+    setLiveBusy(false);
+    setCanApplyNow(r === 'downloaded');
+    setLiveMsg({
+      downloaded: 'تحديث جاهز. اضغط «تطبيق الآن».',
+      'up-to-date': 'لا يوجد تحديث أحدث.',
+      skipped: 'غير متاح (بدون اتصال أو خارج التطبيق).',
+      'bad-signature': 'رُفضت الحزمة: توقيع غير صالح.',
+      error: 'تعذّر الفحص، حاول لاحقاً.',
+    }[r]);
+  };
+  const applyLiveNow = async () => {
+    if (!window.confirm('ستُعاد تحميل الواجهة الآن. تأكد أنه لا توجد عملية بيع جارية.')) return;
+    const r = await applyStagedBundleNow();
+    if (r === 'busy') setLiveMsg('توجد عملية جارية الآن. أعد المحاولة بعد انتهائها.');
+    else if (r === 'error' || r === 'none') setLiveMsg('تعذّر التطبيق، سيُطبَّق عند فتح التطبيق القادم.');
+  };
   useEffect(() => { void getUpdateStatus().then((st) => setWebBundle(st.bundleVersion)).catch(() => undefined); }, []);
   // Hidden toggle (5 taps on the interface line) puts THIS device on the beta live-update channel.
   const onBundleTap = () => {
@@ -212,6 +234,15 @@ export default function ContactDeveloper() {
             {isEn ? "Interface" : "الواجهة"} <bdi>{webBundle}</bdi>{betaChannel && <> · <bdi>beta</bdi></>}
             {' · '}<bdi>اختبار التحديث الحي W1 ✅</bdi>
           </p>
+          {betaChannel && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={liveBusy} onClick={() => void checkLiveNow()}>
+                {liveBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : 'تحقق الآن'}
+              </Button>
+              {canApplyNow && <Button type="button" size="sm" className="h-7 px-2 text-[11px]" onClick={() => void applyLiveNow()}>تطبيق الآن</Button>}
+              {liveMsg && <span className="text-[11px] text-muted-foreground">{liveMsg}</span>}
+            </div>
+          )}
         </div>
         <Button type="button" size="sm" className="shrink-0 gap-1.5" disabled={checkingUpdate} onClick={() => void checkUpdate()}>
           {checkingUpdate ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}

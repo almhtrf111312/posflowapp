@@ -13,6 +13,7 @@ import { verifyAsync } from '@noble/ed25519';
 import { supabase } from '@/integrations/supabase/client';
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { reportSecurityTamper } from '@/lib/security-tamper';
+import { getActiveLocks } from '@/lib/transaction-lock';
 
 /**
  * المفتاح العام لتوقيع الحزم (Ed25519، base64 خام 32 بايت). القيمة الفارغة = التحديث الحي معطّل (يفشل مغلقاً).
@@ -25,8 +26,11 @@ const CHANNEL_KEY = 'posflow_update_channel';
 const LAST_CHECK_KEY = 'posflow_web_last_check';
 const BUNDLE_VERSION_KEY = 'posflow_web_bundle_version';
 const TRIED_KEY = 'posflow_web_tried_versions';
-const CHECK_INTERVAL_MS = 60 * 60 * 1000;
-/** Beta (test) devices check far more often so a fresh test bundle is not missed for an hour. */
+/** Production cadence: every 6 hours per device, plus a persistent per-device offset (0-60 min) so devices never all hit the server together. */
+const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const JITTER_MAX_MS = 60 * 60 * 1000;
+const JITTER_KEY = 'posflow_web_check_jitter_ms';
+/** TEST-ONLY: beta (owner's own) devices check often so a fresh test bundle is not missed. Customers are never on beta. */
 const BETA_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 10_000;
 
@@ -80,6 +84,21 @@ export function getCachedWebBundleVersion(): string {
 const readTried = (): string[] => {
   try { const v = JSON.parse(lsGet(TRIED_KEY) || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
 };
+
+const getDeviceJitterMs = (): number => {
+  const saved = Number(lsGet(JITTER_KEY));
+  if (Number.isFinite(saved) && saved > 0) return saved;
+  const v = 1 + Math.floor(Math.random() * (JITTER_MAX_MS - 1));
+  lsSet(JITTER_KEY, String(v));
+  return v;
+};
+
+const checkIntervalMs = (): number =>
+  getUpdateChannel() === 'beta' ? BETA_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS + getDeviceJitterMs();
+
+/** A downloaded bundle waiting for the next start (id needed to apply it immediately). */
+let stagedBundle: { id: string; version: string } | null = null;
+export const getStagedBundleVersion = (): string | null => stagedBundle?.version ?? null;
 
 const isNative = (): boolean => {
   try { return Capacitor.isNativePlatform(); } catch { return false; }
@@ -138,8 +157,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
   try {
     if (isLocalDataMode()) return 'skipped';
     const now = Date.now();
-    const interval = getUpdateChannel() === 'beta' ? BETA_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS;
-    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < interval) return 'skipped';
+    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < checkIntervalMs()) return 'skipped';
     lsSet(LAST_CHECK_KEY, String(now));
 
     const channels = getUpdateChannel() === 'beta' ? ['beta', 'stable'] : ['stable'];
@@ -160,7 +178,16 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     // Already running it, or already staged it (or tried it and it was rolled back): do nothing.
     // 'tried' is keyed by APK versionCode: a new APK wipes downloaded bundles (resetWhenUpdate), so it may take the same bundle again.
     const triedKey = `${nativeCode}:${target.version}`;
-    if (target.version === currentVersion || readTried().includes(triedKey)) return 'up-to-date';
+    if (target.version === currentVersion) return 'up-to-date';
+    if (readTried().includes(triedKey)) {
+      // Already staged earlier: remember its id so «apply now» works, and report it on a manual check.
+      try {
+        const listed = await updater.list();
+        const b = listed.bundles.find((x) => x.version === target.version && x.status !== 'error');
+        if (b) { stagedBundle = { id: b.id, version: b.version }; return opts.force ? 'downloaded' : 'up-to-date'; }
+      } catch { /* fall through */ }
+      return 'up-to-date';
+    }
 
     if (!(await verifyBundleSignature(target))) {
       try {
@@ -173,6 +200,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     const url = supabase.storage.from(BUCKET).getPublicUrl(target.storage_path).data.publicUrl;
     const bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
     await updater.next({ id: bundle.id });
+    stagedBundle = { id: bundle.id, version: target.version };
     lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
 
     try {
@@ -182,6 +210,19 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     return 'downloaded';
   } catch (err) {
     console.warn('[LiveUpdate] check failed:', err);
+    return 'error';
+  }
+}
+
+/** Manual «apply now»: switches to the staged bundle and reloads the web layer immediately. Refused while a sale/transaction lock is held. */
+export async function applyStagedBundleNow(): Promise<'applied' | 'busy' | 'none' | 'error'> {
+  if (!isNative() || !stagedBundle) return 'none';
+  if (getActiveLocks().length > 0) return 'busy';
+  try {
+    await (await loadUpdater()).set({ id: stagedBundle.id });
+    return 'applied';
+  } catch (err) {
+    console.warn('[LiveUpdate] apply failed:', err);
     return 'error';
   }
 }

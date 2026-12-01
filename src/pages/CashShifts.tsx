@@ -26,7 +26,7 @@ import { useActionGuard } from '@/hooks/use-action-guard';
 import { cn, formatCurrency, formatMoney, formatDateTime, formatNumber } from '@/lib/utils';
 import { getCurrencyDisplayLabel } from '@/lib/currencies';
 import { getEnabledCurrencies, toUsd, fromUsd, round8, roundForCurrency } from '@/lib/money-engine';
-import { openShiftCloud, closeShiftCloud, loadCloudShifts, loadShiftExpectedFromMovements, loadShiftVarianceTolerance, loadDeferredShiftVariances, resolveShiftVarianceCloud, DeferredShiftVariance, isGeneralDrawerRow, syncShiftCurrencyBreakdown } from '@/lib/cloud/cashbox-cloud';
+import { openShiftCloud, closeShiftCloud, loadCloudShifts, loadShiftExpectedFromMovements, loadShiftVarianceTolerance, loadDeferredShiftVariances, resolveShiftVarianceCloud, DeferredShiftVariance, isGeneralDrawerRow, syncShiftCurrencyBreakdown, generalDrawerShortfall } from '@/lib/cloud/cashbox-cloud';
 import { useUserRole } from '@/hooks/user-role-context';
 import { addActivityLog } from '@/lib/activity-log';
 import { Button } from '@/components/ui/button';
@@ -278,7 +278,9 @@ export default function CashShifts() {
   }, [openings, enabledCurrencies]);
 
   // Handle start shift
-  const handleStartShift = () => {
+  // Warn, then allow, when the opening takes more of a currency than the general drawer holds (owner decision M14).
+  const [startShortWarning, setStartShortWarning] = useState<string | null>(null);
+  const handleStartShift = async () => {
     const currencyOpeningsRecord: Record<string, number> = {};
     let hasValidPositive = false;
 
@@ -297,6 +299,14 @@ export default function CashShifts() {
       return;
     }
 
+    if (!startShortWarning) {
+      const short = await generalDrawerShortfall({ ...currencyOpeningsRecord, ...(usdVal > 0 ? { USD: usdVal } : {}) });
+      if (short.length > 0) {
+        setStartShortWarning(short.map(x => `${x.code}: ${isEn ? 'opening' : 'الافتتاح'} ${roundForCurrency(x.need, x.code)} — ${isEn ? 'general drawer has' : 'الصندوق العام فيه'} ${roundForCurrency(x.held, x.code)}`).join(' · '));
+        return;
+      }
+    }
+    setStartShortWarning(null);
     const activeDef = enabledCurrencies.find(c => c.code === activeShiftCurrency) || enabledCurrencies[0];
     const activeRate = activeDef ? activeDef.rate : 1;
 
@@ -730,7 +740,7 @@ export default function CashShifts() {
                       min="0"
                       step={curr.decimals === 0 ? (curr.rate >= 1000 ? "500" : "1") : curr.decimals === 3 ? "0.001" : "0.01"}
                       value={val}
-                      onChange={(e) => setOpenings(prev => ({ ...prev, [curr.code]: e.target.value }))}
+                      onChange={(e) => { setStartShortWarning(null); setOpenings(prev => ({ ...prev, [curr.code]: e.target.value })); }}
                       placeholder={`0 ${getCurrencyDisplayLabel(curr.code, curr.symbol, curr.name)}`}
                       className="font-mono text-base bg-background"
                     />
@@ -765,14 +775,19 @@ export default function CashShifts() {
             <div className="bg-muted/50 rounded-lg p-3 text-xs text-muted-foreground flex justify-between items-center">
               <span><strong>{t('cashShifts.employee')}:</strong> {userName}</span>
             </div>
+            {startShortWarning && (
+              <p className="text-sm rounded-xl border border-warning/40 bg-warning/10 p-2 text-foreground">
+                {isEn ? 'The general drawer does not hold enough: ' : 'الصندوق العام لا يكفي: '}{startShortWarning}
+              </p>
+            )}
           </DialogBody>
 
           <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t border-border/60">
             <Button variant="outline" size="default" onClick={() => setShowStartDialog(false)}>
               {t('common.cancel')}
             </Button>
-            <Button variant="default" size="default" onClick={handleStartShift}>
-              {t('cashShifts.startShift')}
+            <Button variant="default" size="default" onClick={() => { void handleStartShift(); }}>
+              {startShortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : t('cashShifts.startShift')}
             </Button>
           </DialogFooter>
         </DialogContent>

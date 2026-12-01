@@ -86,7 +86,13 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit'>('cash');
   // Cash paid in any currency enabled in Settings (owner rule: USD + the enabled currencies apply everywhere).
   // The server stores paid_currency / paid_currency_amount / paid_rate and checks them against amount_paid (USD).
-  const [payCurrency, setPayCurrency] = useState('USD');
+  const [payCurrency, setPayCurrency] = useState(() => {
+    try {
+      const last = localStorage.getItem('posflow_purchase_entry_ccy');
+      if (last && (last === 'USD' || getEnabledCurrencies().some(c => c.code === last))) return last;
+    } catch { /* storage unavailable */ }
+    return 'USD';
+  });
   const payCurrencies = getEnabledCurrencies();
   const payRate = payCurrency === 'USD' ? 1 : (payCurrencies.find(c => c.code === payCurrency)?.rate || 0);
 
@@ -803,13 +809,17 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
                       </div>
                     </RadioGroup>
                   )}
-                  {paymentMethod === 'cash' && payCurrencies.length > 1 && (
+                  {payCurrencies.length > 1 && (
                     <div className="space-y-1.5 pt-2 border-t border-border/40">
-                      <p className="text-xs text-muted-foreground">عملة الدفع</p>
+                      <p className="text-xs text-muted-foreground">عملة الفاتورة (لكل المنتجات والدفع، ولا تتغيّر بعد إضافة المنتجات)</p>
                       <div className="flex flex-wrap gap-2" role="radiogroup">
                         {payCurrencies.map(c => (
                           <Button key={c.code} type="button" size="sm" role="radio" aria-checked={payCurrency === c.code}
-                            variant={payCurrency === c.code ? 'default' : 'outline'} onClick={() => setPayCurrency(c.code)}>
+                            disabled={invoiceItems.length > 0}
+                            variant={payCurrency === c.code ? 'default' : 'outline'} onClick={() => {
+                              setPayCurrency(c.code);
+                              try { localStorage.setItem('posflow_purchase_entry_ccy', c.code); } catch { /* ignore */ }
+                            }}>
                             {c.code}
                           </Button>
                         ))}
@@ -890,6 +900,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
 
                 {showItemForm && (
                   <PurchaseInvoiceItemForm
+                    invoiceCurrency={payCurrency}
                     onAdd={handleAddItem}
                     onClose={() => setShowItemForm(false)}
                     loading={loading}

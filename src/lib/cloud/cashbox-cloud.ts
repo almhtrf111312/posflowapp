@@ -410,6 +410,31 @@ export const isGeneralDrawerRow = (row: unknown): boolean => Boolean((row as { i
  * Returns the id of the store's general drawer, creating it on first use (D-35), and caches it for offline use.
  * The starting balance applies only when it is created (owner only). Null when offline or on error.
  */
+/**
+ * Currencies where an opening float asks for more than the general drawer holds (owner decision 2026-12-01: warn, then
+ * allow). Empty when everything is covered or the drawer cannot be read (offline): the check never blocks an opening.
+ */
+export const generalDrawerShortfall = async (byCcy: Record<string, number>): Promise<Array<{ code: string; need: number; held: number }>> => {
+  try {
+    const { getCachedGeneralDrawerId } = await import('../cashbox-store');
+    const gid = getCachedGeneralDrawerId() || await ensureGeneralDrawerCloud();
+    if (!gid) return [];
+    const rows = await loadShiftMovements(gid);
+    const { INFLOW_TYPES, OUTFLOW_TYPES } = await import('../shift-adopt');
+    const held: Record<string, number> = {};
+    rows.forEach(r => {
+      const code = (r.currency || 'USD').toUpperCase();
+      const sign = INFLOW_TYPES.includes(r.type) ? 1 : OUTFLOW_TYPES.includes(r.type) ? -1 : 0;
+      held[code] = round8((held[code] || 0) + sign * Number(r.currency_amount ?? r.amount));
+    });
+    return Object.entries(byCcy)
+      .map(([k, need]) => ({ code: k.toUpperCase(), need: Number(need) || 0, held: held[k.toUpperCase()] || 0 }))
+      .filter(x => x.need > 0 && x.need > x.held + 1e-8);
+  } catch {
+    return [];
+  }
+};
+
 export const ensureGeneralDrawerCloud = async (openingBalance = 0): Promise<string | null> => {
   try {
     const { data, error } = await sb.rpc('ensure_general_drawer_atomic' as never, { _opening_balance: round8(openingBalance) } as never);

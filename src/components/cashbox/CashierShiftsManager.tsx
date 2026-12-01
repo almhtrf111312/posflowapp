@@ -13,12 +13,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Loader2, PlayCircle, StopCircle, Users } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
-import { getCachedGeneralDrawerId } from '@/lib/cashbox-store';
 import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { formatMoney, formatDateTime } from '@/lib/utils';
 import { addActivityLog } from '@/lib/activity-log';
 import {
-  closeShiftCloud, openShiftCloud, loadStoreOpenShifts, loadStoreCashiers, loadShiftExpectedFromMovements, loadShiftMovements, CloudShift,
+  closeShiftCloud, openShiftCloud, generalDrawerShortfall, loadStoreOpenShifts, loadStoreCashiers, loadShiftExpectedFromMovements, loadShiftMovements, CloudShift,
 } from '@/lib/cloud/cashbox-cloud';
 
 interface Props {
@@ -158,22 +157,12 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
       return;
     }
     if (!shortWarning) {
-      const gid = getCachedGeneralDrawerId();
-      if (gid) {
-        const rows = await loadShiftMovements(gid);
-        const held: Record<string, number> = {};
-        rows.forEach(r => {
-          const code = (r.currency || 'USD').toUpperCase();
-          const sign = INFLOW_TYPES.includes(r.type) ? 1 : OUTFLOW_TYPES.includes(r.type) ? -1 : 0;
-          held[code] = round8((held[code] || 0) + sign * Number(r.currency_amount ?? r.amount));
-        });
-        const short = Object.entries(byCcy).filter(([code, units]) => units > (held[code] || 0) + 1e-8);
-        if (short.length > 0) {
-          setShortWarning(short.map(([code, units]) => isEn
-            ? `${code}: opening ${roundForCurrency(units, code)}, the general drawer has ${roundForCurrency(held[code] || 0, code)}`
-            : `${code}: الافتتاح ${roundForCurrency(units, code)} والصندوق العام فيه ${roundForCurrency(held[code] || 0, code)}`).join(' · '));
-          return;
-        }
+      const short = await generalDrawerShortfall(byCcy);
+      if (short.length > 0) {
+        setShortWarning(short.map(x => isEn
+          ? `${x.code}: opening ${roundForCurrency(x.need, x.code)}, the general drawer has ${roundForCurrency(x.held, x.code)}`
+          : `${x.code}: الافتتاح ${roundForCurrency(x.need, x.code)} والصندوق العام فيه ${roundForCurrency(x.held, x.code)}`).join(' · '));
+        return;
       }
     }
     setBusy(true);

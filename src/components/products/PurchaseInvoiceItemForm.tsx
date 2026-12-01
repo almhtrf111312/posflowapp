@@ -52,6 +52,8 @@ interface PurchaseInvoiceItemFormProps {
   }) => void;
   onClose: () => void;
   loading: boolean;
+  /** The invoice currency chosen in step 1 (owner rule 2026-12-01): every line uses it and it cannot be changed here. */
+  invoiceCurrency?: string;
 }
 
 interface ExistingProduct {
@@ -63,13 +65,14 @@ interface ExistingProduct {
   sale_price: number;
 }
 
-export function PurchaseInvoiceItemForm({ onAdd, onClose, loading }: PurchaseInvoiceItemFormProps) {
+export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurrency }: PurchaseInvoiceItemFormProps) {
   const { t } = useLanguage();
   const fieldsConfig = getEffectiveFieldsConfig();
   const m = useMoney();
   // Entry currency of the purchase prices: the one used last time (it followed the POS currency before, so prices were
   // typed in SYP by mistake and a 10 SYP cost became $0.00 — owner's phone test 2026-12-01).
   const [inputCurrency, setInputCurrencyState] = useState<string>(() => {
+    if (invoiceCurrency) return invoiceCurrency;
     try {
       const last = localStorage.getItem('posflow_purchase_entry_ccy');
       if (last && (last === 'USD' || m.enabledCurrencies.some(c => c.code === last))) return last;
@@ -394,7 +397,13 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading }: PurchaseInv
         </Select>
       </div>
 
-      {/* شريط اختيار عملة الشراء */}
+      {/* عملة الفاتورة: تُختار في الخطوة الأولى ولا تتغيّر هنا */}
+      {invoiceCurrency ? (
+        <div className="flex items-center justify-between p-2 rounded-lg bg-muted/40 border border-border/60 text-xs">
+          <span className="font-bold text-foreground">عملة الفاتورة: {inputCurrency}</span>
+          {inputCurrency !== 'USD' && <span dir="ltr" className="tabular-nums text-muted-foreground">1 $ = {currentRate} {inputCurrency}</span>}
+        </div>
+      ) : (
       <div className="flex items-center justify-between p-2 rounded-lg bg-muted/40 border border-border/60">
         <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
           عملة إدخال الفاتورة:
@@ -418,6 +427,7 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading }: PurchaseInv
           ))}
         </div>
       </div>
+      )}
 
       {/* Quantity + Prices */}
       <div className="grid grid-cols-3 gap-1.5 sm:gap-3">

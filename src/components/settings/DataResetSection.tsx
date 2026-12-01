@@ -44,6 +44,7 @@ export default function DataResetSection() {
   }, [step, countdown]);
 
   const dataToBeDeleted = [
+    t('common.products', language),
     t('common.invoices', language),
     t('common.customers', language),
     t('common.debts', language),

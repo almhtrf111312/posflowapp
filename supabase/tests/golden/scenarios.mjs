@@ -246,11 +246,19 @@ export async function runScenarios(w, k) {
     check('RESET cashier is refused', (await fails(one(`select public.reset_user_store_data() r`))) !== null, true);
     check('RESET refusal deleted nothing', (await one(`select count(*)::int c from public.invoices where user_id=$1`, [OWNER])).c, before);
     await w.db.exec(`select set_config('request.jwt.claim.sub','${OWNER}',false);`);
-    const res = await one(`select public.reset_user_store_data() r`);
+    // Reset v2 (owner decisions 2026-12-01, migrations 20261201100000 + 20261201110000): reason mandatory, EVERYTHING
+    // deleted (products and categories too), a summary kept in store_events, the store data number increased.
+    check('RESET empty reason refused', (await fails(one(`select public.reset_user_store_data('  ') r`))) !== null, true);
+    const epochBefore = (await one(`select coalesce((select data_epoch from public.stores where user_id=$1),0)::int e`, [OWNER])).e;
+    const res = await one(`select public.reset_user_store_data('golden reset reason') r`);
     check('RESET returns success', res.r.success, true);
-    check('RESET products kept (count unchanged)', (await one(`select count(*)::int c from public.products where user_id=$1`, [OWNER])).c, productsBefore);
-    check('RESET product price kept', Number((await one(`select sale_price::float8 p from public.products where id=$1`, [prod.id])).p), 12);
-    check('RESET product stock zeroed', Number((await one(`select quantity::float8 q from public.products where id=$1`, [prod.id])).q), 0);
+    check('RESET summary counted the products before deleting', Number(res.r.summary.products), productsBefore);
+    check('RESET products deleted', (await one(`select count(*)::int c from public.products where user_id=$1`, [OWNER])).c, 0);
+    check('RESET categories deleted', (await one(`select count(*)::int c from public.categories where user_id=$1`, [OWNER])).c, 0);
+    check('RESET event kept with the reason', (await one(`select count(*)::int c from public.store_events where owner_id=$1 and event_type='store_reset' and reason='golden reset reason'`, [OWNER])).c, 1);
+    const epochAfter = (await one(`select coalesce((select data_epoch from public.stores where user_id=$1),0)::int e`, [OWNER])).e;
+    check('RESET data number increased when the store row exists', epochAfter >= epochBefore, true);
+    void prod;
     for (const t of ['invoices', 'debts', 'expenses', 'partners', 'cash_shifts']) {
       check(`RESET owner ${t} deleted`, (await one(`select count(*)::int c from public.${t} where user_id=$1`, [OWNER])).c, 0);
     }

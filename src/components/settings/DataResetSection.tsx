@@ -30,6 +30,8 @@ export default function DataResetSection() {
   const { user } = useAuth();
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [password, setPassword] = useState('');
+  // Mandatory reason (owner decision 2026-12-01): kept on the server with a short summary of what was deleted.
+  const [reason, setReason] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState('');
   const [step, setStep] = useState<'password' | 'countdown'>('password');
@@ -53,6 +55,7 @@ export default function DataResetSection() {
   const handleResetClick = () => {
     setShowConfirmDialog(true);
     setPassword('');
+    setReason('');
     setError('');
     setStep('password');
     setCountdown(RESET_COUNTDOWN_SECONDS);
@@ -128,7 +131,7 @@ export default function DataResetSection() {
       }
 
       // 2. Cloud first (server confirms), then this device
-      const success = await clearAllDataCompletely();
+      const success = await clearAllDataCompletely(reason.trim());
       if (!success) {
         fail(t('settings.resetDataFailed', language));
         return;
@@ -208,6 +211,19 @@ export default function DataResetSection() {
           <div className="space-y-4 py-4">
             {step === 'password' ? (
               <div className="space-y-2">
+                <Label htmlFor="reset-reason">{language === 'en' ? 'Why do you want to reset? (required)' : 'لماذا تريد تصفير البيانات؟ (إلزامي)'}</Label>
+                <Input
+                  id="reset-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder={language === 'en' ? 'Write the reason' : 'اكتب السبب'}
+                  disabled={isVerifying}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {language === 'en'
+                    ? 'We keep only a short record: the reason, the time and how many invoices, products and customers were deleted.'
+                    : 'نحتفظ فقط بسجل مختصر: السبب والوقت وعدد الفواتير والمنتجات والعملاء التي حُذفت.'}
+                </p>
                 <Label htmlFor="password">
                   {t('settings.enterPasswordToConfirm', language)}
                 </Label>
@@ -242,7 +258,7 @@ export default function DataResetSection() {
                 e.preventDefault();
                 handleConfirmReset();
               }}
-              disabled={!password || isVerifying}
+              disabled={!password || reason.trim().length < 3 || isVerifying}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isVerifying ? (

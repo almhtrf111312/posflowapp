@@ -83,7 +83,7 @@ export const clearIndexedDBData = async (): Promise<void> => {
 /**
  * مسح جميع مفاتيح localStorage التابعة للبيانات مع الاحتفاظ بإعدادات الحساب والجلسة
  */
-export const clearLocalStorageData = (): void => {
+export const clearLocalStorageData = (dropUnsentQueue = false): void => {
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -94,7 +94,8 @@ export const clearLocalStorageData = (): void => {
       // Do not touch preserved settings
       if (PRESERVED_KEYS.has(key)) continue;
       // KD-08: the offline queue holds operations not yet sent to the cloud; wiping it loses those sales
-      if (key.startsWith('posflow_sync_pending_')) continue;
+      // A full store reset (owner decision 2026-12-01) drops them too: they belong to data that no longer exists.
+      if (key.startsWith('posflow_sync_pending_') && !dropUnsentQueue) continue;
 
       if (key.startsWith('posflow_')) {
         keysToRemove.push(key);
@@ -164,21 +165,28 @@ export const clearAllUserData = () => {
  * 1. استدعاء (supabase.rpc as any)('reset_user_store_data') لمسح السحابة دفعة واحدة بأمان
  * 2. مسح جميع مفاتيح localStorage ومخازن IndexedDB التابعة للبيانات فوراً بعد نجاح الاستدعاء
  */
-export const clearAllDataCompletely = async (): Promise<boolean> => {
+export const clearAllDataCompletely = async (reason: string): Promise<boolean> => {
   // KD-08: the cloud purge must succeed FIRST. The local copy is cleared only after the server confirmed success.
   // Offline reset is refused: otherwise the device would be emptied while the cloud still holds the data.
   if (isLocalDataMode()) return false;
 
   try {
-    const { data, error } = await (supabase as unknown as { rpc: (fn: string) => Promise<{ data: { success?: boolean; error?: string; deleted?: unknown } | null; error: { message?: string } | null }> }).rpc('reset_user_store_data');
+    const { data, error } = await (supabase as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: { success?: boolean; error?: string; deleted?: unknown; data_epoch?: number } | null; error: { message?: string } | null }> }).rpc('reset_user_store_data', { _reason: reason });
     if (error) throw new Error(error.message || 'reset_user_store_data failed');
     if (!data || data.success !== true) {
       throw new Error((data && data.error) || 'reset_user_store_data returned no success');
     }
     console.log('[ClearData] Cloud store data reset successfully', data.deleted);
 
-    clearLocalStorageData();
+    // Reset v2: the server raised the store's data number. Wipe this device (unsent operations too), keep only the
+    // backup files, remember the new number and sign out; other devices do the same on their next check (data-epoch.ts).
+    clearLocalStorageData(true);
     await clearIndexedDBData();
+    try {
+      const { rememberDataEpoch } = await import('./data-epoch');
+      await rememberDataEpoch(typeof data.data_epoch === 'number' ? data.data_epoch : undefined);
+    } catch { /* the next check stores it */ }
+    try { await supabase.auth.signOut(); } catch { /* the app still goes to the login screen */ }
 
     try {
       const { invalidateAllCaches } = await import('./cloud');

@@ -616,6 +616,13 @@ export const processQueue = async (
     console.log('[SyncQueue] Internet unreachable - deferring queue without counting retries');
     return { processed: 0, failed: 0 };
   }
+
+  // The store was reset on another device (data number raised): these operations belong to deleted data. The check
+  // wipes this device and signs out instead of sending them (owner decision 2026-12-01).
+  try {
+    const { enforceDataEpoch } = await import('./data-epoch');
+    if (await enforceDataEpoch()) return { processed: 0, failed: 0 };
+  } catch { /* never block the queue on this check */ }
   
   isProcessing = true;
   processingStartedAt = Date.now();

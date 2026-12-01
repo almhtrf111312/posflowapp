@@ -20,6 +20,10 @@ export async function reportSecurityTamper(
       client_timestamp: new Date().toISOString(),
       metadata: metadata || {},
     });
+    // Licence-related tampering also goes to the store events the Boss follows (one per device and hour, server-side).
+    if (tamperType === 'license_tamper' || tamperType === 'clock_skew' || tamperType === 'offline_limit_exceeded') {
+      await supabase.rpc('log_store_event' as never, { _event_type: 'license_tamper', _device_id: deviceId, _summary: { kind: tamperType, ...(metadata || {}) } } as never);
+    }
   } catch (err) {
     console.warn('[Security] Failed to upload tamper log:', err);
   }

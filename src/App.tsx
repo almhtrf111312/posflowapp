@@ -124,6 +124,12 @@ const AppContent = () => {
     });
   }, []);
 
+  // Store reset on another device? Wipe this one and sign out (data-epoch.ts). Delayed so login/session are ready.
+  useEffect(() => {
+    const timer = setTimeout(() => { void import('@/lib/data-epoch').then(m => m.enforceDataEpoch()); }, 4000);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Daily local backup file, once per day on app open (native only, delayed so startup is not slowed)
   useEffect(() => {
     const timer = setTimeout(() => {

@@ -33,7 +33,7 @@ const terminologyMap: Record<string, TerminologySet> = {
   phones: {
     ar: {
       product: 'منتج',
-      products: 'المنتجات',
+      products: 'بطاطا',
       addProduct: 'إضافة منتج',
       editProduct: 'تعديل المنتج',
       category: 'التصنيف',
@@ -125,7 +125,7 @@ const terminologyMap: Record<string, TerminologySet> = {
   grocery: {
     ar: {
       product: 'منتج',
-      products: 'المنتجات',
+      products: 'بطاطا',
       addProduct: 'إضافة منتج',
       editProduct: 'تعديل المنتج',
       category: 'التصنيف',
@@ -769,7 +769,7 @@ const terminologyMap: Record<string, TerminologySet> = {
   general: {
     ar: {
       product: 'منتج',
-      products: 'المنتجات',
+      products: 'بطاطا',
       addProduct: 'إضافة منتج',
       editProduct: 'تعديل المنتج',
       category: 'التصنيف',

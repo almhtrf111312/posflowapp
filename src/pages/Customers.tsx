@@ -80,7 +80,8 @@ import { useUserRole } from '@/hooks/user-role-context';
 import { useLanguage } from '@/hooks/language-context';
 import { useCurrency, formatInCurrency } from '@/hooks/use-currency';
 import { useMoney } from '@/hooks/use-money';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Truck } from 'lucide-react';
+import { SuppliersDialog } from '@/components/purchases/SuppliersDialog';
 import { EVENTS } from '@/lib/events';
 import Debts from '@/pages/Debts';
 import { CustomerCreditDialog } from '@/components/customers/CustomerCreditDialog';
@@ -90,11 +91,13 @@ export default function Customers() {
   const deferWhileHidden = useDeferWhileHidden();
   const { t, language } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') === 'debts' ? 'debts' : 'customers';
+  // Suppliers live here too (owner request 2026-12-01): debts = what customers owe us and what we owe suppliers.
+  const tabParam = searchParams.get('tab');
+  const activeTab = tabParam === 'debts' ? 'debts' : tabParam === 'suppliers' ? 'suppliers' : 'customers';
 
   const handleTabChange = (value: string) => {
-    if (value === 'debts') {
-      setSearchParams({ tab: 'debts' }, { replace: true });
+    if (value === 'debts' || value === 'suppliers') {
+      setSearchParams({ tab: value }, { replace: true });
     } else {
       searchParams.delete('tab');
       setSearchParams(searchParams, { replace: true });
@@ -410,10 +413,10 @@ export default function Customers() {
   return (
     <div className="p-3 sm:p-4 md:p-6 space-y-4 md:space-y-6">
       <PageHeader
-        title={activeTab === 'debts' ? (t('customers.tabDebts' as Parameters<typeof t>[0]) || 'الديون') : (t('customers.tabCustomers' as Parameters<typeof t>[0]) || 'العملاء')}
+        title={activeTab === 'suppliers' ? (language === 'en' ? 'Suppliers' : 'الموردون') : activeTab === 'debts' ? (t('customers.tabDebts' as Parameters<typeof t>[0]) || 'الديون') : (t('customers.tabCustomers' as Parameters<typeof t>[0]) || 'العملاء')}
         icon={activeTab === 'debts' ? <CreditCard className="w-5 h-5" /> : <User className="w-5 h-5" />}
         actions={
-          activeTab === 'debts' ? (
+          activeTab === 'suppliers' ? undefined : activeTab === 'debts' ? (
             <Button variant="default" size="default" onClick={() => setShowEmbeddedAddDebt(true)}>
               <Plus className="w-4 h-4 shrink-0" />
               <span>{t('debts.addCashDebt')}</span>
@@ -451,6 +454,10 @@ export default function Customers() {
               >
                 <CreditCard className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('customers.tabDebts' as Parameters<typeof t>[0]) || 'الديون'}</span>
+              </TabsTrigger>
+              <TabsTrigger value="suppliers" className={capsuleTrigger}>
+                <Truck className="w-3.5 h-3.5 shrink-0" />
+                <span>{language === 'en' ? 'Suppliers' : 'الموردون'}</span>
               </TabsTrigger>
           </TabsList>
         </div>
@@ -622,6 +629,10 @@ export default function Customers() {
 
         <TabsContent value="debts" className="m-0 space-y-4">
           <Debts embedded onAddDebt={showEmbeddedAddDebt} onAddDebtChange={setShowEmbeddedAddDebt} />
+        </TabsContent>
+
+        <TabsContent value="suppliers" className="m-0 space-y-4">
+          {activeTab === 'suppliers' && <SuppliersDialog embedded open onOpenChange={() => {}} />}
         </TabsContent>
       </Tabs>
 

@@ -19,7 +19,8 @@ const TYPE_LABEL: Record<string, string> = {
   purchase: 'فاتورة شراء', payment: 'دفعة للمورد', purchase_return: 'مرتجع مشتريات', adjustment: 'تسوية', refund: 'استرداد من المورد',
 };
 
-export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+/** embedded = shown inside a page (Debts → «الموردون», owner request 2026-12-01) instead of a dialog. */
+export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open: boolean; onOpenChange: (o: boolean) => void; embedded?: boolean }) {
   const [suppliers, setSuppliers] = useState<SupplierBalance[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<SupplierBalance | null>(null);
@@ -110,19 +111,8 @@ export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const due = selected?.balance_due ?? 0;
   const shift = getCashDrawerId();
 
-  const isDirty = busy || (mode !== null && Boolean(amount.trim() || note.trim()));
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="w-[min(calc(100vw-1.5rem),32rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]"
-        onPointerDownOutside={(e) => { if (isDirty) e.preventDefault(); }}
-        onEscapeKeyDown={(e) => { if (isDirty) e.preventDefault(); }}
-      >
-        <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-border/60 text-start pe-12">
-          <DialogTitle>{selected ? selected.name : 'الموردون'}</DialogTitle>
-        </DialogHeader>
-
-        <DialogBody className="space-y-4">
+  const body = (
+        <>
           {loading && <div className="flex justify-center py-6"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>}
 
           {!selected && !loading && (
@@ -231,6 +221,24 @@ export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenC
               </div>
             </div>
           )}
+        </>
+  );
+  if (embedded) return <div className="space-y-4">{body}</div>;
+
+  const isDirty = busy || (mode !== null && Boolean(amount.trim() || note.trim()));
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="w-[min(calc(100vw-1.5rem),32rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]"
+        onPointerDownOutside={(e) => { if (isDirty) e.preventDefault(); }}
+        onEscapeKeyDown={(e) => { if (isDirty) e.preventDefault(); }}
+      >
+        <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-border/60 text-start pe-12">
+          <DialogTitle>{selected ? selected.name : 'الموردون'}</DialogTitle>
+        </DialogHeader>
+
+        <DialogBody className="space-y-4">
+          {body}
         </DialogBody>
 
         <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t border-border/60">

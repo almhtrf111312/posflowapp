@@ -40,6 +40,7 @@
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/network": "^8.0.1",
     "@capacitor/share": "^8.0.1",
+    "@capgo/capacitor-updater": "8.54.2",
     "@hookform/resolvers": "^3.10.0",
     "@noble/ed25519": "^3.2.0",
     "@noble/hashes": "^2.4.0",

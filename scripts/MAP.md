@@ -15,4 +15,5 @@ Build, release, maintenance and test scripts. Role per file.
 | `finance-sql-check.mjs` | Finance SQL gate (part of G1; npm run finance:sql): builds in-memory Postgres from migrations, runs golden scenarios + reconciliation queries |
 | `gen-maps.mjs` | Generates and checks all MAP.md files (npm run maps / maps:check). |
 | `generate-icons.ps1` | Generates app icons from resources/icon.png (PowerShell). |
+| `sign-bundle.mjs` | Ed25519 key generation and bundle manifest signing for Live Update (used by publish-web-bundle.yml). |
 | `telegram-release-notes.cjs` | Builds public Telegram release notes from changelog and version.json. |

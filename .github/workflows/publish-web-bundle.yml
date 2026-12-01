@@ -1,0 +1,117 @@
+name: Publish web bundle (Live Update)
+
+# Manual only. Builds dist/, zips it, signs the manifest (Ed25519) and registers it in app_bundles.
+# Devices on the chosen channel pick it up in the background and apply it on the next app start (no APK).
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Channel (beta = test devices only, stable = everyone)'
+        required: true
+        default: 'beta'
+        type: choice
+        options: [beta, stable]
+      notes:
+        description: 'Short release notes'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-web-bundle
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Read versions
+        shell: bash
+        run: |
+          VERSION_NAME=$(node -p "require('./version.json').versionName")
+          VERSION_CODE=$(node -p "require('./version.json').versionCode")
+          MIN_NATIVE=$(node -p "require('./version.json').minNativeForBundles || ''")
+          if [ -z "$MIN_NATIVE" ]; then echo "::error::version.json has no minNativeForBundles"; exit 1; fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "MIN_NATIVE=$MIN_NATIVE" >> "$GITHUB_ENV"
+          echo "BUNDLE_VERSION=${VERSION_NAME}-w${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Check public key is embedded in the app
+        shell: bash
+        run: |
+          if ! grep -Eq "BUNDLE_PUBLIC_KEY_B64 = '[A-Za-z0-9+/=]{40,}'" src/lib/live-update.ts; then
+            echo "::error::BUNDLE_PUBLIC_KEY_B64 is empty in src/lib/live-update.ts - devices would reject every bundle."; exit 1
+          fi
+
+      - name: Build web application
+        env:
+          VITE_BUILD_COMMIT: ${{ github.sha }}
+          VITE_APP_VERSION: ${{ env.VERSION_NAME }}
+          VITE_VERSION_NAME: ${{ env.VERSION_NAME }}
+          VITE_VERSION_CODE: ${{ env.VERSION_CODE }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID }}
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID }}
+        run: npm run build
+
+      - name: Zip, hash and sign
+        shell: bash
+        env:
+          BUNDLE_SIGNING_PRIVATE_KEY: ${{ secrets.BUNDLE_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BUNDLE_SIGNING_PRIVATE_KEY:-}" ]; then echo "::error::Secret BUNDLE_SIGNING_PRIVATE_KEY is missing"; exit 1; fi
+          (cd dist && zip -qr ../bundle.zip .)
+          SHA=$(sha256sum bundle.zip | cut -d' ' -f1)
+          STORAGE_PATH="${BUNDLE_VERSION}.zip"
+          SIG=$(node scripts/sign-bundle.mjs sign "$BUNDLE_VERSION" "$SHA" "$MIN_NATIVE" "$STORAGE_PATH")
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "STORAGE_PATH=$STORAGE_PATH" >> "$GITHUB_ENV"
+          echo "SIG=$SIG" >> "$GITHUB_ENV"
+          ls -l bundle.zip
+
+      - name: Upload zip and register bundle
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CHANNEL: ${{ inputs.channel }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          curl -sS --fail-with-body -X POST "$SUPABASE_URL/storage/v1/object/app-bundles/$STORAGE_PATH" \
+            -H "Authorization: Bearer $SERVICE_KEY" -H "apikey: $SERVICE_KEY" \
+            -H "Content-Type: application/zip" --data-binary @bundle.zip
+          BODY=$(node -e "console.log(JSON.stringify({version:process.env.BUNDLE_VERSION,channel:process.env.CHANNEL,storage_path:process.env.STORAGE_PATH,sha256:process.env.SHA,min_native_code:Number(process.env.MIN_NATIVE),signature:process.env.SIG,notes:process.env.NOTES||null}))")
+          curl -sS --fail-with-body -X POST "$SUPABASE_URL/rest/v1/app_bundles" \
+            -H "Authorization: Bearer $SERVICE_KEY" -H "apikey: $SERVICE_KEY" \
+            -H "Content-Type: application/json" -H "Prefer: return=minimal" -d "$BODY"
+          echo "✅ Bundle $BUNDLE_VERSION registered on channel $CHANNEL"
+
+      - name: Notify owner on Telegram (owner chat only, optional)
+        if: ${{ always() && job.status == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_OWNER_CHAT: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_OWNER_CHAT:-}" ]; then echo "No owner chat secret; skipping."; exit 0; fi
+          curl -sS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_OWNER_CHAT}" \
+            --data-urlencode "text=Web bundle ${BUNDLE_VERSION} is ready on ${CHANNEL}. It applies on the next app start."

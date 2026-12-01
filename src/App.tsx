@@ -36,6 +36,7 @@ import { DemoModeBanner } from "./components/demo/DemoModeBanner";
 import { CloudSyncProvider } from "./providers/CloudSyncProvider";
 import { clearDemoDataOnce } from "./lib/clear-demo-data";
 import { checkSettingsVersion } from "./lib/settings-version";
+import { initLiveUpdate } from "./lib/live-update";
 import { EVENTS } from "./lib/events";
 import { saveLastRoute } from "./lib/last-route";
 import { hideSplashScreen } from "./lib/splash-screen";
@@ -123,6 +124,9 @@ const AppContent = () => {
       hideSplashScreen();
     });
   }, []);
+
+  // Live Update: confirm the running web bundle (auto-rollback guard) and look for a newer signed one (native only).
+  useEffect(() => initLiveUpdate(), []);
 
   // Store reset on another device? Wipe this one and sign out (data-epoch.ts). Delayed so login/session are ready.
   useEffect(() => {

@@ -1,0 +1,199 @@
+/**
+ * Live Update (web bundle OTA) — تحديث الواجهة دون تثبيت APK جديد.
+ *
+ * يعمل على أندرويد/ويندوز-native فقط (Capacitor). يقرأ جدول app_bundles، يتحقق من توقيع Ed25519 الخاص بالحزمة
+ * (المفتاح الخاص لا يغادر GitHub Secrets) ثم يُنزّلها بواسطة @capgo/capacitor-updater في الوضع اليدوي،
+ * ويُفعّلها عند التشغيل التالي فقط (next) — لا إعادة تحميل أمام الكاشير أبداً.
+ * إن لم تستدعِ الحزمة الجديدة notifyAppReady خلال المهلة تعود الإضافة تلقائياً للحزمة السابقة.
+ *
+ * كل الدوال لا ترمي أخطاء للواجهة.
+ */
+import { Capacitor } from '@capacitor/core';
+import { verifyAsync } from '@noble/ed25519';
+import { supabase } from '@/integrations/supabase/client';
+import { isLocalDataMode } from '@/hooks/use-network-status';
+import { reportSecurityTamper } from '@/lib/security-tamper';
+
+/**
+ * المفتاح العام لتوقيع الحزم (Ed25519، base64 خام 32 بايت). القيمة الفارغة = التحديث الحي معطّل (يفشل مغلقاً).
+ * المفتاح الخاص المقابل هو سر GitHub باسم BUNDLE_SIGNING_PRIVATE_KEY ولا يوجد في المستودع.
+ */
+export const BUNDLE_PUBLIC_KEY_B64 = '';
+
+const BUCKET = 'app-bundles';
+const CHANNEL_KEY = 'posflow_update_channel';
+const LAST_CHECK_KEY = 'posflow_web_last_check';
+const BUNDLE_VERSION_KEY = 'posflow_web_bundle_version';
+const TRIED_KEY = 'posflow_web_tried_versions';
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const FIRST_CHECK_DELAY_MS = 10_000;
+
+export type UpdateChannel = 'beta' | 'stable';
+
+export interface BundleRow {
+  version: string;
+  channel: string;
+  storage_path: string;
+  sha256: string;
+  min_native_code: number;
+  signature: string;
+}
+
+/** السلسلة الموقّعة: القناة ثابتة 'any' كي لا ينكسر التوقيع عند الترقية من beta إلى stable. */
+export function canonicalManifest(b: Pick<BundleRow, 'version' | 'sha256' | 'min_native_code' | 'storage_path'>): string {
+  return `${b.version}|${b.sha256}|any|${b.min_native_code}|${b.storage_path}`;
+}
+
+const b64ToBytes = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+
+export async function verifyBundleSignature(b: BundleRow, publicKeyB64: string = BUNDLE_PUBLIC_KEY_B64): Promise<boolean> {
+  if (!publicKeyB64 || !b?.signature) return false;
+  try {
+    return await verifyAsync(
+      b64ToBytes(b.signature),
+      new TextEncoder().encode(canonicalManifest(b)),
+      b64ToBytes(publicKeyB64),
+    );
+  } catch {
+    return false;
+  }
+}
+
+const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+
+export function getUpdateChannel(): UpdateChannel {
+  return lsGet(CHANNEL_KEY) === 'beta' ? 'beta' : 'stable';
+}
+
+export function setUpdateChannel(channel: UpdateChannel): void {
+  lsSet(CHANNEL_KEY, channel);
+}
+
+/** نسخة حزمة الواجهة الحالية كما عرفها التطبيق آخر مرة (متزامنة، للسجلات وشاشة «حول»). */
+export function getCachedWebBundleVersion(): string {
+  return lsGet(BUNDLE_VERSION_KEY) || 'builtin';
+}
+
+const readTried = (): string[] => {
+  try { const v = JSON.parse(lsGet(TRIED_KEY) || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
+};
+
+const isNative = (): boolean => {
+  try { return Capacitor.isNativePlatform(); } catch { return false; }
+};
+
+async function loadUpdater() {
+  const mod = await import('@capgo/capacitor-updater');
+  return mod.CapacitorUpdater;
+}
+
+async function getNativeCode(): Promise<number> {
+  const { App } = await import('@capacitor/app');
+  const info = await App.getInfo();
+  const n = parseInt(String(info.build), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** يُستدعى فور رسم التطبيق بنجاح: يثبّت الحزمة الحالية ويمنع التراجع التلقائي. */
+export async function markAppReady(): Promise<void> {
+  if (!isNative()) return;
+  try {
+    const updater = await loadUpdater();
+    await updater.notifyAppReady();
+    const cur = await updater.current();
+    lsSet(BUNDLE_VERSION_KEY, cur?.bundle?.version || 'builtin');
+  } catch (err) {
+    console.warn('[LiveUpdate] notifyAppReady failed:', err);
+  }
+}
+
+export interface UpdateStatus {
+  bundleVersion: string;
+  channel: UpdateChannel;
+  lastCheckAt: number | null;
+  nativeSupported: boolean;
+}
+
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  let bundleVersion = getCachedWebBundleVersion();
+  if (isNative()) {
+    try {
+      const cur = await (await loadUpdater()).current();
+      bundleVersion = cur?.bundle?.version || 'builtin';
+      lsSet(BUNDLE_VERSION_KEY, bundleVersion);
+    } catch { /* keep cached */ }
+  }
+  const last = Number(lsGet(LAST_CHECK_KEY) || 0);
+  return { bundleVersion, channel: getUpdateChannel(), lastCheckAt: last > 0 ? last : null, nativeSupported: isNative() };
+}
+
+export type CheckResult = 'skipped' | 'up-to-date' | 'downloaded' | 'bad-signature' | 'error';
+
+/** يفحص أحدث حزمة مسموحة، يتحقق من توقيعها، يُنزّلها ويجهّزها للتشغيل التالي. */
+export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise<CheckResult> {
+  if (!isNative()) return 'skipped';
+  try {
+    if (isLocalDataMode()) return 'skipped';
+    const now = Date.now();
+    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < CHECK_INTERVAL_MS) return 'skipped';
+    lsSet(LAST_CHECK_KEY, String(now));
+
+    const channels = getUpdateChannel() === 'beta' ? ['beta', 'stable'] : ['stable'];
+    const nativeCode = await getNativeCode();
+
+    const { data, error } = await (supabase.from('app_bundles' as never) as unknown as {
+      select: (c: string) => { in: (c: string, v: string[]) => { eq: (c: string, v: boolean) => { lte: (c: string, v: number) => {
+        order: (c: string, o: { ascending: boolean }) => { limit: (n: number) => Promise<{ data: BundleRow[] | null; error: unknown }> } } } } };
+    }).select('version,channel,storage_path,sha256,min_native_code,signature')
+      .in('channel', channels).eq('is_active', true).lte('min_native_code', nativeCode)
+      .order('created_at', { ascending: false }).limit(1);
+    if (error || !data || data.length === 0) return 'up-to-date';
+    const target = data[0];
+
+    const updater = await loadUpdater();
+    const current = await updater.current();
+    const currentVersion = current?.bundle?.version || 'builtin';
+    // Already running it, or already staged it (or tried it and it was rolled back): do nothing.
+    if (target.version === currentVersion || readTried().includes(target.version)) return 'up-to-date';
+
+    if (!(await verifyBundleSignature(target))) {
+      try {
+        const { getDeviceId } = await import('@/lib/device-fingerprint');
+        await reportSecurityTamper('license_tamper', await getDeviceId(), { kind: 'bad_bundle_signature', version: target.version });
+      } catch { /* reporting is best-effort */ }
+      return 'bad-signature';
+    }
+
+    const url = supabase.storage.from(BUCKET).getPublicUrl(target.storage_path).data.publicUrl;
+    const bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
+    await updater.next({ id: bundle.id });
+    lsSet(TRIED_KEY, JSON.stringify([...readTried(), target.version].slice(-20)));
+
+    try {
+      const { showSmartToast } = await import('@/hooks/use-smart-toast');
+      showSmartToast({ type: 'info', title: 'تحديث جاهز', description: 'يُطبَّق عند فتح التطبيق المرة القادمة' });
+    } catch { /* toast is optional */ }
+    return 'downloaded';
+  } catch (err) {
+    console.warn('[LiveUpdate] check failed:', err);
+    return 'error';
+  }
+}
+
+let initialized = false;
+
+/** نقطة الدخول الوحيدة من App.tsx: تثبيت الحزمة، فحص بعد 10 ثوانٍ، وفحص عند العودة للواجهة الأمامية. */
+export function initLiveUpdate(): () => void {
+  if (!isNative() || initialized) return () => undefined;
+  initialized = true;
+  void markAppReady();
+  const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
+  let removeListener: (() => void) | null = null;
+  let disposed = false;
+  void import('@capacitor/app').then(async ({ App }) => {
+    const handle = await App.addListener('appStateChange', (s) => { if (s.isActive) void checkForWebUpdate(); });
+    if (disposed) void handle.remove(); else removeListener = () => { void handle.remove(); };
+  }).catch(() => undefined);
+  return () => { disposed = true; clearTimeout(timer); removeListener?.(); initialized = false; };
+}

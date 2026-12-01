@@ -13,6 +13,7 @@ import { isLocalDataMode } from '@/hooks/use-network-status';
 import { secureSet, secureGet, secureRemove } from './secure-storage';
 import { supabase } from '@/integrations/supabase/client';
 import type { Json } from '@/integrations/supabase/types';
+import { getCachedWebBundleVersion } from '@/lib/live-update';
 
 export type ErrorRadarType = 
   | 'react_boundary'
@@ -413,6 +414,7 @@ async function sendErrorLogToServer(log: QueuedErrorRadarLog): Promise<SendResul
           severity: log.severity,
           user_role: log.userRole,
           occurrences: log.occurrences,
+          web_bundle: getCachedWebBundleVersion(),
           breadcrumbs: log.breadcrumbs || [],
         } as unknown as Json,
         is_resolved: false,

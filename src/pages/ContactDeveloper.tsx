@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/sonner-bridge';
 import { CURRENT_VERSION_NAME } from '@/lib/remote-updates';
+import { getCachedWebBundleVersion, getUpdateChannel, setUpdateChannel, getUpdateStatus } from '@/lib/live-update';
 import { checkTelegramRelease, compareReleaseVersions } from '@/lib/telegram-updates';
 import { Download, Loader2 } from 'lucide-react';
 import { InlineSupportChatPanel } from '@/components/support/InlineSupportChatPanel';
@@ -25,6 +26,23 @@ export default function ContactDeveloper() {
   const [chatOpen, setChatOpen] = useState(true);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [publishedVersion, setPublishedVersion] = useState<string>();
+  const [webBundle, setWebBundle] = useState<string>(getCachedWebBundleVersion());
+  const [betaChannel, setBetaChannel] = useState<boolean>(getUpdateChannel() === 'beta');
+  const [bundleTaps, setBundleTaps] = useState(0);
+  useEffect(() => { void getUpdateStatus().then((st) => setWebBundle(st.bundleVersion)).catch(() => undefined); }, []);
+  // Hidden toggle (5 taps on the interface line) puts THIS device on the beta live-update channel.
+  const onBundleTap = () => {
+    const n = bundleTaps + 1;
+    if (n >= 5) {
+      const next = !betaChannel;
+      setUpdateChannel(next ? 'beta' : 'stable');
+      setBetaChannel(next);
+      setBundleTaps(0);
+      toast.success(next ? 'قناة التحديث: تجريبي' : 'قناة التحديث: عام');
+    } else {
+      setBundleTaps(n);
+    }
+  };
 
   const checkUpdate = async () => {
     setCheckingUpdate(true);
@@ -189,6 +207,9 @@ export default function ContactDeveloper() {
           <p className="text-[11px] text-muted-foreground">
             {isEn ? "Installed" : "المثبّت"} <bdi>v{CURRENT_VERSION_NAME}</bdi>
             {publishedVersion && <> · {isEn ? "Latest" : "المنشور"} <bdi>v{publishedVersion}</bdi></>}
+          </p>
+          <p className="text-[11px] text-muted-foreground" onClick={onBundleTap}>
+            {isEn ? "Interface" : "الواجهة"} <bdi>{webBundle}</bdi>{betaChannel && <> · <bdi>beta</bdi></>}
           </p>
         </div>
         <Button type="button" size="sm" className="shrink-0 gap-1.5" disabled={checkingUpdate} onClick={() => void checkUpdate()}>

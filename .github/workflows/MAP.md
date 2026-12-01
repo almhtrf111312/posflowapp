@@ -9,5 +9,6 @@ CI workflows. Role per file.
 | `build-windows.yml` | Builds the Windows installer/portable app. |
 | `cleanup-artifacts.yml` | Prunes old build artifacts. |
 | `maps-check.yml` | Fails if any MAP.md is stale or a file lacks a description (npm run maps:check). |
+| `publish-web-bundle.yml` | Manual: builds dist, zips, signs (Ed25519) and registers a web bundle in app_bundles for Live Update. |
 | `supabase-keepalive.yml` | Periodic ping that keeps the Supabase project active. |
 | `telegram-public-release.yml` | Manual dispatch: sends the ready APK to the Telegram channel. |

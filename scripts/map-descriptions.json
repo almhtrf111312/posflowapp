@@ -1,5 +1,6 @@
 {
   ".github/workflows/build-apk.yml": "Builds the signed release APK; publishes artifact, rolling latest release and metadata.",
+  ".github/workflows/publish-web-bundle.yml": "Manual: builds dist, zips, signs (Ed25519) and registers a web bundle in app_bundles for Live Update.",
   ".github/workflows/build-windows.yml": "Builds the Windows installer/portable app.",
   ".github/workflows/cleanup-artifacts.yml": "Prunes old build artifacts.",
   ".github/workflows/maps-check.yml": "Fails if any MAP.md is stale or a file lacks a description (npm run maps:check).",
@@ -15,6 +16,7 @@
   "electron/main.js": "Electron main process: window, file/protocol loading, menu, desktop Google sign-in IPC.",
   "electron/preload.js": "Context-isolated preload bridge exposing desktop Google sign-in.",
   "scripts/apply-migrations-api.mjs": "Applies supabase/migrations to a Supabase project via the Management API.",
+  "scripts/sign-bundle.mjs": "Ed25519 key generation and bundle manifest signing for Live Update (used by publish-web-bundle.yml).",
   "scripts/bump-version.js": "Bumps version.json/package.json build number (used by hook and CI).",
   "scripts/download-fonts.mjs": "Downloads fonts into public/fonts for offline use.",
   "scripts/e2e/flowpos-e2e.mjs": "Playwright end-to-end check of purchases and sales against the database.",
@@ -291,6 +293,7 @@
   "src/lib/numeric-input.ts": "Numeric field helpers: empty a lone zero on focus, restore it on blur.",
   "src/lib/offline-image-store.ts": "Persistent IndexedDB store for product images offline.",
   "src/lib/offline-lease.ts": "Signed offline lease verification and trusted-time tracking.",
+  "src/lib/live-update.ts": "Live Update: verifies signed web bundles, downloads via capacitor-updater, applies on next start, auto-rollback guard.",
   "src/lib/offline-protection.ts": "Encrypts local data after prolonged offline; server-contact tracking.",
   "src/lib/partners-store.ts": "Local partners: shares, withdrawals, pending/profit records.",
   "src/lib/pdf-export.ts": "PDF export (jsPDF) with Arabic text shaping.",

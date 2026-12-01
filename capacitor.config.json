@@ -19,6 +19,14 @@
     },
     "Filesystem": {
       "androidExternalStorage": true
+    },
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "appReadyTimeout": 15000,
+      "resetWhenUpdate": true,
+      "statsUrl": "",
+      "updateUrl": "",
+      "channelUrl": ""
     }
   },
   "backgroundColor": "#f4f6fb"

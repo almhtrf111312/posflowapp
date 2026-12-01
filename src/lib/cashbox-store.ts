@@ -204,7 +204,9 @@ const decideForCurrentUser = () => {
   return decideCashDrawer({
     activeShiftId: getActiveShift()?.id,
     generalDrawerId: getCachedGeneralDrawerId(),
-    role: uid ? getCachedRole(uid)?.role : undefined,
+    // Right after login the role cache can still be empty: the user whose id IS the store (tenant) id is the owner.
+    // Without this the owner was treated as a cashier and the general drawer was refused (round-5 test M2).
+    role: uid ? (getCachedRole(uid)?.role ?? (getKnownTenantId() === uid ? 'admin' : undefined)) : undefined,
     sync,
     userId: uid,
   });

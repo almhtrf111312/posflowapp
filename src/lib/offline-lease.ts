@@ -21,7 +21,7 @@ import { getDeviceKey, secureSet, secureGet, secureRemove } from './secure-stora
 import { verifyAsync } from '@noble/ed25519';
 
 /** المفتاح العام لتوقيع Ed25519 — المفتاح الخاص لا يغادر الخادم أبداً */
-const LEASE_PUBLIC_KEY_B64 = '4LgiPzjwneJPJjg6ElvOEYh7yrGdyeAQwNb9mEgq7Dw=';
+const LEASE_PUBLIC_KEY_B64 = 'gfHU9SaOIKXbRxhp64UaCr13XNjPAars4pgfNoA5V5o=';
 const b64ToBytes = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 
 /** نتيجة التحقق من التوقيع: null = لم يُتحقق بعد */

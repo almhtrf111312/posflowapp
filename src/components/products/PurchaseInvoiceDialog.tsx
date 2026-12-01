@@ -30,7 +30,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { addWithdrawalFromShift, getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
-import { getEnabledCurrencies, round8 } from '@/lib/money-engine';
+import { getEnabledCurrencies, round8, roundForCurrency } from '@/lib/money-engine';
 import { loadSuppliersCloud, createSupplierCloud, SupplierBalance } from '@/lib/cloud/suppliers-cloud';
 import { addActivityLog } from '@/lib/activity-log';
 import { formatMoney } from '@/lib/utils';
@@ -429,7 +429,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     // تسجيل سحب مصروفات نقدية من الوردية النشطة إذا كان السداد نقداً لمنع عجز الصندوق
     const recordShiftCashWithdrawal = async () => {
       if (paymentMethod === 'cash' && paidFrom === 'drawer' && totalCost > 0) {
-        addWithdrawalFromShift(totalCost, payCurrency, round8(totalCost * payRate));
+        addWithdrawalFromShift(totalCost, payCurrency, roundForCurrency(round8(totalCost * payRate), payCurrency));
         try {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
@@ -457,7 +457,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
         paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
         paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
         paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
-        paidCurrencyAmount: paymentMethod === 'cash' ? round8(totalCost * payRate) : undefined,
+        paidCurrencyAmount: paymentMethod === 'cash' ? roundForCurrency(round8(totalCost * payRate), payCurrency) : undefined,
         paidRate: paymentMethod === 'cash' ? payRate : undefined,
         invoiceDate: currentInvoice.invoice_date,
         notes: currentInvoice.notes || undefined,
@@ -506,7 +506,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
           paid_shift_id: payingCash && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : null,
           payment_method: paymentMethod,
           paid_currency: payingCash ? payCurrency : null,
-          paid_currency_amount: payingCash ? round8(totalCost * payRate) : null,
+          paid_currency_amount: payingCash ? roundForCurrency(round8(totalCost * payRate), payCurrency) : null,
           paid_rate: payingCash ? payRate : null,
         } as never)
         .eq('id', currentInvoice.id);
@@ -552,7 +552,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
         paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
         paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
         paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
-        paidCurrencyAmount: paymentMethod === 'cash' ? round8(totalCost * payRate) : undefined,
+        paidCurrencyAmount: paymentMethod === 'cash' ? roundForCurrency(round8(totalCost * payRate), payCurrency) : undefined,
         paidRate: paymentMethod === 'cash' ? payRate : undefined,
         invoiceDate: currentInvoice.invoice_date,
         notes: currentInvoice.notes || undefined,
@@ -1050,7 +1050,8 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
                   onClick={goToFinalize}
                   disabled={invoiceItems.length === 0 || loading}
                 >
-                  <span>{t('purchases.finalize')} ({invoiceItems.length})</span>
+                  {/* With no line yet the button is disabled: say why instead of a faded "(0)" (owner's phone test). */}
+                  <span>{invoiceItems.length === 0 ? (!isRTL ? 'Add a product first' : 'أضف منتجاً أولاً ثم اضغط «إضافة»') : `${t('purchases.finalize')} (${invoiceItems.length})`}</span>
                   <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </Button>
               </>

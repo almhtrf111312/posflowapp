@@ -854,6 +854,8 @@ export default function Settings() {
     barcodeScanMode: 'search' | 'add';
     trackCapital?: boolean;
     initialCapital?: number;
+    slot1Code?: string;
+    slot2Code?: string;
   } | null>(null);
 
 
@@ -956,8 +958,14 @@ export default function Settings() {
         settingsSnapshotRef.current = {
           storeSettings: { ...merged.storeSettings },
           syncSettings: restoredSync,
-          primaryCurrency: merged.primaryCurrency,
-          enabledCurrencies: { ...merged.enabledCurrencies },
+          // The SAME values the inputs were just given (not the raw merged ones): otherwise leaving the store settings
+          // without touching anything asked «تجاهل التغييرات» (missing slot codes / capital, normalized primary currency).
+          primaryCurrency: initialNorm.primaryCurrencyCode,
+          slot1Code: s1Code,
+          slot2Code: s2Code,
+          trackCapital: merged.trackCapital,
+          initialCapital: merged.initialCapital,
+          enabledCurrencies: { ...loadedEnabled },
           // Same text form the inputs hold, so the unsaved-changes comparison and Revert see identical data
           exchangeRates: { ...loadedRates },
           currencyNames: { ...loadedNames },
@@ -998,6 +1006,8 @@ export default function Settings() {
         storeSettings: { ...storeSettings },
         syncSettings: { ...syncSettings },
         primaryCurrency,
+        slot1Code,
+        slot2Code,
         enabledCurrencies: { ...enabledCurrencies },
         exchangeRates: { ...exchangeRates },
         currencyNames: { ...currencyNames },
@@ -1176,6 +1186,22 @@ export default function Settings() {
   };
   useEffect(() => () => folderConsent.current?.(false), []);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  // Compare settings by value: key order, '' vs undefined and 5 vs '5' are not changes. The plain JSON/!== compare
+  // reported «تجاهل التغييرات» after only opening and leaving the store settings (owner's phone, 2026-12-01).
+  const sameSettingValue = (a: unknown, b: unknown): boolean => {
+    const norm = (v: unknown): unknown => {
+      if (v === null || v === undefined || v === '' || v === false) return null;
+      if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)) && /^-?[\d.]+$/.test(v.trim()))) return Number(v);
+      if (Array.isArray(v)) return v.map(norm);
+      if (typeof v === 'object') return Object.keys(v as object).sort().reduce((o, k) => {
+        const n = norm((v as Record<string, unknown>)[k]);
+        if (n !== null) (o as Record<string, unknown>)[k] = n;
+        return o;
+      }, {} as Record<string, unknown>);
+      return v;
+    };
+    return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+  };
   const hasUnsavedChanges = (() => {
     // Hide save bar on main screen (activeTab === null) or independent tabs
     if (!activeTab || INDEPENDENT_TABS.includes(activeTab)) return false;
@@ -1185,23 +1211,23 @@ export default function Settings() {
     // Check changes ONLY for the active tab to prevent false triggers
     if (activeTab === 'store') {
       return (
-        primaryCurrency !== snap.primaryCurrency ||
-        slot1Code !== (snap as typeof snap & { slot1Code?: string }).slot1Code ||
-        slot2Code !== (snap as typeof snap & { slot2Code?: string }).slot2Code ||
-        JSON.stringify(enabledCurrencies) !== JSON.stringify(snap.enabledCurrencies) ||
-        JSON.stringify(storeSettings) !== JSON.stringify(snap.storeSettings) ||
-        JSON.stringify(exchangeRates) !== JSON.stringify(snap.exchangeRates) ||
-        JSON.stringify(currencyNames) !== JSON.stringify(snap.currencyNames) ||
-        JSON.stringify(currencySymbols) !== JSON.stringify(snap.currencySymbols) ||
-        JSON.stringify(currencyDisplayMode) !== JSON.stringify(snap.currencyDisplayMode) ||
-        hideMaintenanceSection !== snap.hideMaintenanceSection ||
-        taxEnabled !== snap.taxEnabled ||
-        taxRate !== snap.taxRate ||
-        discountPercentEnabled !== snap.discountPercentEnabled ||
-        discountFixedEnabled !== snap.discountFixedEnabled ||
-        barcodeScanMode !== snap.barcodeScanMode ||
-        trackCapital !== snap.trackCapital ||
-        initialCapital !== snap.initialCapital
+        !sameSettingValue(primaryCurrency, snap.primaryCurrency) ||
+        !sameSettingValue(slot1Code, (snap as typeof snap & { slot1Code?: string }).slot1Code) ||
+        !sameSettingValue(slot2Code, (snap as typeof snap & { slot2Code?: string }).slot2Code) ||
+        !sameSettingValue(enabledCurrencies, snap.enabledCurrencies) ||
+        !sameSettingValue(storeSettings, snap.storeSettings) ||
+        !sameSettingValue(exchangeRates, snap.exchangeRates) ||
+        !sameSettingValue(currencyNames, snap.currencyNames) ||
+        !sameSettingValue(currencySymbols, snap.currencySymbols) ||
+        !sameSettingValue(currencyDisplayMode, snap.currencyDisplayMode) ||
+        !sameSettingValue(hideMaintenanceSection, snap.hideMaintenanceSection) ||
+        !sameSettingValue(taxEnabled, snap.taxEnabled) ||
+        !sameSettingValue(taxRate, snap.taxRate) ||
+        !sameSettingValue(discountPercentEnabled, snap.discountPercentEnabled) ||
+        !sameSettingValue(discountFixedEnabled, snap.discountFixedEnabled) ||
+        !sameSettingValue(barcodeScanMode, snap.barcodeScanMode) ||
+        !sameSettingValue(trackCapital, snap.trackCapital) ||
+        !sameSettingValue(initialCapital, snap.initialCapital)
       );
     }
 
@@ -1426,6 +1452,8 @@ export default function Settings() {
       settingsSnapshotRef.current = {
         storeSettings: { ...storeSettings },
         primaryCurrency,
+        slot1Code,
+        slot2Code,
         enabledCurrencies: { ...cleanEnabledCurrencies },
         exchangeRates: { ...exchangeRates },
         currencyNames: { ...cleanCurrencyNames },

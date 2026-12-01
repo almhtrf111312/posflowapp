@@ -67,7 +67,19 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading }: PurchaseInv
   const { t } = useLanguage();
   const fieldsConfig = getEffectiveFieldsConfig();
   const m = useMoney();
-  const [inputCurrency, setInputCurrency] = useState<string>(() => m.activeCode);
+  // Entry currency of the purchase prices: the one used last time (it followed the POS currency before, so prices were
+  // typed in SYP by mistake and a 10 SYP cost became $0.00 — owner's phone test 2026-12-01).
+  const [inputCurrency, setInputCurrencyState] = useState<string>(() => {
+    try {
+      const last = localStorage.getItem('posflow_purchase_entry_ccy');
+      if (last && (last === 'USD' || m.enabledCurrencies.some(c => c.code === last))) return last;
+    } catch { /* storage unavailable */ }
+    return 'USD';
+  });
+  const setInputCurrency = (code: string) => {
+    setInputCurrencyState(code);
+    try { localStorage.setItem('posflow_purchase_entry_ccy', code); } catch { /* ignore */ }
+  };
   const currentDef = m.getCurrencyDef(inputCurrency);
   const currentRate = currentDef.rate;
   const currencySymbol = currentDef.symbol;

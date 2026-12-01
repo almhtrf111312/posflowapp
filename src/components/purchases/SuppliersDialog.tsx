@@ -155,7 +155,7 @@ export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenC
                   className="w-full flex items-center justify-between gap-2 rounded-xl border border-border p-3 text-start hover:bg-muted/40 transition-colors">
                   <span className="font-medium">{s.name}{s.company ? ` (${s.company})` : ''}</span>
                   <span className={s.balance_due > 0 ? 'text-destructive font-mono' : s.balance_due < 0 ? 'text-success font-mono' : 'text-muted-foreground font-mono'}>
-                    {s.balance_due > 0 ? <>علينا <span dir="ltr" className="inline-block tabular-nums">{formatMoney(s.balance_due)}</span></> : s.balance_due < 0 ? <>لنا <span dir="ltr" className="inline-block tabular-nums">{formatMoney(-s.balance_due)}</span></> : 'مسدّد'}
+                    {s.balance_due > 0 ? <>دين للمورد: <span dir="ltr" className="inline-block tabular-nums">{formatMoney(s.balance_due)}</span></> : s.balance_due < 0 ? <>رصيد لنا عنده: <span dir="ltr" className="inline-block tabular-nums">{formatMoney(-s.balance_due)}</span></> : 'مسدّد'}
                   </span>
                 </button>
               ))}
@@ -178,36 +178,35 @@ export function SuppliersDialog({ open, onOpenChange }: { open: boolean; onOpenC
                   <Button className="flex-1" variant="outline" disabled={due >= 0} onClick={() => startMode('refund')}>استرداد من المورد</Button>
                 </div>
               )}
+              {!mode && due <= 0 && <p className="text-xs text-muted-foreground">لا يوجد دين لهذا المورد الآن، لذلك زر الدفع غير متاح.</p>}
 
               {mode && (
                 <div className="rounded-xl border border-border p-3 space-y-3">
                   <div className="space-y-1.5">
-                    <Label>{mode === 'pay' ? 'مبلغ الدفعة' : 'المبلغ المسترد'}</Label>
+                    <Label>{mode === 'pay' ? 'مبلغ الدفعة' : 'المبلغ المسترد'} ({ccy})</Label>
                     <Input dir="ltr" className="tabular-nums" type="number" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} />
                   </div>
-                  {currencies.length > 1 && (
+                  {currencies.length > 1 && (<>
+                    <p className="text-xs text-muted-foreground">العملة</p>
                     <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="عملة الدفعة">
                       {currencies.map(c => (
                         <Button key={c.code} type="button" size="sm" role="radio" aria-checked={ccy === c.code}
                           variant={ccy === c.code ? 'default' : 'outline'} onClick={() => setCcy(c.code)}>{c.code}</Button>
                       ))}
                     </div>
-                  )}
+                 </>)}
                   <Input placeholder="ملاحظة (اختياري)" value={note} onChange={e => setNote(e.target.value)} />
-                  <RadioGroup value={source} onValueChange={v => setSource(v as SupplierMoneySource)} className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <RadioGroupItem value="drawer" id="sup-src-drawer" disabled={!shift} />
-                      <Label htmlFor="sup-src-drawer" className="text-sm">
-                        {mode === 'pay' ? 'من الصندوق' : 'يدخل الصندوق'}{!shift ? ' — لا توجد وردية مفتوحة' : getActiveShift() ? ' (الوردية المفتوحة)' : ' (الصندوق العام)'}
-                      </Label>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <RadioGroupItem value="external" id="sup-src-ext" />
-                      <Label htmlFor="sup-src-ext" className="text-sm">
-                        {mode === 'pay' ? 'من مصدر خارجي (لا يمسّ الصندوق)' : 'يُستلم خارج الصندوق'}
-                      </Label>
-                    </div>
-                  </RadioGroup>
+                  <p className="text-xs text-muted-foreground">{mode === 'pay' ? 'من أين تُدفع؟' : 'أين يدخل المبلغ؟'}</p>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup">
+                    <Button type="button" role="radio" aria-checked={source === 'drawer'} disabled={!shift}
+                      variant={source === 'drawer' ? 'default' : 'outline'} onClick={() => setSource('drawer')} className="h-auto py-2 whitespace-normal">
+                      {!shift ? 'الصندوق (لا توجد وردية)' : getActiveShift() ? 'الوردية المفتوحة' : 'الصندوق العام'}
+                    </Button>
+                    <Button type="button" role="radio" aria-checked={source === 'external'}
+                      variant={source === 'external' ? 'default' : 'outline'} onClick={() => setSource('external')} className="h-auto py-2 whitespace-normal">
+                      {mode === 'pay' ? 'من خارج الصندوق' : 'خارج الصندوق'}
+                    </Button>
+                  </div>
                   <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <Button variant="outline" size="default" disabled={busy} onClick={() => setMode(null)}>إلغاء</Button>
                     <Button variant="default" size="default" disabled={busy} onClick={submit}>

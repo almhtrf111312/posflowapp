@@ -464,10 +464,10 @@ export function PurchaseInvoiceViewDialog({
                 <div className="p-3 bg-warning/10 border border-warning/30 rounded-xl space-y-2 text-xs">
                   <div className="flex items-center gap-1.5 font-bold text-warning">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>{isEn ? "Protected Atomic Accounting Edit" : "تعديل محاسبي ذري محمي"}</span>
+                    <span>{isEn ? "Edit invoice" : "تعديل الفاتورة"}</span>
                   </div>
                   <p className="text-muted-foreground leading-relaxed">
-                    {isEn ? "Saving this edit atomically reverses original stock and balance entries, records the updated lines, recalculates weighted-average cost, and marks the previous invoice as superseded." : "سيتم عكس حركة المخزون والذمة للأسطر القديمة وتسجيل الأسطر المعدلة كحركات جديدة وإعادة احتساب متوسط التكلفة آلياً، وتعليم الفاتورة القديمة كمستبدلة."}
+                    {isEn ? "Stock and the supplier balance are corrected automatically." : "المخزون ودين المورد يُصحَّحان تلقائياً."}
                   </p>
                   <div>
                     <label className="block text-[11px] font-medium text-foreground mb-1">{isEn ? "Edit Reason:" : "سبب التعديل:"}</label>
@@ -695,7 +695,7 @@ export function PurchaseInvoiceViewDialog({
                 ) : (
                   <>
                     <Save className="w-4 h-4" />
-                    {isEn ? "Save Accounting Edit" : "حفظ التعديل المحاسبي"}
+                    {isEn ? "Save changes" : "حفظ التعديل"}
                   </>
                 )}
               </Button>

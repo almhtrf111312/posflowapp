@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Loader2, Landmark } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { formatMoney } from '@/lib/utils';
-import { round8, getEnabledCurrencies } from '@/lib/money-engine';
+import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
 import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { addActivityLog } from '@/lib/activity-log';
 import {
@@ -163,7 +163,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
             {balance === null ? '—' : formatMoney(balance, 'USD')}
           </div>
           {Object.entries(byCurrency).filter(([code, v]) => code !== 'USD' && v !== 0).map(([code, v]) => (
-            <div key={code} dir="ltr" className="text-xs tabular-nums text-muted-foreground">{v} {code}</div>
+            <div key={code} dir="ltr" className="text-xs tabular-nums text-muted-foreground">{roundForCurrency(v, code)} {code}</div>
           ))}
         </div>
       </CardHeader>
@@ -198,7 +198,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
                   <span>{isEn ? 'Counted' : 'المعدود'} {c.code}</span>
                   <span className="text-xs text-muted-foreground">
                     {isEn ? 'Expected' : 'المتوقع'}:{' '}
-                    <b dir="ltr" className={(byCurrency[c.code] ?? 0) < 0 ? 'tabular-nums text-destructive' : 'tabular-nums text-foreground'}>{byCurrency[c.code] ?? 0} {c.code}</b>
+                    <b dir="ltr" className={(byCurrency[c.code] ?? 0) < 0 ? 'tabular-nums text-destructive' : 'tabular-nums text-foreground'}>{roundForCurrency(byCurrency[c.code] ?? 0, c.code)} {c.code}</b>
                   </span>
                 </Label>
                 <Input type="number" inputMode="decimal" min="0" value={counts[c.code] ?? ''} disabled={c.code !== 'USD' && !c.rate}

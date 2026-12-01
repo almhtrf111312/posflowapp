@@ -2299,7 +2299,7 @@ function ReportsContent() {
     return topChartDay;
   }, [chartDays, selectedDayDate, topChartDay]);
 
-  const storeInfo = useMemo(() => getStoreInfo(), []);
+  const storeInfo = getStoreInfo(); // read on every render: a memo kept the default name «متجري» from before the settings loaded
 
   const handleSwitchView = (tab: 'summary' | 'detailed' | 'comprehensive') => {
     setViewTab(tab);

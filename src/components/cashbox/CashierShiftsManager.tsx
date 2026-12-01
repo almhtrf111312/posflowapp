@@ -12,7 +12,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2, PlayCircle, StopCircle, Users } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
-import { round8, getEnabledCurrencies } from '@/lib/money-engine';
+import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
+import { getCachedGeneralDrawerId } from '@/lib/cashbox-store';
 import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { formatMoney, formatDateTime } from '@/lib/utils';
 import { addActivityLog } from '@/lib/activity-log';
@@ -47,6 +48,9 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
   const openCurrencies = [{ code: 'USD', rate: 1 }, ...getEnabledCurrencies()
     .filter(c => c.code.toUpperCase() !== 'USD' && c.rate > 0).map(c => ({ code: c.code.toUpperCase(), rate: c.rate }))];
   const [busy, setBusy] = useState(false);
+  // Owner decision 2026-12-01 (M14): opening a shift with more of a currency than the general drawer holds is allowed
+  // after a warning. The first tap shows the warning; the second tap («فتح رغم ذلك») opens the shift.
+  const [shortWarning, setShortWarning] = useState<string | null>(null);
   const [detailsRow, setDetailsRow] = useState<OpenRow | null>(null);
   const detailsInput = useMemo(() => (detailsRow ? {
     id: detailsRow.id, userName: detailsRow.cashier_name || (isEn ? 'Cashier' : 'كاشير'), openedAt: detailsRow.opened_at,
@@ -153,6 +157,25 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
       toast.error(isEn ? 'Choose a cashier and an opening amount' : 'اختر الكاشير وأدخل رصيد الافتتاح');
       return;
     }
+    if (!shortWarning) {
+      const gid = getCachedGeneralDrawerId();
+      if (gid) {
+        const rows = await loadShiftMovements(gid);
+        const held: Record<string, number> = {};
+        rows.forEach(r => {
+          const code = (r.currency || 'USD').toUpperCase();
+          const sign = INFLOW_TYPES.includes(r.type) ? 1 : OUTFLOW_TYPES.includes(r.type) ? -1 : 0;
+          held[code] = round8((held[code] || 0) + sign * Number(r.currency_amount ?? r.amount));
+        });
+        const short = Object.entries(byCcy).filter(([code, units]) => units > (held[code] || 0) + 1e-8);
+        if (short.length > 0) {
+          setShortWarning(short.map(([code, units]) => isEn
+            ? `${code}: opening ${roundForCurrency(units, code)}, the general drawer has ${roundForCurrency(held[code] || 0, code)}`
+            : `${code}: الافتتاح ${roundForCurrency(units, code)} والصندوق العام فيه ${roundForCurrency(held[code] || 0, code)}`).join(' · '));
+          return;
+        }
+      }
+    }
     setBusy(true);
     try {
       const res = await openShiftCloud({
@@ -170,6 +193,7 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
         setOpening(false);
         setOpenFor('');
         setOpenAmounts({});
+        setShortWarning(null);
       }
       await reload();
       onChanged?.();
@@ -301,16 +325,21 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
               <div key={c.code} className="space-y-1">
                 <Label>{isEn ? 'Opening cash' : 'رصيد الافتتاح'} ({c.code})</Label>
                 <Input type="number" inputMode="decimal" min="0" value={openAmounts[c.code] ?? ''}
-                  onChange={e => setOpenAmounts(prev => ({ ...prev, [c.code]: e.target.value }))} />
+                  onChange={e => { setShortWarning(null); setOpenAmounts(prev => ({ ...prev, [c.code]: e.target.value })); }} />
               </div>
             ))}
             <p className="text-xs text-muted-foreground">{isEn ? 'The opening cash is taken from the general drawer.' : 'رصيد الافتتاح يُسحب من الصندوق العام.'}</p>
+            {shortWarning && (
+              <p className="text-sm rounded-xl border border-warning/40 bg-warning/10 p-2 text-foreground">
+                {isEn ? 'The general drawer does not hold enough: ' : 'الصندوق العام لا يكفي: '}{shortWarning}
+              </p>
+            )}
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpening(false)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+            <Button variant="outline" onClick={() => { setOpening(false); setShortWarning(null); }}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
             <Button onClick={submitOpen} disabled={busy}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isEn ? 'Open shift' : 'فتح الوردية'}
+              {shortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : (isEn ? 'Open shift' : 'فتح الوردية')}
             </Button>
           </DialogFooter>
         </DialogContent>

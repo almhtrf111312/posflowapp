@@ -80,7 +80,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleLanguageChange = (e: CustomEvent<Language>) => {
-      setLanguageState(e.detail);
+      // The browser fires its own 'languagechange' (no detail) when the system language or the WebView resumes.
+      // Taking it as the app language set the context to undefined: sidebar labels in English and the layout LTR while
+      // the rest stayed Arabic (seen on the owner's phone, 2026-12-01). Only our own event with a known language counts.
+      const lang = e?.detail;
+      if (typeof lang === 'string' && languages.some(l => l.code === lang)) setLanguageState(lang);
     };
 
     window.addEventListener('languagechange', handleLanguageChange as EventListener);

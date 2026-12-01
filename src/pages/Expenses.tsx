@@ -694,6 +694,28 @@ export default function Expenses() {
           </Button>
         </div>
       )}
+      {/* Each due fixed expense as its own card with «دفع الآن» (the notification opens this page; before, only a
+          summary banner was shown and the owner found no pay button). Paying removes it here and from the notifications. */}
+      {dueExpenses.length > 0 && (
+        <div className="space-y-2">
+          {dueExpenses.map(expense => (
+            <div key={expense.id} className="flex items-center justify-between gap-3 p-3 bg-card border border-warning/40 rounded-2xl">
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-foreground truncate">{expense.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {isRTL ? 'مستحق' : 'Due'}: <span dir="ltr" className="inline-block tabular-nums">{expense.nextDueDate}</span>
+                  {' · '}<span dir="ltr" className="inline-block font-bold text-foreground tabular-nums">{m.fmt(expense.amount)}</span>
+                </p>
+              </div>
+              <Button size="sm" className="bg-success hover:bg-success/90 text-success-foreground rounded-xl shrink-0"
+                onClick={() => { setSelectedRecurring(expense); setShowPayConfirmDialog(true); }}>
+                <Check className="w-4 h-4" />
+                {t('expenses.payNowButton')}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Compressed 4-Metric Stats Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">

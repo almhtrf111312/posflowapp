@@ -179,11 +179,9 @@ export const exportToPDF = async (options: PDFExportOptions): Promise<void> => {
     rate: reportCurr.isUsd ? 1 : reportCurr.rate,
     decimals: 2,
   };
-  const currencyLabel = getCurrencyDisplayLabel(
-    currencySnapshot.code,
-    currencySnapshot.symbol,
-    currencySnapshot.name
-  );
+  // Name + ISO code, not the symbol: the PDF font has no glyph for symbols such as ₺, so the header printed
+  // «عملة التقرير:» with nothing after it (owner's expenses PDF, 2026-12-01).
+  const currencyLabel = `${(currencySnapshot.name || getCurrencyDisplayLabel(currencySnapshot.code, currencySnapshot.symbol, currencySnapshot.name)).trim()} (${currencySnapshot.code})`;
 
   // Create PDF document
   const doc = new jsPDF({

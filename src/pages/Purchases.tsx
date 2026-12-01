@@ -159,6 +159,10 @@ export default function Purchases() {
                         <Eye className="w-3 h-3" />
                         {isEn ? "View Details" : "عرض التفاصيل"}
                       </Badge>
+                      {invoice.status === 'draft' && (
+                        // A purchase started but never finished (no stock, no supplier debt): marked so it is not taken for a real invoice.
+                        <Badge variant="outline" className="border-warning/50 text-warning">{isEn ? "Draft — not finished" : "مسودة — لم تُكمَل"}</Badge>
+                      )}
                     </div>
                     {invoice.supplier_company && (
                       <p className="text-xs text-muted-foreground">{invoice.supplier_company}</p>

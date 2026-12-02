@@ -1,3 +1,5 @@
+> **STATUS (2026-12-02): implemented and proven on a device** (download, apply-now, promote to stable). Plan deviations: hash-signature canonical string uses channel `any`; the updater's stats/update URLs are blank (nothing sent to Capgo); beta devices check every 5 min, others every 6 h + per-device jitter; beta-only «check now / apply now» buttons in the contact-developer page; bundles need APK build >= 685 (`minNativeForBundles`). Remaining proofs: see `docs/ISSUES_TRACKER.md` W-8.
+
 # Live Update (no new APK) — implementation plan + full handover
 
 > **For the next AI agent (new conversation).** Read this whole file first, then `AGENTS.md` (the constitution, mandatory).

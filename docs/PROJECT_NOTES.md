@@ -19,7 +19,7 @@
 - SQL and edge-function changes are made only through files in `supabase/migrations/` and `supabase/functions/`, applied manually by the owner. Rollback scripts for recent migrations live in `supabase/live-snapshots/` (`ROLLBACK_*.sql`, named in each migration header). Why: one source of truth, no conflicting fixes.
 
 ## Live Update (web bundle OTA) — operating notes
-- Publish: Actions → "Publish web bundle (Live Update)" → channel `beta`. Devices on beta (5 taps on the «الواجهة» line in the contact-developer page) take it in the background and apply it on the next cold start; no APK.
+- Publish: Actions → "Publish web bundle (Live Update)" → channel `beta`. Devices on beta (15 taps on the «الواجهة» line in the contact-developer page) take it in the background and apply it on the next cold start; no APK.
 - Promote/deactivate: Boss app → Releases tab → «تحديثات الواجهة». Devices pick the NEWEST active bundle (by `created_at`) their channel allows, so a real rollback = publish a new bundle built from the good code (promoting an older row does not make devices take it).
 - Native changes (plugins, permissions, icon, printer, camera) still need an APK; bump `minNativeForBundles` in `version.json` to that APK's versionCode so older APKs never receive a bundle that needs it.
 - Signature covers `version|sha256|any|min_native_code|storage_path` (channel excluded so promotion keeps it valid). Keys: `node scripts/sign-bundle.mjs keygen`; private key only in GitHub Secret `BUNDLE_SIGNING_PRIVATE_KEY`; public key in `src/lib/live-update.ts`.

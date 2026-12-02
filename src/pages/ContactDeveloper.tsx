@@ -52,10 +52,10 @@ export default function ContactDeveloper() {
     else if (r === 'error' || r === 'none') setLiveMsg('تعذّر التطبيق، سيُطبَّق عند فتح التطبيق القادم.');
   };
   useEffect(() => { void getUpdateStatus().then((st) => setWebBundle(st.bundleVersion)).catch(() => undefined); }, []);
-  // Hidden toggle (5 taps on the interface line) puts THIS device on the beta live-update channel.
+  // Hidden toggle (15 taps on the interface line) puts THIS device on the beta live-update channel.
   const onBundleTap = () => {
     const n = bundleTaps + 1;
-    if (n >= 5) {
+    if (n >= 15) {
       const next = !betaChannel;
       setUpdateChannel(next ? 'beta' : 'stable');
       setBetaChannel(next);

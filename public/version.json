@@ -1,9 +1,15 @@
 {
-  "versionCode": 685,
-  "versionName": "1.5.297",
-  "minNativeForBundles": 684,
-  "lastUpdated": "2026-12-01T23:32:34.801Z",
+  "versionCode": 686,
+  "versionName": "1.5.298",
+  "minNativeForBundles": 685,
+  "lastUpdated": "2026-12-03T09:41:27.055Z",
   "buildHistory": [
+    {
+      "versionCode": 686,
+      "versionName": "1.5.298",
+      "date": "2026-12-03",
+      "description": "Auto-bump on push (011ade6)"
+    },
     {
       "versionCode": 685,
       "versionName": "1.5.297",
@@ -117,12 +123,6 @@
       "versionName": "1.5.279",
       "date": "2026-11-25",
       "description": "Auto-bump on push (a2125ea)"
-    },
-    {
-      "versionCode": 666,
-      "versionName": "1.5.278",
-      "date": "2026-11-25",
-      "description": "Auto-bump on push (2650288)"
     }
   ]
 }

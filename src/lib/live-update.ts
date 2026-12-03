@@ -34,6 +34,8 @@ const JITTER_KEY = 'posflow_web_check_jitter_ms';
 /** TEST-ONLY: beta (owner's own) devices check often so a fresh test bundle is not missed. Customers are never on beta. */
 const BETA_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 10_000;
+const EVENTS_KEY = 'posflow_lu_events';
+const MAX_EVENTS = 40;
 /** How often the open app asks "is a check due?" (cheap: a localStorage read unless the throttle has expired). */
 const PERIODIC_TICK_MS = 15 * 60 * 1000;
 
@@ -100,6 +102,16 @@ const getDeviceJitterMs = (): number => {
 
 const checkIntervalMs = (): number =>
   getUpdateChannel() === 'beta' ? BETA_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS + getDeviceJitterMs();
+
+/** Small persistent ring buffer of native/lifecycle events (survives reloads/rollbacks) so a device can explain what it did. */
+function logLiveEvent(name: string, detail = ''): void {
+  try {
+    const list: string[] = JSON.parse(lsGet(EVENTS_KEY) || '[]');
+    const t = new Date().toISOString().slice(11, 19);
+    list.push(`${t} ${name}${detail ? ' ' + detail : ''}`);
+    lsSet(EVENTS_KEY, JSON.stringify(list.slice(-MAX_EVENTS)));
+  } catch { /* diagnostics are best-effort */ }
+}
 
 /** A downloaded bundle waiting for the next start (id needed to apply it immediately). */
 let stagedBundle: { id: string; version: string } | null = null;
@@ -256,12 +268,41 @@ export async function applyStagedBundleNow(): Promise<'applied' | 'busy' | 'none
   }
 }
 
+/** Plain-text snapshot for the hidden beta diagnostics: current/next bundle, every stored bundle with status, recent events. */
+export async function getLiveUpdateDiagnostics(): Promise<string> {
+  const out: string[] = [];
+  if (!isNative()) return 'not native';
+  try {
+    const { u } = await loadUpdater();
+    const cur = await u.current();
+    out.push(`current: ${cur?.bundle?.version || 'builtin'} (${cur?.bundle?.status || '-'})`);
+    try { const nx = await u.getNextBundle(); out.push(`next: ${nx ? `${nx.version} (${nx.status})` : 'none'}`); } catch (e) { out.push(`next: error ${String(e)}`); }
+    const l = await u.list();
+    out.push('bundles: ' + (l.bundles.map((b) => `${b.version}=${b.status}`).join(', ') || 'none'));
+  } catch (e) { out.push('diag error: ' + String(e)); }
+  out.push('events:');
+  try { out.push(...(JSON.parse(lsGet(EVENTS_KEY) || '[]') as string[]).slice(-20)); } catch { /* ignore */ }
+  return out.join('\n');
+}
+
+async function attachDiagnostics(): Promise<void> {
+  try {
+    const { u } = await loadUpdater();
+    for (const ev of ['set', 'setNext', 'appReloaded', 'appReady', 'updateFailed', 'downloadComplete', 'downloadFailed'] as const) {
+      await (u as unknown as { addListener: (e: string, f: (d: { bundle?: { version?: string } } | undefined) => void) => Promise<unknown> })
+        .addListener(ev, (d) => logLiveEvent(ev, d?.bundle?.version || ''));
+    }
+  } catch { /* best-effort */ }
+}
+
 let initialized = false;
 
 /** نقطة الدخول الوحيدة من App.tsx: تثبيت الحزمة، فحص بعد 10 ثوانٍ، وفحص عند العودة للواجهة الأمامية. */
 export function initLiveUpdate(): () => void {
   if (!isNative() || initialized) return () => undefined;
   initialized = true;
+  logLiveEvent('start', getCachedWebBundleVersion());
+  void attachDiagnostics();
   void markAppReady();
   const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
   // A POS tablet can stay open for days without ever going to the background: re-check periodically (the throttle inside
@@ -273,7 +314,7 @@ export function initLiveUpdate(): () => void {
   let removeListener: (() => void) | null = null;
   let disposed = false;
   void import('@capacitor/app').then(async ({ App }) => {
-    const handle = await App.addListener('appStateChange', (s) => { if (s.isActive) void checkForWebUpdate(); });
+    const handle = await App.addListener('appStateChange', (s) => { logLiveEvent(s.isActive ? 'fg' : 'bg'); if (s.isActive) void checkForWebUpdate(); });
     if (disposed) void handle.remove(); else removeListener = () => { void handle.remove(); };
   }).catch(() => undefined);
   return () => { disposed = true; clearTimeout(timer); clearInterval(periodic); authSub?.subscription?.unsubscribe(); removeListener?.(); initialized = false; };

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/sonner-bridge';
 import { CURRENT_VERSION_NAME } from '@/lib/remote-updates';
-import { getCachedWebBundleVersion, getUpdateChannel, setUpdateChannel, getUpdateStatus, checkForWebUpdate, applyStagedBundleNow } from '@/lib/live-update';
+import { getCachedWebBundleVersion, getUpdateChannel, setUpdateChannel, getUpdateStatus, checkForWebUpdate, applyStagedBundleNow, getLiveUpdateDiagnostics } from '@/lib/live-update';
 import { checkTelegramRelease, compareReleaseVersions } from '@/lib/telegram-updates';
 import { Download, Loader2 } from 'lucide-react';
 import { InlineSupportChatPanel } from '@/components/support/InlineSupportChatPanel';
@@ -32,6 +32,7 @@ export default function ContactDeveloper() {
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveMsg, setLiveMsg] = useState('');
   const [canApplyNow, setCanApplyNow] = useState(false);
+  const [liveDiag, setLiveDiag] = useState('');
   const checkLiveNow = async () => {
     setLiveBusy(true); setLiveMsg('');
     const r = await checkForWebUpdate({ force: true });
@@ -239,7 +240,9 @@ export default function ContactDeveloper() {
                 {liveBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : 'تحقق الآن'}
               </Button>
               {canApplyNow && <Button type="button" size="sm" className="h-7 px-2 text-[11px]" onClick={() => void applyLiveNow()}>تطبيق الآن</Button>}
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => void getLiveUpdateDiagnostics().then(setLiveDiag)}>تشخيص</Button>
               {liveMsg && <span className="text-[11px] text-muted-foreground">{liveMsg}</span>}
+              {liveDiag && <pre dir="ltr" className="mt-1 w-full whitespace-pre-wrap break-all rounded bg-muted p-2 text-[10px] leading-tight">{liveDiag}</pre>}
             </div>
           )}
         </div>

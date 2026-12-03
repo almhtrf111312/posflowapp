@@ -27,6 +27,8 @@ const impl: Record<string, any> = {
   next: async (o: any) => { calls.push('next:' + o.id); return {}; },
   set: async (o: any) => { calls.push('set:' + o.id); },
   list: async () => ({ bundles: s.bundles }),
+  getNextBundle: async () => s.next ?? null,
+  addListener: async (e: string, f: any) => { ((g.__listeners ??= {})[e] ??= []).push(f); return { remove: async () => undefined }; },
 };
 export const CapacitorUpdater = new Proxy({}, {
   get(_t, p: string) {

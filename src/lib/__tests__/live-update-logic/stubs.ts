@@ -58,6 +58,8 @@ export const supabase = {
 };
 
 export const isLocalDataMode = () => !!g.__offline;
+// Interface "up" (VPN) but the real probe fails -> g.__deadUplink.
+export const recheckConnectivityNow = async () => !g.__deadUplink;
 export const reportSecurityTamper = async (...a: any[]) => { (g.__tamper ??= []).push(a); };
 export const getDeviceId = async () => 'dev-1';
 export const showSmartToast = (d: any) => { (g.__toasts ??= []).push(d); };

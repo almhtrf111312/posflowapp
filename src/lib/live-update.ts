@@ -12,7 +12,7 @@
 import { Capacitor } from '@capacitor/core';
 import { verifyAsync } from '@noble/ed25519';
 import { supabase } from '@/integrations/supabase/client';
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isLocalDataMode, recheckConnectivityNow } from '@/hooks/use-network-status';
 import { reportSecurityTamper } from '@/lib/security-tamper';
 import { getActiveLocks } from '@/lib/transaction-lock';
 
@@ -170,6 +170,10 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
   let releaseThrottleOnFailure: (() => void) | null = null;
   try {
     if (isLocalDataMode()) return 'skipped';
+    // Manual check: don't trust the monitor's 30 s-old verdict (a VPN/Wi-Fi interface can stay "up" with a dead uplink).
+    // One real probe, only when the owner presses the button; no persistent connection, no extra traffic otherwise.
+    // Automatic checks need no probe: the app_bundles query below IS a real round-trip, and a failure never burns the throttle.
+    if (opts.force && !(await recheckConnectivityNow(4000))) return 'skipped';
     const now = Date.now();
     const previousCheck = lsGet(LAST_CHECK_KEY) || '0';
     if (!opts.force && now - Number(previousCheck) < checkIntervalMs()) return 'skipped';

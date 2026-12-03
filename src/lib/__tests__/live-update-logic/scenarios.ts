@@ -10,7 +10,7 @@ const { acquireLock, releaseLock } = await import('../../transaction-lock');
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra = '') => { if (cond) pass++; else fail++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  [' + extra + ']' : '')); };
 const row = (version: string, over: any = {}) => ({ version, channel: 'stable', storage_path: version + '.zip', sha256: 'abc', min_native_code: 685, signature: Buffer.from('GOOD-signature-bytes').toString('base64'), is_active: true, created_at: '2026-12-02T00:00:00Z', ...over });
-const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; };
+const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__deadUplink = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; };
 const H = 3600_000;
 const dl = () => g.__calls.some((c: string) => c.startsWith('download'));
 
@@ -120,6 +120,13 @@ ok('auth listener registered', typeof g.__authCb === 'function');
 dispose();
 ok('dispose unsubscribes auth listener', g.__authUnsub === true);
 g.setInterval = realSI; g.clearInterval = realCI;
+
+// VPN up, uplink dead: the interface looks online but the real probe fails.
+reset(); g.__rows = [row('1.5.297-w9')]; g.__deadUplink = true;
+ok('manual check with dead uplink (VPN): skipped, no query, no download', (await lu.checkForWebUpdate({ force: true })) === 'skipped' && g.__queries === 0 && !dl());
+ok('automatic check with dead uplink: query fails -> error, throttle not burnt', (await (async () => { g.__qerr = true; const r = await lu.checkForWebUpdate(); g.__qerr = false; return r; })()) === 'error' && (store.get('posflow_web_last_check') ?? '0') === '0');
+g.__deadUplink = false;
+ok('uplink back: manual check works', (await lu.checkForWebUpdate({ force: true })) === 'downloaded');
 
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
 (globalThis as any).__luResult = { pass, fail };

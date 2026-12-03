@@ -33,6 +33,8 @@ const JITTER_KEY = 'posflow_web_check_jitter_ms';
 /** TEST-ONLY: beta (owner's own) devices check often so a fresh test bundle is not missed. Customers are never on beta. */
 const BETA_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 10_000;
+/** How often the open app asks "is a check due?" (cheap: a localStorage read unless the throttle has expired). */
+const PERIODIC_TICK_MS = 15 * 60 * 1000;
 
 export type UpdateChannel = 'beta' | 'stable';
 
@@ -74,6 +76,8 @@ export function getUpdateChannel(): UpdateChannel {
 
 export function setUpdateChannel(channel: UpdateChannel): void {
   lsSet(CHANNEL_KEY, channel);
+  // A channel change must be honoured promptly: drop the throttle so the next foreground/periodic check runs at once.
+  lsSet(LAST_CHECK_KEY, '0');
 }
 
 /** نسخة حزمة الواجهة الحالية كما عرفها التطبيق آخر مرة (متزامنة، للسجلات وشاشة «حول»). */
@@ -161,11 +165,21 @@ export type CheckResult = 'skipped' | 'up-to-date' | 'downloaded' | 'bad-signatu
 /** يفحص أحدث حزمة مسموحة، يتحقق من توقيعها، يُنزّلها ويجهّزها للتشغيل التالي. */
 export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise<CheckResult> {
   if (!isNative()) return 'skipped';
+  let downloadStage = false;
+  let releaseThrottleOnFailure: (() => void) | null = null;
   try {
     if (isLocalDataMode()) return 'skipped';
     const now = Date.now();
-    if (!opts.force && now - Number(lsGet(LAST_CHECK_KEY) || 0) < checkIntervalMs()) return 'skipped';
+    const previousCheck = lsGet(LAST_CHECK_KEY) || '0';
+    if (!opts.force && now - Number(previousCheck) < checkIntervalMs()) return 'skipped';
+    // app_bundles is readable by signed-in users only (RLS). Without a session the query returns nothing, which must NOT
+    // consume the 6h throttle (a customer logging in later would otherwise wait up to ~7h for the first check).
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) return 'skipped';
     lsSet(LAST_CHECK_KEY, String(now));
+    // A failed query/network error must not burn the throttle either: give the next trigger a chance to retry.
+    const releaseThrottle = () => lsSet(LAST_CHECK_KEY, previousCheck);
+    releaseThrottleOnFailure = releaseThrottle;
 
     const channels = getUpdateChannel() === 'beta' ? ['beta', 'stable'] : ['stable'];
     const nativeCode = await getNativeCode();
@@ -176,7 +190,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     }).select('version,channel,storage_path,sha256,min_native_code,signature')
       .in('channel', channels).eq('is_active', true).lte('min_native_code', nativeCode)
       .order('created_at', { ascending: false }).limit(1);
-    if (error || !data || data.length === 0) return 'up-to-date';
+    if (error) { releaseThrottle(); return 'error'; }
+    if (!data || data.length === 0) return 'up-to-date';
     const target = data[0];
 
     const { u: updater } = await loadUpdater();
@@ -204,6 +219,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
       return 'bad-signature';
     }
 
+    downloadStage = true;
     const url = supabase.storage.from(BUCKET).getPublicUrl(target.storage_path).data.publicUrl;
     const bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
     await updater.next({ id: bundle.id });
@@ -217,6 +233,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     return 'downloaded';
   } catch (err) {
     console.warn('[LiveUpdate] check failed:', err);
+    if (!downloadStage) releaseThrottleOnFailure?.();
     return 'error';
   }
 }
@@ -242,11 +259,17 @@ export function initLiveUpdate(): () => void {
   initialized = true;
   void markAppReady();
   const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
+  // A POS tablet can stay open for days without ever going to the background: re-check periodically (the throttle inside
+  // checkForWebUpdate keeps the real network cadence at 6h + per-device offset) and right after a user signs in.
+  const periodic = setInterval(() => { void checkForWebUpdate(); }, PERIODIC_TICK_MS);
+  const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_IN') setTimeout(() => { void checkForWebUpdate(); }, 3000);
+  });
   let removeListener: (() => void) | null = null;
   let disposed = false;
   void import('@capacitor/app').then(async ({ App }) => {
     const handle = await App.addListener('appStateChange', (s) => { if (s.isActive) void checkForWebUpdate(); });
     if (disposed) void handle.remove(); else removeListener = () => { void handle.remove(); };
   }).catch(() => undefined);
-  return () => { disposed = true; clearTimeout(timer); removeListener?.(); initialized = false; };
+  return () => { disposed = true; clearTimeout(timer); clearInterval(periodic); authSub?.subscription?.unsubscribe(); removeListener?.(); initialized = false; };
 }

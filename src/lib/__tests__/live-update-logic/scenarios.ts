@@ -1,0 +1,126 @@
+// Scenario body for live-update-logic.test.ts: runs the REAL src/lib/live-update.ts against boundary stubs (see stubs.ts).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const g: any = globalThis;
+const store = new Map<string, string>();
+g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, String(v)), removeItem: (k: string) => void store.delete(k) };
+await import('./stubs');   // defines g.__calls / g.__upd
+const lu = await import('../../live-update');
+const { acquireLock, releaseLock } = await import('../../transaction-lock');
+
+let pass = 0, fail = 0;
+const ok = (name: string, cond: boolean, extra = '') => { if (cond) pass++; else fail++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  [' + extra + ']' : '')); };
+const row = (version: string, over: any = {}) => ({ version, channel: 'stable', storage_path: version + '.zip', sha256: 'abc', min_native_code: 685, signature: Buffer.from('GOOD-signature-bytes').toString('base64'), is_active: true, created_at: '2026-12-02T00:00:00Z', ...over });
+const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; };
+const H = 3600_000;
+const dl = () => g.__calls.some((c: string) => c.startsWith('download'));
+
+reset(); g.__native = false; g.__rows = [row('1.5.297-w9')];
+ok('non-native: skipped, no query', (await lu.checkForWebUpdate({ force: true })) === 'skipped' && g.__queries === 0);
+
+reset(); g.__offline = true; g.__rows = [row('1.5.297-w9')];
+ok('offline: skipped, no query, no download', (await lu.checkForWebUpdate()) === 'skipped' && g.__queries === 0 && !dl());
+ok('offline + force: still skipped', (await lu.checkForWebUpdate({ force: true })) === 'skipped' && g.__queries === 0);
+g.__offline = false;
+ok('back online: check runs and downloads', (await lu.checkForWebUpdate()) === 'downloaded' && g.__queries === 1, g.__calls.join(','));
+
+reset(); g.__rows = [row('1.5.297-w9')];
+ok('first check downloads + stages', (await lu.checkForWebUpdate()) === 'downloaded' && g.__calls.join(',') === 'download:1.5.297-w9,next:id1', g.__calls.join(','));
+ok('toast shown once', g.__toasts.length === 1);
+ok('immediate re-check throttled', (await lu.checkForWebUpdate()) === 'skipped');
+const jit = Number(store.get('posflow_web_check_jitter_ms'));
+ok('jitter persisted within (0,1h]', jit > 0 && jit <= H, String(jit));
+store.set('posflow_web_last_check', String(Date.now() - 5 * H));
+ok('5h since last check: still throttled', (await lu.checkForWebUpdate()) === 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - (6 * H + jit + 1000)));
+ok('6h+jitter since last check: runs again', (await lu.checkForWebUpdate()) !== 'skipped');
+
+reset(); lu.setUpdateChannel('beta'); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
+ok('beta first check downloads beta bundle', (await lu.checkForWebUpdate()) === 'downloaded');
+store.set('posflow_web_last_check', String(Date.now() - 4 * 60_000));
+ok('beta: 4 min -> throttled', (await lu.checkForWebUpdate()) === 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - 6 * 60_000));
+ok('beta: 6 min -> runs', (await lu.checkForWebUpdate()) !== 'skipped');
+reset(); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
+ok('stable device never sees a beta bundle', (await lu.checkForWebUpdate()) === 'up-to-date' && !dl());
+
+reset(); g.__rows = [row('1.5.297-w11', { min_native_code: 686 }), row('1.5.297-w12', { is_active: false })];
+ok('bundle needing newer APK / inactive bundle ignored', (await lu.checkForWebUpdate()) === 'up-to-date' && g.__calls.length === 0);
+
+reset(); g.__rows = [row('1.5.297-w9')]; g.__upd.current = { id: 'x', version: '1.5.297-w9' };
+ok('already on newest: up-to-date, no download', (await lu.checkForWebUpdate()) === 'up-to-date' && g.__calls.length === 0);
+
+reset(); g.__rows = [row('1.5.297-w9', { created_at: '2026-12-02T00:00:00Z' }), row('1.5.297-w13', { created_at: '2026-12-02T05:00:00Z' })];
+await lu.checkForWebUpdate();
+ok('newest active bundle chosen', g.__calls[0] === 'download:1.5.297-w13', g.__calls[0]);
+
+reset(); g.__rows = [row('1.5.297-bad', { signature: Buffer.from('BAD-signature-bytes').toString('base64') })];
+ok('bad signature rejected, nothing downloaded', (await lu.checkForWebUpdate()) === 'bad-signature' && !dl());
+ok('tamper reported license_tamper/bad_bundle_signature', g.__tamper.length === 1 && g.__tamper[0][0] === 'license_tamper' && g.__tamper[0][2].kind === 'bad_bundle_signature');
+
+reset(); g.__rows = [row('1.5.297-w9')];
+await lu.checkForWebUpdate();
+store.set('posflow_web_last_check', '0');
+ok('manual re-check of an already staged bundle reports downloaded', (await lu.checkForWebUpdate({ force: true })) === 'downloaded');
+const got = await acquireLock('pos-sale-test');
+ok('apply-now refused while a transaction lock is held', (await lu.applyStagedBundleNow()) === 'busy' && !g.__calls.some((c: string) => c.startsWith('set')), 'acquired=' + got.acquired);
+releaseLock(got.lockId as string);
+ok('apply-now switches to the staged bundle', (await lu.applyStagedBundleNow()) === 'applied' && g.__calls.includes('set:id1'), g.__calls.join(','));
+
+reset(); g.__rows = [row('1.5.297-w9')];
+await lu.checkForWebUpdate();
+g.__calls.length = 0; g.__build = 686; store.set('posflow_web_last_check', '0');
+ok('same bundle taken again after an APK update', (await lu.checkForWebUpdate()) === 'downloaded' && g.__calls[0] === 'download:1.5.297-w9');
+
+reset(); g.__upd.current = { id: 'a', version: '1.5.297-w9' };
+await lu.markAppReady();
+ok('notifyAppReady called and bundle version cached', g.__calls.includes('notifyAppReady') && lu.getCachedWebBundleVersion() === '1.5.297-w9');
+const st = await lu.getUpdateStatus();
+ok('getUpdateStatus reads the live bundle version', st.bundleVersion === '1.5.297-w9' && st.nativeSupported === true);
+
+
+// ---- review fixes ----
+reset(); g.__session = false; g.__rows = [row('1.5.297-w9')];
+ok('no session: skipped, no query, throttle NOT consumed', (await lu.checkForWebUpdate()) === 'skipped' && g.__queries === 0 && (store.get('posflow_web_last_check') ?? '0') === '0');
+g.__session = true;
+ok('after login: first check runs immediately', (await lu.checkForWebUpdate()) === 'downloaded');
+
+reset(); g.__rows = [row('1.5.297-w9')]; g.__qerr = true;
+ok('query error: returns error and does NOT consume throttle', (await lu.checkForWebUpdate()) === 'error' && (store.get('posflow_web_last_check') ?? '0') === '0');
+g.__qerr = false;
+ok('retry right after the failed query works', (await lu.checkForWebUpdate()) === 'downloaded');
+
+reset(); g.__rows = [row('1.5.297-w9')]; g.__upd.failDownload = true;
+const r1 = await lu.checkForWebUpdate();
+ok('download failure: error and throttle kept (no hammering)', r1 === 'error' && Number(store.get('posflow_web_last_check')) > 0, r1);
+g.__upd.failDownload = false;
+
+reset(); g.__rows = [row('1.5.297-w9')]; await lu.checkForWebUpdate();
+ok('throttle set after a good check', Number(store.get('posflow_web_last_check')) > 0);
+lu.setUpdateChannel('beta');
+ok('changing channel clears the throttle', store.get('posflow_web_last_check') === '0');
+
+// native rollback simulation: the plugin marks the bundle status=error and current returns to the previous bundle
+reset(); g.__rows = [row('1.5.297-w10', { channel: 'beta' })]; lu.setUpdateChannel('beta');
+await lu.checkForWebUpdate();
+g.__calls.length = 0; store.set('posflow_web_last_check', '0');
+g.__upd.bundles = g.__upd.bundles.map((b: any) => ({ ...b, status: 'error' })); g.__upd.current = { id: 'builtin', version: 'builtin' };
+ok('after native rollback: bad bundle is NOT downloaded again (no crash loop)', (await lu.checkForWebUpdate({ force: true })) === 'up-to-date' && !dl(), g.__calls.join(','));
+await lu.markAppReady();
+ok('after rollback the reported bundle is the previous one', lu.getCachedWebBundleVersion() === 'builtin');
+
+// periodic + login triggers
+reset(); g.__rows = [row('1.5.297-w9')];
+const timers: any[] = []; const realSI = g.setInterval; const realCI = g.clearInterval;
+g.setInterval = (fn: any, ms: number) => { timers.push({ fn, ms }); return 1; }; g.clearInterval = () => undefined;
+const dispose = lu.initLiveUpdate();
+ok('periodic tick registered (15 min)', timers.length === 1 && timers[0].ms === 15 * 60 * 1000);
+await timers[0].fn(); await new Promise((r) => setTimeout(r, 50));
+ok('periodic tick triggers a check', g.__queries >= 1 && dl());
+ok('auth listener registered', typeof g.__authCb === 'function');
+dispose();
+ok('dispose unsubscribes auth listener', g.__authUnsub === true);
+g.setInterval = realSI; g.clearInterval = realCI;
+
+console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
+(globalThis as any).__luResult = { pass, fail };
+if (fail) throw new Error(`${fail} live-update logic scenario(s) failed`);

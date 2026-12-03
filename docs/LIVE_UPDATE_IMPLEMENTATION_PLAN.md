@@ -109,7 +109,7 @@ Writes from CI use the service role (bypasses RLS). Verify after applying: `sele
 
 ### Step 3 — Install the plugin (needs one last classic APK)
 - `npm i @capgo/capacitor-updater@<exact latest 7.x/8.x compatible with Capacitor 8 — check its README>` (pin exact version).
-- `capacitor.config.*`: `plugins: { CapacitorUpdater: { autoUpdate: false, appReadyTimeout: 15000, resetWhenUpdate: true } }`.
+- `capacitor.config.*`: `plugins: { CapacitorUpdater: { autoUpdate: false, appReadyTimeout: 30000, resetWhenUpdate: true } }`.
   `resetWhenUpdate: true` = when a NEW APK is installed, drop downloaded bundles (the APK's own web layer wins).
 - `npx cap sync android`. No other native change.
 

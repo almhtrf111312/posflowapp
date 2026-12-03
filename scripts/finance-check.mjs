@@ -37,6 +37,7 @@ const REGISTERED = [
   { file: 'general-drawer.test.ts', kind: 'production', covers: 'D-35: a cash operation without a shift goes to the general drawer unless the owner requires a shift (cashiers by default)' },
   { file: 'cashbox-shift-adopt.test.ts', kind: 'production', covers: 'shift-adopt: a shift open in the cloud is adopted on another device; expected cash follows the server (F-18)' },
   { file: 'live-update-signature.test.ts', kind: 'production', covers: 'Live Update: the embedded public key and the frozen canonical format accept a genuine CI-signed bundle and reject every tampered field (W-8)' },
+  { file: 'live-update-logic.test.ts', kind: 'production', covers: 'Live Update flow on the real module: throttle/jitter, offline, no-session, channels, bad signature, staged bundle, apply-now, post-rollback, periodic/login checks; rollback-timeout config (W-8)' },
   { file: 'comprehensive-accounting-audit.test.ts', kind: 'model', covers: 'accounting spec model (self-contained; see KD-02)' },
 ];
 // Not financial: allowed to exist outside the gate. Anything else unlisted fails the gate.

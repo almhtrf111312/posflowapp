@@ -425,6 +425,7 @@
   "src/lib/data-epoch.ts": "Store data number after a reset: wipes a stale device (queue too), keeps backups, signs out.",
   "supabase/migrations/20261201100000_store_events_and_reset_v2.sql": "Store events (reset reason+summary, devices, tamper) and reset v2 with data number.",
   "supabase/migrations/20261201110000_reset_deletes_products.sql": "Store reset deletes products and categories too (owner decision 2026-12-01).",
-  "src/components/cashbox/GeneralDrawerMatrix.tsx": "General drawer matrix (display only): balance + movement kinds per currency, currency beside the number so nothing is clipped",
-  "supabase/migrations/20261204120000_harden_function_grants.sql": "Revoke needless anon/authenticated/PUBLIC EXECUTE on two trigger functions and the orphaned device-reset(text,text) variant (security hardening, no behavior change)."
+  "src/components/cashbox/GeneralDrawerMatrix.tsx": "General drawer matrix (display only): balance + movement kinds per currency, built on CurrencyMatrix",
+  "supabase/migrations/20261204120000_harden_function_grants.sql": "Revoke needless anon/authenticated/PUBLIC EXECUTE on two trigger functions and the orphaned device-reset(text,text) variant (security hardening, no behavior change).",
+  "src/components/cashbox/CurrencyMatrix.tsx": "Generic per-currency matrix (display only): currency named once in the header pill, numbers alone in cells, long numbers shrink"
 }

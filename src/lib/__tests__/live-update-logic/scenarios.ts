@@ -149,25 +149,6 @@ reset(); store.set('posflow_web_bundle_version', '1.5.298-w15'); g.__upd.current
 await lu.markAppReady();
 ok('rollback/APK reset to builtin: no toast', g.__toasts.length === 0);
 
-// background apply: switch to the waiting bundle when the app leaves the foreground
-reset(); g.__upd.current = { id: 'cur', version: '1.5.298-w14', status: 'success' }; g.__upd.next = { id: 'idN', version: '1.5.298-w15', status: 'pending' };
-ok('background with a waiting bundle: set() is called', (await lu.applyStagedOnBackground()) === 'applied' && g.__calls.includes('set:idN'), g.__calls.join(','));
-reset(); g.__upd.current = { id: 'cur', version: 'v', bundle: undefined }; g.__upd.next = { id: 'idN', version: 'w15', status: 'pending' };
-const bgLock = await acquireLock('pos-sale-bg');
-ok('background while a sale lock is held: refused', (await lu.applyStagedOnBackground()) === 'busy' && !g.__calls.some((c: string) => c.startsWith('set')));
-releaseLock(bgLock.lockId as string);
-reset(); g.__upd.current = { id: 'cur', version: 'v' }; g.__upd.next = null;
-ok('background with nothing waiting: nothing happens', (await lu.applyStagedOnBackground()) === 'none' && g.__calls.length === 0);
-reset(); g.__upd.current = { id: 'cur', version: 'v' }; g.__upd.next = { id: 'idE', version: 'bad', status: 'error' };
-ok('background with an errored next bundle: ignored', (await lu.applyStagedOnBackground()) === 'none' && g.__calls.length === 0);
-reset(); g.__native = false; g.__upd.next = { id: 'idN', version: 'w', status: 'pending' };
-ok('background on non-native: nothing', (await lu.applyStagedOnBackground()) === 'none');
-reset(); g.__upd.current = { id: 'cur', version: 'v' }; g.__upd.next = { id: 'idN', version: 'w15', status: 'pending' };
-const dispose3 = lu.initLiveUpdate(); await new Promise((r) => setTimeout(r, 50)); g.__calls.length = 0;
-g.__appCb?.({ isActive: false }); await new Promise((r) => setTimeout(r, 50));
-ok('appStateChange(background) triggers the apply', g.__calls.includes('set:idN'), g.__calls.join(','));
-dispose3(); g.__upd.next = null;
-
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
 (globalThis as any).__luResult = { pass, fail };
 if (fail) throw new Error(`${fail} live-update logic scenario(s) failed`);

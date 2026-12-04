@@ -323,27 +323,6 @@ async function attachDiagnostics(): Promise<void> {
   } catch { /* best-effort */ }
 }
 
-/**
- * The app just went to the background: if a downloaded bundle is waiting, switch to it NOW so the user finds the new
- * version when they come back (otherwise it waits for a cold start, which a counter tablet may not have for days).
- * Never while a sale/transaction lock is held. Uses the plugin's own "next" bundle, so it also works after a restart.
- */
-export async function applyStagedOnBackground(): Promise<'applied' | 'busy' | 'none' | 'error'> {
-  if (!isNative()) return 'none';
-  try {
-    const { u } = await loadUpdater();
-    const [cur, nx] = await Promise.all([u.current(), u.getNextBundle()]);
-    if (!nx || nx.status === 'error' || nx.id === cur?.bundle?.id) return 'none';
-    if (getActiveLocks().length > 0) return 'busy';
-    logLiveEvent('bg-apply', nx.version);
-    await u.set({ id: nx.id });
-    return 'applied';
-  } catch (err) {
-    console.warn('[LiveUpdate] background apply failed:', err);
-    return 'error';
-  }
-}
-
 let initialized = false;
 
 /** نقطة الدخول الوحيدة من App.tsx: تثبيت الحزمة، فحص بعد 10 ثوانٍ، وفحص عند العودة للواجهة الأمامية. */
@@ -364,7 +343,7 @@ export function initLiveUpdate(): () => void {
   let removeListener: (() => void) | null = null;
   let disposed = false;
   void import('@capacitor/app').then(async ({ App }) => {
-    const handle = await App.addListener('appStateChange', (s) => { void logSnapshot(s.isActive ? 'fg' : 'bg'); if (s.isActive) void checkForWebUpdate(); else void applyStagedOnBackground(); });
+    const handle = await App.addListener('appStateChange', (s) => { void logSnapshot(s.isActive ? 'fg' : 'bg'); if (s.isActive) void checkForWebUpdate(); });
     if (disposed) void handle.remove(); else removeListener = () => { void handle.remove(); };
   }).catch(() => undefined);
   return () => { disposed = true; clearTimeout(timer); clearInterval(periodic); authSub?.subscription?.unsubscribe(); removeListener?.(); initialized = false; };

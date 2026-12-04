@@ -8,7 +8,7 @@ export const Capacitor = { isNativePlatform: () => g.__native ?? true };
 
 export const App = {
   getInfo: async () => ({ build: String(g.__build ?? 685) }),
-  addListener: async () => ({ remove: async () => undefined }),
+  addListener: async (_e: string, cb: any) => { g.__appCb = cb; return { remove: async () => undefined }; },
 };
 
 // Shaped like a real Capacitor plugin: a Proxy that THROWS when 'then' is read (the bug we shipped once).

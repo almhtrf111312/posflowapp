@@ -428,5 +428,6 @@
   "supabase/migrations/20261204120000_harden_function_grants.sql": "Revoke needless anon/authenticated/PUBLIC EXECUTE on two trigger functions and the orphaned device-reset(text,text) variant (security hardening, no behavior change).",
   "supabase/migrations/20261204130000_general_drawer_last_count.sql": "General drawer remembers the last count (even a perfect match): adds last_count_at/last_count_result columns and stamps them in count_general_drawer_atomic (no balance/movement change).",
   "src/components/cashbox/GeneralDrawerMatrix.tsx": "General drawer matrix (display only): balance + movement kinds per currency, built on CurrencyMatrix",
-  "src/components/cashbox/CurrencyMatrix.tsx": "Generic per-currency matrix (display only): currency named once in the header pill, numbers alone in cells, long numbers shrink"
+  "src/components/cashbox/CurrencyMatrix.tsx": "Generic per-currency matrix (display only): currency named once in the header pill, numbers alone in cells, long numbers shrink",
+  "src/components/cashbox/FullScreenSheet.tsx": "Shared full-screen page shell for cashbox flows (header with back, scrollable body, sticky footer) — cash entry opens as a second screen, not a modal popup"
 }

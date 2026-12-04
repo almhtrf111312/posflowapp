@@ -37,15 +37,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { FullScreenSheet } from '@/components/cashbox/FullScreenSheet';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Table,
@@ -1121,29 +1113,25 @@ export default function CashShifts() {
         document.body
       )}
 
-      <Dialog open={!!dismissTarget} onOpenChange={(o) => { if (!o) setDismissTarget(null); }}>
-        <DialogContent
-          className="w-[min(calc(100vw-1.5rem),28rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]"
-          onPointerDownOutside={(e) => { if (dismissNote.trim()) e.preventDefault(); }}
-          onEscapeKeyDown={(e) => { if (dismissNote.trim()) e.preventDefault(); }}
-        >
-          <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-border/60 text-start pe-12">
-            <DialogTitle>{isEn ? "Dismiss Variance Without Recording" : "إغلاق الفرق دون تسجيل"}</DialogTitle>
-            <DialogDescription>{isEn ? "No surplus or shortage will be recorded. Enter a clear reason for audit tracking." : "لن يُسجَّل أي فائض أو عجز. اكتب سبباً واضحاً للتوثيق."}</DialogDescription>
-          </DialogHeader>
-          <DialogBody>
-            <Input value={dismissNote} onChange={(e) => setDismissNote(e.target.value)} placeholder={isEn ? "Reason (required)" : "السبب (إلزامي)"} />
-          </DialogBody>
-          <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t border-border/60">
-            <Button variant="outline" size="default" onClick={() => setDismissTarget(null)}>{isEn ? "Cancel" : "إلغاء"}</Button>
-            <Button variant="default" size="default" disabled={!dismissNote.trim()} onClick={async () => {
-              if (!dismissTarget) return;
-              const r = await resolveShiftVarianceCloud(dismissTarget, 'dismiss', dismissNote.trim());
-              if (r.ok) { toast.success(isEn ? 'Variance closed' : 'أُغلق الفرق'); setDismissTarget(null); loadDeferred(); } else toast.error(r.error || (isEn ? 'Action failed' : 'تعذر التنفيذ'));
-            }}>{isEn ? "Confirm" : "تأكيد"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FullScreenSheet
+        open={!!dismissTarget}
+        onClose={() => setDismissTarget(null)}
+        isEn={isEn}
+        title={isEn ? "Dismiss Variance Without Recording" : "إغلاق الفرق دون تسجيل"}
+        subtitle={isEn ? "No surplus or shortage will be recorded. Enter a clear reason for audit tracking." : "لن يُسجَّل أي فائض أو عجز. اكتب سبباً واضحاً للتوثيق."}
+        icon={<AlertTriangle className="h-5 w-5 text-destructive" />}
+        tone="destructive"
+        footer={<>
+          <Button variant="outline" size="default" onClick={() => setDismissTarget(null)}>{isEn ? "Cancel" : "إلغاء"}</Button>
+          <Button variant="default" size="default" disabled={!dismissNote.trim()} onClick={async () => {
+            if (!dismissTarget) return;
+            const r = await resolveShiftVarianceCloud(dismissTarget, 'dismiss', dismissNote.trim());
+            if (r.ok) { toast.success(isEn ? 'Variance closed' : 'أُغلق الفرق'); setDismissTarget(null); loadDeferred(); } else toast.error(r.error || (isEn ? 'Action failed' : 'تعذر التنفيذ'));
+          }}>{isEn ? "Confirm" : "تأكيد"}</Button>
+        </>}
+      >
+        <Input value={dismissNote} onChange={(e) => setDismissNote(e.target.value)} placeholder={isEn ? "Reason (required)" : "السبب (إلزامي)"} />
+      </FullScreenSheet>
     </div>
   );
 }

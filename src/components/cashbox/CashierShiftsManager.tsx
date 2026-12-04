@@ -3,7 +3,7 @@
 // open_cash_shift_atomic); the cashier's device then adopts or closes its local copy on its next sync.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShiftDetailsDialog } from './ShiftDetailsDialog';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FullScreenSheet } from './FullScreenSheet';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -236,12 +236,22 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
         ))}
       </CardContent>
 
-      <Dialog open={!!closing} onOpenChange={(o) => { if (!o) setClosing(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{isEn ? 'Close cashier shift' : 'إغلاق وردية الكاشير'} — {closing?.cashier_name}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="space-y-3">
+      <FullScreenSheet
+        open={!!closing}
+        onClose={() => setClosing(null)}
+        isEn={isEn}
+        tone="destructive"
+        icon={<StopCircle className="h-5 w-5 text-destructive" />}
+        title={<>{isEn ? 'Close cashier shift' : 'إغلاق وردية الكاشير'}{closing?.cashier_name ? ` — ${closing.cashier_name}` : ''}</>}
+        footer={<>
+          <Button variant="outline" onClick={() => setClosing(null)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+          <Button variant="destructive" onClick={submitClose} disabled={busy}>
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {isEn ? 'Close shift' : 'إغلاق الوردية'}
+          </Button>
+        </>}
+      >
+        <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 text-sm">
               <span>{isEn ? 'Expected in the drawer' : 'المتوقع في الدرج'}: <b>{formatMoney(closingExpected, 'USD')}</b></span>
               <Button size="sm" variant="ghost" onClick={() => closing && setDetailsRow(closing)}>{isEn ? 'Details' : 'التفاصيل'}</Button>
@@ -284,23 +294,24 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
                 </RadioGroup>
               </>
             )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setClosing(null)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
-            <Button variant="destructive" onClick={submitClose} disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isEn ? 'Close shift' : 'إغلاق الوردية'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FullScreenSheet>
 
-      <Dialog open={opening} onOpenChange={setOpening}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{isEn ? 'Open a shift for a cashier' : 'فتح وردية لكاشير'}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="space-y-3">
+      <FullScreenSheet
+        open={opening}
+        onClose={() => { setOpening(false); setShortWarning(null); }}
+        isEn={isEn}
+        icon={<PlayCircle className="h-5 w-5 text-primary" />}
+        title={isEn ? 'Open a shift for a cashier' : 'فتح وردية لكاشير'}
+        footer={<>
+          <Button variant="outline" onClick={() => { setOpening(false); setShortWarning(null); }}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+          <Button onClick={submitOpen} disabled={busy}>
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {shortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : (isEn ? 'Open shift' : 'فتح الوردية')}
+          </Button>
+        </>}
+      >
+        <div className="space-y-3">
             <div className="space-y-1">
               <Label>{isEn ? 'Cashier' : 'الكاشير'}</Label>
               <Select value={openFor} onValueChange={setOpenFor}>
@@ -323,16 +334,8 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
                 {isEn ? 'The general drawer does not hold enough: ' : 'الصندوق العام لا يكفي: '}{shortWarning}
               </p>
             )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setOpening(false); setShortWarning(null); }}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
-            <Button onClick={submitOpen} disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {shortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : (isEn ? 'Open shift' : 'فتح الوردية')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FullScreenSheet>
       <ShiftDetailsDialog shift={detailsInput} isEn={isEn} onClose={() => setDetailsRow(null)} />
     </Card>
   );

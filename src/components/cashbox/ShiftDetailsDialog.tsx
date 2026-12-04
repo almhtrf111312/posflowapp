@@ -1,8 +1,8 @@
 // Shift details: totals per movement kind (sales, debt payments, expenses, purchases/suppliers, deposits, withdrawals,
 // refunds, differences) and the full movement list. Read-only; figures come from the shift's cloud movements (F-18).
 import { useEffect, useMemo, useState } from 'react';
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Receipt } from 'lucide-react';
+import { FullScreenSheet } from './FullScreenSheet';
 import { formatMoney, formatDateTime } from '@/lib/utils';
 import { loadShiftMovements, loadShiftInvoiceSummary, ShiftMovementRow } from '@/lib/cloud/cashbox-cloud';
 import { INFLOW_TYPES } from '@/lib/shift-adopt';
@@ -86,12 +86,13 @@ export function ShiftDetailsDialog({ shift, isEn, onClose }: { shift: ShiftSumma
   const label = (type: string) => (LABELS[type] ? LABELS[type][isEn ? 1 : 0] : type);
 
   return (
-    <Dialog open={!!shift} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="w-[min(calc(100vw-1.5rem),34rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]">
-        <DialogHeader className="shrink-0 px-4 pt-4 pb-3 border-b border-border/60 text-start pe-12">
-          <DialogTitle>{isEn ? 'Shift details' : 'تفاصيل الوردية'} — {shift?.userName}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="space-y-4 overflow-y-auto">
+    <FullScreenSheet
+      open={!!shift}
+      onClose={onClose}
+      isEn={isEn}
+      title={<>{isEn ? 'Shift details' : 'تفاصيل الوردية'}{shift?.userName ? ` — ${shift.userName}` : ''}</>}
+      icon={<Receipt className="h-5 w-5 text-primary" />}
+    >
           {shift && (
             <div className="grid grid-cols-2 gap-2 text-sm">
               <div className="text-muted-foreground">{isEn ? 'Opened' : 'الفتح'}</div><div dir="ltr" className="text-end tabular-nums">{formatDateTime(shift.openedAt)}</div>
@@ -158,8 +159,6 @@ export function ShiftDetailsDialog({ shift, isEn, onClose }: { shift: ShiftSumma
               </div>
             </>
           )}
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+    </FullScreenSheet>
   );
 }

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FullScreenSheet } from './FullScreenSheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -297,26 +297,27 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         document.body
       )}
 
-      <Dialog open={confirmPeriod} onOpenChange={setConfirmPeriod}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{isEn ? 'Start a new period?' : 'بدء فترة جديدة؟'}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="space-y-2 text-sm">
-            <p>{isEn
-              ? 'The details list will start empty from now. Older movements stay saved («Show all movements» and reports).'
-              : 'قائمة التفاصيل تبدأ فارغة من الآن. الحركات القديمة تبقى محفوظة («عرض كل الحركات» والتقارير).'}</p>
-            <p className="font-bold">{isEn
-              ? 'The balance does NOT change: it is the real cash in the drawer.'
-              : 'الرصيد لا يتغيّر: هو النقد الموجود فعلاً في الصندوق.'}</p>
-            <p className="text-muted-foreground">{isEn ? 'Tip: count the drawer first so the new period starts matched.' : 'نصيحة: اعمل «عدّ الصندوق» قبلها حتى تبدأ الفترة مطابقة.'}</p>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmPeriod(false)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
-            <Button onClick={() => void startNewPeriod()}>{isEn ? 'Start new period' : 'بدء فترة جديدة'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <FullScreenSheet
+        open={confirmPeriod}
+        onClose={() => setConfirmPeriod(false)}
+        isEn={isEn}
+        title={isEn ? 'Start a new period?' : 'بدء فترة جديدة؟'}
+        icon={<Landmark className="h-5 w-5 text-primary" />}
+        footer={<>
+          <Button variant="outline" onClick={() => setConfirmPeriod(false)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+          <Button onClick={() => void startNewPeriod()}>{isEn ? 'Start new period' : 'بدء فترة جديدة'}</Button>
+        </>}
+      >
+        <div className="space-y-2 text-sm">
+          <p>{isEn
+            ? 'The details list will start empty from now. Older movements stay saved («Show all movements» and reports).'
+            : 'قائمة التفاصيل تبدأ فارغة من الآن. الحركات القديمة تبقى محفوظة («عرض كل الحركات» والتقارير).'}</p>
+          <p className="font-bold">{isEn
+            ? 'The balance does NOT change: it is the real cash in the drawer.'
+            : 'الرصيد لا يتغيّر: هو النقد الموجود فعلاً في الصندوق.'}</p>
+          <p className="text-muted-foreground">{isEn ? 'Tip: count the drawer first so the new period starts matched.' : 'نصيحة: اعمل «عدّ الصندوق» قبلها حتى تبدأ الفترة مطابقة.'}</p>
+        </div>
+      </FullScreenSheet>
 
       <ShiftDetailsDialog
         shift={detailsShift}

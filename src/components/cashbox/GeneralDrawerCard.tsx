@@ -3,12 +3,13 @@
 // reconciliation: the difference is posted as surplus/shortage, the drawer stays open). Cashier shifts hand their counted
 // cash to it when they close and take their opening float from it when they open (server triggers).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Loader2, Landmark } from 'lucide-react';
+import { Loader2, Landmark, ArrowLeft, ArrowRight } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { formatMoney, formatDateTime, cn } from '@/lib/utils';
 import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
@@ -24,19 +25,32 @@ import type { ShiftMovementRow } from '@/lib/cloud/cashbox-cloud';
 
 const newOpId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `op-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
+// Display cache (stale-while-revalidate): show the last known numbers instantly, then refresh over the network
+// in the background — like the other screens. Pure display data; the cloud stays the source of truth (F-18).
+type GenDrawerCache = { id: string | null; balance: number | null; byCurrency: Record<string, number>; moves: ShiftMovementRow[]; lastCount: GeneralDrawerLastCount | null };
+const genDrawerCacheKey = (uid: string) => `posflow_gendrawer_cache_v1:${uid}`;
+const readGenDrawerCache = (uid: string): GenDrawerCache | null => {
+  try { const r = localStorage.getItem(genDrawerCacheKey(uid)); return r ? (JSON.parse(r) as GenDrawerCache) : null; } catch { return null; }
+};
+const writeGenDrawerCache = (uid: string, c: GenDrawerCache) => {
+  try { localStorage.setItem(genDrawerCacheKey(uid), JSON.stringify(c)); } catch { /* quota/private mode — ignore, data stays in the cloud */ }
+};
+
 export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner: boolean; userId: string; userName: string; isEn: boolean }) {
-  const [id, setId] = useState<string | null>(null);
-  const [balance, setBalance] = useState<number | null>(null);
+  // Seed from the display cache once, so the numbers are visible immediately on re-entry.
+  const seedRef = useRef<GenDrawerCache | null>(readGenDrawerCache(userId));
+  const [id, setId] = useState<string | null>(seedRef.current?.id ?? null);
+  const [balance, setBalance] = useState<number | null>(seedRef.current?.balance ?? null);
   // Balance per currency (units of each currency), from the drawer's movements; USD includes the starting balance.
-  const [byCurrency, setByCurrency] = useState<Record<string, number>>({});
-  const [moves, setMoves] = useState<ShiftMovementRow[]>([]);
+  const [byCurrency, setByCurrency] = useState<Record<string, number>>(seedRef.current?.byCurrency ?? {});
+  const [moves, setMoves] = useState<ShiftMovementRow[]>(seedRef.current?.moves ?? []);
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [depositCcy, setDepositCcy] = useState('USD');
   const [mode, setMode] = useState<'count' | 'deposit' | null>(null);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
-  const [lastCount, setLastCount] = useState<GeneralDrawerLastCount | null>(null);
+  const [lastCount, setLastCount] = useState<GeneralDrawerLastCount | null>(seedRef.current?.lastCount ?? null);
   const opRef = useRef(newOpId());
   // Stable object: the details dialog reloads when its shift prop changes.
   // «فترة جديدة»: the balance is real cash and never reset; only the details list starts again from this moment.
@@ -67,21 +81,26 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   const reload = useCallback(async () => {
     const gid = await ensureGeneralDrawerCloud();
     setId(gid);
-    setBalance(gid ? await loadShiftExpectedFromMovements(gid, 0) : null);
-    if (gid) {
-      const rows = await loadShiftMovements(gid);
-      const map: Record<string, number> = {};
-      rows.forEach(r => {
-        const code = (r.currency || 'USD').toUpperCase();
-        const units = r.currency_amount ?? r.amount;
-        const sign = INFLOW_TYPES.includes(r.type) ? 1 : OUTFLOW_TYPES.includes(r.type) ? -1 : 0;
-        map[code] = round8((map[code] || 0) + sign * units);
-      });
-      setByCurrency(map);
-      setMoves(rows);
-      setLastCount(await loadGeneralDrawerLastCount(gid));
-    }
-  }, []);
+    if (!gid) { setBalance(null); return; }
+    // The three reads are independent → fetch them in parallel instead of one after another.
+    const [bal, rows, lc] = await Promise.all([
+      loadShiftExpectedFromMovements(gid, 0),
+      loadShiftMovements(gid),
+      loadGeneralDrawerLastCount(gid),
+    ]);
+    const map: Record<string, number> = {};
+    rows.forEach(r => {
+      const code = (r.currency || 'USD').toUpperCase();
+      const units = r.currency_amount ?? r.amount;
+      const sign = INFLOW_TYPES.includes(r.type) ? 1 : OUTFLOW_TYPES.includes(r.type) ? -1 : 0;
+      map[code] = round8((map[code] || 0) + sign * units);
+    });
+    setBalance(bal);
+    setByCurrency(map);
+    setMoves(rows);
+    setLastCount(lc);
+    writeGenDrawerCache(userId, { id: gid, balance: bal, byCurrency: map, moves: rows, lastCount: lc });
+  }, [userId]);
   useEffect(() => { void reload(); }, [reload]);
 
   const submit = async () => {
@@ -197,12 +216,31 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         {lastCountLine && <div className="w-full">{lastCountLine}</div>}
       </CardContent>
 
-      <Dialog open={mode !== null} onOpenChange={(o) => { if (!o) setMode(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{mode === 'count' ? (isEn ? 'Count the general drawer' : 'عدّ الصندوق العام') : (isEn ? 'Add cash to the general drawer' : 'إيداع في الصندوق العام')}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="space-y-3">
+      {mode !== null && createPortal(
+        <div
+          className="fixed inset-0 z-50 h-[100dvh] w-full bg-background flex flex-col overflow-hidden animate-in fade-in-50 duration-150 pt-[var(--app-safe-top,0px)]"
+          dir={isEn ? 'ltr' : 'rtl'}
+        >
+          {/* Sticky header with back */}
+          <div className="shrink-0 bg-card border-b border-border/80 px-4 py-3 sm:px-6 shadow-xs z-40">
+            <div className="max-w-2xl w-full mx-auto flex items-center gap-2.5">
+              <Button variant="ghost" size="icon" className="shrink-0 rounded-xl" onClick={() => setMode(null)} aria-label={isEn ? 'Back' : 'رجوع'}>
+                {isEn ? <ArrowLeft className="h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}
+              </Button>
+              <div className="w-9 h-9 bg-primary/10 rounded-xl flex items-center justify-center ring-1 ring-primary/20 shrink-0">
+                <Landmark className="h-5 w-5 text-primary" />
+              </div>
+              <div className="min-w-0 text-start">
+                <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground truncate">
+                  {mode === 'count' ? (isEn ? 'Count the general drawer' : 'عدّ الصندوق العام') : (isEn ? 'Add cash to the general drawer' : 'إيداع في الصندوق العام')}
+                </h2>
+              </div>
+            </div>
+          </div>
+
+          {/* Scrollable body */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="max-w-2xl w-full mx-auto p-4 sm:p-6 pb-28 space-y-3">
             {mode === 'count' && lastCountLine}
             {mode === 'count' && (
               <div className="rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground space-y-1">
@@ -242,16 +280,22 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
             {mode === 'count' && (
               <p className="text-xs text-muted-foreground">{isEn ? 'Optional. Leave a currency empty to skip it. Each difference is recorded as surplus or shortage in its currency; the drawer stays open.' : 'اختياري. اترك العملة فارغة لتخطّيها. كل فرق يُسجَّل فائضاً أو عجزاً بعملته، والصندوق يبقى مفتوحاً.'}</p>
             )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setMode(null)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
-            <Button onClick={submit} disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isEn ? 'Save' : 'حفظ'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </div>
+          </div>
+
+          {/* Sticky footer */}
+          <div className="shrink-0 border-t border-border/80 bg-card px-4 py-3 sm:px-6 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+            <div className="max-w-2xl w-full mx-auto flex gap-2 justify-end">
+              <Button variant="outline" onClick={() => setMode(null)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+              <Button onClick={submit} disabled={busy}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                {isEn ? 'Save' : 'حفظ'}
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       <Dialog open={confirmPeriod} onOpenChange={setConfirmPeriod}>
         <DialogContent>

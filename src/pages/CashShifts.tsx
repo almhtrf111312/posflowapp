@@ -834,24 +834,42 @@ export default function CashShifts() {
         document.body
       )}
 
-      {/* Close Shift Dialog */}
-      <Dialog open={showCloseDialog} onOpenChange={setShowCloseDialog}>
-        <DialogContent
-          className="w-[min(calc(100vw-1.5rem),42rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]"
-          onPointerDownOutside={(e) => { if (hasAnyClosingInput || closeShiftGuard.isRunning) e.preventDefault(); }}
-          onEscapeKeyDown={(e) => { if (hasAnyClosingInput || closeShiftGuard.isRunning) e.preventDefault(); }}
+      {/* Close Shift — full-screen page (no modal: avoids keyboard jank & nested containers) */}
+      {showCloseDialog && createPortal(
+        <div
+          className="fixed inset-0 z-50 h-[100dvh] w-full bg-background flex flex-col overflow-hidden animate-in fade-in-50 duration-150 pt-[var(--app-safe-top,0px)]"
+          dir={isEn ? 'ltr' : 'rtl'}
         >
-          <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-border/60 text-start pe-12">
-            <DialogTitle className="flex items-center gap-2">
-              <StopCircle className="h-5 w-5 text-destructive" />
-              {t('cashShifts.closeShiftTitle')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('cashShifts.closeShiftDesc')}
-            </DialogDescription>
-          </DialogHeader>
+          {/* Sticky header with back */}
+          <div className="shrink-0 bg-card border-b border-border/80 px-4 py-3 sm:px-6 shadow-xs z-40">
+            <div className="max-w-2xl w-full mx-auto flex items-center gap-2.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 rounded-xl"
+                onClick={() => setShowCloseDialog(false)}
+                disabled={closeShiftGuard.isRunning}
+                aria-label={t('common.cancel')}
+              >
+                {isEn ? <ArrowLeft className="h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}
+              </Button>
+              <div className="w-9 h-9 bg-destructive/10 rounded-xl flex items-center justify-center ring-1 ring-destructive/20 shrink-0">
+                <StopCircle className="h-5 w-5 text-destructive" />
+              </div>
+              <div className="min-w-0 text-start">
+                <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground truncate">
+                  {t('cashShifts.closeShiftTitle')}
+                </h2>
+                <p className="text-xs text-muted-foreground truncate">
+                  {t('cashShifts.closeShiftDesc')}
+                </p>
+              </div>
+            </div>
+          </div>
 
-          <DialogBody className="space-y-4">
+          {/* Scrollable body */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="max-w-2xl w-full mx-auto p-4 sm:p-6 pb-28 space-y-4">
             {openShift && (
               <Button variant="outline" size="sm" className="w-full" onClick={() => setDetailsShift(openShift)}>
                 {isEn ? 'Shift details (sales, debts, expenses…)' : 'تفاصيل الوردية (المبيعات، الديون، المصاريف…)'}
@@ -1084,19 +1102,24 @@ export default function CashShifts() {
                 </RadioGroup>}
               </div>
             )}
-          </DialogBody>
+            </div>
+          </div>
 
-          <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t border-border/60">
-            <Button variant="outline" size="default" onClick={() => setShowCloseDialog(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="destructive" size="default" onClick={handleCloseShift} disabled={closeShiftGuard.isRunning}>
-              {closeShiftGuard.isRunning && <Loader2 className="h-4 w-4 animate-spin" />}
-              {t('cashShifts.closeShift')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          {/* Sticky footer */}
+          <div className="shrink-0 border-t border-border/80 bg-card px-4 py-3 sm:px-6 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+            <div className="max-w-2xl w-full mx-auto flex gap-2 justify-end">
+              <Button variant="outline" size="default" onClick={() => setShowCloseDialog(false)} disabled={closeShiftGuard.isRunning}>
+                {t('common.cancel')}
+              </Button>
+              <Button variant="destructive" size="default" onClick={handleCloseShift} disabled={closeShiftGuard.isRunning}>
+                {closeShiftGuard.isRunning && <Loader2 className="h-4 w-4 animate-spin" />}
+                {t('cashShifts.closeShift')}
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       <Dialog open={!!dismissTarget} onOpenChange={(o) => { if (!o) setDismissTarget(null); }}>
         <DialogContent

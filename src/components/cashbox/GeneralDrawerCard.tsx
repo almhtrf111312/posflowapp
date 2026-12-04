@@ -18,6 +18,8 @@ import {
   ensureGeneralDrawerCloud, countGeneralDrawerCloud, loadShiftExpectedFromMovements, addShiftTransactionCloud, loadShiftMovements,
 } from '@/lib/cloud/cashbox-cloud';
 import { ShiftDetailsDialog } from './ShiftDetailsDialog';
+import { GeneralDrawerMatrix } from './GeneralDrawerMatrix';
+import type { ShiftMovementRow } from '@/lib/cloud/cashbox-cloud';
 
 const newOpId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `op-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
@@ -26,6 +28,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   const [balance, setBalance] = useState<number | null>(null);
   // Balance per currency (units of each currency), from the drawer's movements; USD includes the starting balance.
   const [byCurrency, setByCurrency] = useState<Record<string, number>>({});
+  const [moves, setMoves] = useState<ShiftMovementRow[]>([]);
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [depositCcy, setDepositCcy] = useState('USD');
   const [mode, setMode] = useState<'count' | 'deposit' | null>(null);
@@ -73,6 +76,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         map[code] = round8((map[code] || 0) + sign * units);
       });
       setByCurrency(map);
+      setMoves(rows);
     }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
@@ -157,16 +161,16 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
             {isEn ? 'Cash outside shifts, plus the cash of every closed shift.' : 'النقد خارج الورديات، ونقد كل وردية عند إغلاقها.'}
           </CardDescription>
         </div>
-        <div className="text-end shrink-0">
-          <div className="text-xs text-muted-foreground">{isEn ? 'Balance' : 'الرصيد'}</div>
-          <div dir="ltr" className={balance !== null && balance < 0 ? 'text-lg font-black tabular-nums text-destructive' : 'text-lg font-black tabular-nums'}>
+        <div className="shrink-0 rounded-xl border border-border bg-muted/50 px-2.5 py-1 text-end">
+          <div className="text-[10px] text-muted-foreground leading-tight">{isEn ? 'USD equivalent' : 'المعادل بالدولار'}</div>
+          <div dir="ltr" className={balance !== null && balance < 0 ? 'text-sm font-black tabular-nums text-destructive' : 'text-sm font-black tabular-nums'}>
             {balance === null ? '—' : formatMoney(balance, 'USD')}
           </div>
-          {Object.entries(byCurrency).filter(([code, v]) => code !== 'USD' && v !== 0).map(([code, v]) => (
-            <div key={code} dir="ltr" className="text-xs tabular-nums text-muted-foreground">{roundForCurrency(v, code)} {code}</div>
-          ))}
         </div>
       </CardHeader>
+      <CardContent className="pt-0 pb-0">
+        <GeneralDrawerMatrix byCurrency={byCurrency} moves={moves} since={periodStart} isEn={isEn} />
+      </CardContent>
       <CardContent className="flex flex-wrap gap-2 pt-4">
         <Button size="sm" variant="outline" onClick={() => setShowDetails(true)}>{isEn ? 'Details' : 'التفاصيل'}</Button>
         {isOwner && <Button size="sm" variant="outline" onClick={() => { setMode('deposit'); setAmount(''); }}>{isEn ? 'Add cash' : 'إيداع'}</Button>}

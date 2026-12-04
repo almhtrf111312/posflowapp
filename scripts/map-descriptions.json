@@ -424,5 +424,6 @@
   "android/app/src/main/java/com/posflow/app/files/PosFlowMediaScanPlugin.java": "Media scan plugin: indexes saved backups in Documents/PosFlow App so file managers show them.",
   "src/lib/data-epoch.ts": "Store data number after a reset: wipes a stale device (queue too), keeps backups, signs out.",
   "supabase/migrations/20261201100000_store_events_and_reset_v2.sql": "Store events (reset reason+summary, devices, tamper) and reset v2 with data number.",
-  "supabase/migrations/20261201110000_reset_deletes_products.sql": "Store reset deletes products and categories too (owner decision 2026-12-01)."
+  "supabase/migrations/20261201110000_reset_deletes_products.sql": "Store reset deletes products and categories too (owner decision 2026-12-01).",
+  "src/components/cashbox/GeneralDrawerMatrix.tsx": "General drawer matrix (display only): balance + movement kinds per currency, currency beside the number so nothing is clipped"
 }

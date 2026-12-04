@@ -186,9 +186,15 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
 
 export type CheckResult = 'skipped' | 'up-to-date' | 'downloaded' | 'bad-signature' | 'error';
 
+/** Guards against two overlapping checks (periodic tick + appStateChange + SIGNED_IN can fire together) downloading the
+ *  same bundle twice before it is marked 'tried'. */
+let checkInFlight = false;
+
 /** يفحص أحدث حزمة مسموحة، يتحقق من توقيعها، يُنزّلها ويجهّزها للتشغيل التالي. */
 export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise<CheckResult> {
   if (!isNative()) return 'skipped';
+  if (checkInFlight) return 'skipped';
+  checkInFlight = true;
   let downloadStage = false;
   let releaseThrottleOnFailure: (() => void) | null = null;
   try {
@@ -267,6 +273,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     console.warn('[LiveUpdate] check failed:', err);
     if (!downloadStage) releaseThrottleOnFailure?.();
     return 'error';
+  } finally {
+    checkInFlight = false;
   }
 }
 

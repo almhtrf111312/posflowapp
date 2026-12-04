@@ -176,3 +176,5 @@ key by an Edge Function; the app accepts only signed rules. Do this after Live U
 - A bad bundle reaches everyone fast → always beta first; rollback by promoting the previous good bundle.
 - Bundle needs a native plugin the installed APK lacks → `min_native_code` prevents it; bump it when native code changes.
 - Google Play policy allows JS/HTML updates for Capacitor apps (no new native code) — fine; we distribute APK directly anyway.
+
+> **تحديث 2026-12-04 (قرار المالك):** جُعل الفحص شبه فوري بدل كل 6 ساعات — فحص قصير كل ~دقيقتين (beta كل 60 ث)، فيُلتقط التحديث المنشور خلال دقيقتين على أي جهاز مفتوح ويُطبَّق عند إغلاق المستخدم للتطبيق. الحزمة لقطة كاملة لا رُقعة، فالجهاز الذي تأخّر يأخذ الأحدث مباشرةً ولا يحتاج تطبيق التحديثات المفقودة واحداً واحداً.

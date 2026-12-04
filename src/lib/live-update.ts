@@ -27,17 +27,19 @@ const CHANNEL_KEY = 'posflow_update_channel';
 const LAST_CHECK_KEY = 'posflow_web_last_check';
 const BUNDLE_VERSION_KEY = 'posflow_web_bundle_version';
 const TRIED_KEY = 'posflow_web_tried_versions';
-/** Production cadence: every 6 hours per device, plus a persistent per-device offset (0-60 min) so devices never all hit the server together. */
-const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const JITTER_MAX_MS = 60 * 60 * 1000;
+/** Production cadence (owner decision 2026-12-04: near-immediate pickup). A short poll so a published update is seen
+ *  within ~2 min on any open device and applied when the user next closes the app, with a tiny per-device offset so
+ *  devices don't all hit the server on the same second. The query is one indexed SELECT limit 1 (cheap at scale). */
+const CHECK_INTERVAL_MS = 2 * 60 * 1000;
+const JITTER_MAX_MS = 30 * 1000;
 const JITTER_KEY = 'posflow_web_check_jitter_ms';
 /** TEST-ONLY: beta (owner's own) devices check often so a fresh test bundle is not missed. Customers are never on beta. */
-const BETA_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+const BETA_CHECK_INTERVAL_MS = 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 10_000;
 const EVENTS_KEY = 'posflow_lu_events';
 const MAX_EVENTS = 40;
 /** How often the open app asks "is a check due?" (cheap: a localStorage read unless the throttle has expired). */
-const PERIODIC_TICK_MS = 15 * 60 * 1000;
+const PERIODIC_TICK_MS = 2 * 60 * 1000;
 
 export type UpdateChannel = 'beta' | 'stable';
 
@@ -186,9 +188,15 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
 
 export type CheckResult = 'skipped' | 'up-to-date' | 'downloaded' | 'bad-signature' | 'error';
 
+/** Guards against two overlapping checks (periodic tick + appStateChange + SIGNED_IN can fire together) downloading the
+ *  same bundle twice before it is marked 'tried'. */
+let checkInFlight = false;
+
 /** يفحص أحدث حزمة مسموحة، يتحقق من توقيعها، يُنزّلها ويجهّزها للتشغيل التالي. */
 export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise<CheckResult> {
   if (!isNative()) return 'skipped';
+  if (checkInFlight) return 'skipped';
+  checkInFlight = true;
   let downloadStage = false;
   let releaseThrottleOnFailure: (() => void) | null = null;
   try {
@@ -201,7 +209,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     const previousCheck = lsGet(LAST_CHECK_KEY) || '0';
     if (!opts.force && now - Number(previousCheck) < checkIntervalMs()) return 'skipped';
     // app_bundles is readable by signed-in users only (RLS). Without a session the query returns nothing, which must NOT
-    // consume the 6h throttle (a customer logging in later would otherwise wait up to ~7h for the first check).
+    // consume the throttle (a customer logging in later would otherwise wait a full interval for the first check).
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData?.session) return 'skipped';
     lsSet(LAST_CHECK_KEY, String(now));
@@ -267,6 +275,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     console.warn('[LiveUpdate] check failed:', err);
     if (!downloadStage) releaseThrottleOnFailure?.();
     return 'error';
+  } finally {
+    checkInFlight = false;
   }
 }
 
@@ -339,7 +349,7 @@ export function initLiveUpdate(): () => void {
   void markAppReady();
   const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
   // A POS tablet can stay open for days without ever going to the background: re-check periodically (the throttle inside
-  // checkForWebUpdate keeps the real network cadence at 6h + per-device offset) and right after a user signs in.
+  // checkForWebUpdate keeps the real network cadence at ~2 min + a small per-device offset) and right after a user signs in.
   const periodic = setInterval(() => { void checkForWebUpdate(); }, PERIODIC_TICK_MS);
   const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN') setTimeout(() => { void checkForWebUpdate(); }, 3000);

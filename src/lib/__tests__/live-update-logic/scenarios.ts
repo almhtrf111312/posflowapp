@@ -11,7 +11,6 @@ let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra = '') => { if (cond) pass++; else fail++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  [' + extra + ']' : '')); };
 const row = (version: string, over: any = {}) => ({ version, channel: 'stable', storage_path: version + '.zip', sha256: 'abc', min_native_code: 685, signature: Buffer.from('GOOD-signature-bytes').toString('base64'), is_active: true, created_at: '2026-12-02T00:00:00Z', ...over });
 const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__deadUplink = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; };
-const H = 3600_000;
 const dl = () => g.__calls.some((c: string) => c.startsWith('download'));
 
 reset(); g.__native = false; g.__rows = [row('1.5.297-w9')];
@@ -28,19 +27,19 @@ ok('first check downloads + stages', (await lu.checkForWebUpdate()) === 'downloa
 ok('stable (customer) device: no "update ready" toast', g.__toasts.length === 0);
 ok('immediate re-check throttled', (await lu.checkForWebUpdate()) === 'skipped');
 const jit = Number(store.get('posflow_web_check_jitter_ms'));
-ok('jitter persisted within (0,1h]', jit > 0 && jit <= H, String(jit));
-store.set('posflow_web_last_check', String(Date.now() - 5 * H));
-ok('5h since last check: still throttled', (await lu.checkForWebUpdate()) === 'skipped');
-store.set('posflow_web_last_check', String(Date.now() - (6 * H + jit + 1000)));
-ok('6h+jitter since last check: runs again', (await lu.checkForWebUpdate()) !== 'skipped');
+ok('jitter persisted within (0,30s]', jit > 0 && jit <= 30_000, String(jit));
+store.set('posflow_web_last_check', String(Date.now() - 60_000));
+ok('1 min since last check: still throttled', (await lu.checkForWebUpdate()) === 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - (2 * 60_000 + jit + 1000)));
+ok('2min+jitter since last check: runs again', (await lu.checkForWebUpdate()) !== 'skipped');
 
 reset(); lu.setUpdateChannel('beta'); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
 ok('beta first check downloads beta bundle', (await lu.checkForWebUpdate()) === 'downloaded');
 ok('beta (owner test) device: told the bundle is waiting', g.__toasts.length === 1 && g.__toasts[0].title === 'تحديث جاهز');
-store.set('posflow_web_last_check', String(Date.now() - 4 * 60_000));
-ok('beta: 4 min -> throttled', (await lu.checkForWebUpdate()) === 'skipped');
-store.set('posflow_web_last_check', String(Date.now() - 6 * 60_000));
-ok('beta: 6 min -> runs', (await lu.checkForWebUpdate()) !== 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - 30_000));
+ok('beta: 30 s -> throttled', (await lu.checkForWebUpdate()) === 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - 90_000));
+ok('beta: 90 s -> runs', (await lu.checkForWebUpdate()) !== 'skipped');
 reset(); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
 ok('stable device never sees a beta bundle', (await lu.checkForWebUpdate()) === 'up-to-date' && !dl());
 
@@ -114,7 +113,7 @@ reset(); g.__rows = [row('1.5.297-w9')];
 const timers: any[] = []; const realSI = g.setInterval; const realCI = g.clearInterval;
 g.setInterval = (fn: any, ms: number) => { timers.push({ fn, ms }); return 1; }; g.clearInterval = () => undefined;
 const dispose = lu.initLiveUpdate();
-ok('periodic tick registered (15 min)', timers.length === 1 && timers[0].ms === 15 * 60 * 1000);
+ok('periodic tick registered (2 min)', timers.length === 1 && timers[0].ms === 2 * 60 * 1000);
 await timers[0].fn(); await new Promise((r) => setTimeout(r, 50));
 ok('periodic tick triggers a check', g.__queries >= 1 && dl());
 ok('auth listener registered', typeof g.__authCb === 'function');

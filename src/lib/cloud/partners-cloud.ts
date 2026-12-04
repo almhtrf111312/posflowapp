@@ -411,8 +411,13 @@ const assertFxConsistent = (amountUsd: number, originalAmount: number, rate: num
 
 const resolveActiveShiftIdForPartner = async (): Promise<string | null> => {
   try {
-    const { getCashDrawerId } = await import('../cashbox-store');
-    const drawerId = getCashDrawerId();
+    const { getCashDrawerId, getCachedGeneralDrawerId } = await import('../cashbox-store');
+    // Partner capital/balance is an owner-level cash movement, so it must always land in a drawer.
+    // Use the open shift when there is one; otherwise ALWAYS fall back to the general drawer — even when a
+    // shift is required for sales (getCashDrawerId returns null then). This keeps owner capital tied to the
+    // store's cash instead of being recorded only against the partner (otherwise the general drawer would
+    // not reflect it). The sales "require a shift" rule is unaffected: it uses getCashDrawerId directly.
+    const drawerId = getCashDrawerId() || getCachedGeneralDrawerId();
     return drawerId && drawerId.length >= 32 ? drawerId : null;
   } catch {
     return null;

@@ -466,6 +466,19 @@ export const countGeneralDrawerCloud = async (
   }));
 };
 
+/** Empty the general drawer to zero without deleting history (D-35): the current balance of each currency is
+ *  pushed out as a normal movement; past movements stay as the "previous drawer" report. Owner-only, atomic. */
+export const zeroGeneralDrawerCloud = async (
+  note: string | null, operationId: string,
+): Promise<Array<{ code: string; cleared: number }>> => {
+  const { data, error } = await sb.rpc('zero_general_drawer_atomic' as never, {
+    _note: note, _operation_id: operationId,
+  } as never);
+  if (error) throw error;
+  const rows = ((data || {}) as { zeroed?: Array<Record<string, unknown>> }).zeroed || [];
+  return rows.map(r => ({ code: String(r.code), cleared: Number(r.cleared) || 0 }));
+};
+
 /** Every open shift of the store (owner view: manage cashiers' drawers remotely). */
 export const loadStoreOpenShifts = async (): Promise<CloudShift[]> => {
   try {

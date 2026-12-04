@@ -17,7 +17,7 @@ import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { addActivityLog } from '@/lib/activity-log';
 import {
   ensureGeneralDrawerCloud, countGeneralDrawerCloud, loadShiftExpectedFromMovements, addShiftTransactionCloud, loadShiftMovements,
-  loadGeneralDrawerLastCount, GeneralDrawerLastCount,
+  loadGeneralDrawerLastCount, GeneralDrawerLastCount, zeroGeneralDrawerCloud,
 } from '@/lib/cloud/cashbox-cloud';
 import { ShiftDetailsDialog } from './ShiftDetailsDialog';
 import { GeneralDrawerMatrix } from './GeneralDrawerMatrix';
@@ -63,16 +63,45 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   };
   const [periodStart, setPeriodStart] = useState<string | null>(readPeriodStart);
   const [confirmPeriod, setConfirmPeriod] = useState(false);
-  const startNewPeriod = async () => {
-    const now = new Date().toISOString();
+  const [confirmZero, setConfirmZero] = useState(false);
+  const [zeroNote, setZeroNote] = useState('');
+  const zeroOpRef = useRef(newOpId());
+  // Save the current moment as the start of a new period (the details list starts fresh from here; the balance
+  // and older movements are untouched and stay viewable as the previous period's report).
+  const markNewPeriod = async (now: string): Promise<boolean> => {
     const { saveUnifiedStoreSettings, loadUnifiedStoreSettings } = await import('@/lib/store-settings-sync');
     const current = loadUnifiedStoreSettings().syncSettings || {};
     const res = await saveUnifiedStoreSettings({ syncSettings: { ...current, generalDrawerPeriodStart: now } });
-    if (res && res.success === false) { toast.error(res.message || (isEn ? 'Not saved' : 'لم يُحفظ')); return; }
+    if (res && res.success === false) { toast.error(res.message || (isEn ? 'Not saved' : 'لم يُحفظ')); return false; }
     setPeriodStart(now);
+    return true;
+  };
+  const startNewPeriod = async () => {
+    const now = new Date().toISOString();
+    if (!(await markNewPeriod(now))) return;
     setConfirmPeriod(false);
     addActivityLog('shift_opened', userId, userName, isEn ? 'General drawer: new period started' : 'الصندوق العام: بدء فترة جديدة');
     toast.success(isEn ? 'New period started' : 'بدأت فترة جديدة', { description: isEn ? 'The balance is unchanged' : 'الرصيد لم يتغيّر' });
+  };
+  // Zero the drawer: push the whole balance out (history kept), then start a fresh period at zero (D-35).
+  const doZero = async () => {
+    setBusy(true);
+    try {
+      const res = await zeroGeneralDrawerCloud(zeroNote.trim() || null, zeroOpRef.current);
+      void import('@/lib/sync-history').then(m => m.logDirectSync(`direct-zero-${zeroOpRef.current}`, 'general_zero', 'تصفير الصندوق العام', true, undefined, undefined, 'system'));
+      addActivityLog('shift_closed', userId, userName, `${isEn ? 'General drawer zeroed' : 'تصفير الصندوق العام'}${res.length ? ': ' + res.map(r => `${r.cleared} ${r.code}`).join('، ') : ''}`);
+      await markNewPeriod(new Date().toISOString());
+      zeroOpRef.current = newOpId();
+      setConfirmZero(false);
+      setZeroNote('');
+      toast.success(isEn ? 'Drawer zeroed' : 'صُفّر الصندوق', { description: isEn ? 'A new period starts at zero; the old one stays as a report.' : 'بدأت فترة جديدة من الصفر، والقديمة تبقى تقريراً.' });
+      await reload();
+    } catch (err) {
+      console.error('[GeneralDrawerCard] zero failed:', err);
+      toast.error(err instanceof Error ? err.message : (isEn ? 'Failed' : 'تعذّرت العملية'));
+    } finally {
+      setBusy(false);
+    }
   };
   const detailsShift = useMemo(() => (showDetails && id
     ? { id, userName: isEn ? 'General drawer' : 'الصندوق العام', openedAt: periodStart || new Date().toISOString(), openingCash: 0, status: 'open' as const, since: periodStart }
@@ -213,6 +242,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         {isOwner && <Button size="sm" variant="outline" onClick={() => { setMode('deposit'); setAmount(''); }}>{isEn ? 'Add cash' : 'إيداع'}</Button>}
         {isOwner && <Button size="sm" onClick={() => { setMode('count'); setCounts({}); opRef.current = newOpId(); }}>{isEn ? 'Count the drawer' : 'عدّ الصندوق'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => setConfirmPeriod(true)}>{isEn ? 'New period' : 'فترة جديدة'}</Button>}
+        {isOwner && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => { setConfirmZero(true); setZeroNote(''); zeroOpRef.current = newOpId(); }}>{isEn ? 'Zero the drawer' : 'تصفير الصندوق'}</Button>}
         {lastCountLine && <div className="w-full">{lastCountLine}</div>}
       </CardContent>
 
@@ -316,6 +346,51 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
             ? 'The balance does NOT change: it is the real cash in the drawer.'
             : 'الرصيد لا يتغيّر: هو النقد الموجود فعلاً في الصندوق.'}</p>
           <p className="text-muted-foreground">{isEn ? 'Tip: count the drawer first so the new period starts matched.' : 'نصيحة: اعمل «عدّ الصندوق» قبلها حتى تبدأ الفترة مطابقة.'}</p>
+        </div>
+      </FullScreenSheet>
+
+      <FullScreenSheet
+        open={confirmZero}
+        onClose={() => setConfirmZero(false)}
+        isEn={isEn}
+        tone="destructive"
+        disableBack={busy}
+        icon={<Landmark className="h-5 w-5 text-destructive" />}
+        title={isEn ? 'Zero the general drawer?' : 'تصفير الصندوق العام؟'}
+        subtitle={isEn ? 'The balance becomes zero; nothing is deleted.' : 'يصبح الرصيد صفراً، ولا يُحذف شيء.'}
+        footer={<>
+          <Button variant="outline" disabled={busy} onClick={() => setConfirmZero(false)}>{isEn ? 'Cancel' : 'إلغاء'}</Button>
+          <Button variant="destructive" disabled={busy} onClick={() => void doZero()}>
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {isEn ? 'Zero now' : 'تصفير الآن'}
+          </Button>
+        </>}
+      >
+        <div className="space-y-3 text-sm">
+          <p>{isEn
+            ? 'The whole balance is pushed out of the drawer so it reads zero. Every past movement stays saved and viewable as the previous period (reports / «Show all movements»). A new period then starts at zero and you build on it.'
+            : 'يُسحب كامل الرصيد من الصندوق ليصبح صفراً. كل الحركات القديمة تبقى محفوظة وتُشاهَد كفترة سابقة (التقارير / «عرض كل الحركات»). ثم تبدأ فترة جديدة من الصفر تبني عليها.'}</p>
+          {(() => {
+            const nonZero = Object.entries(byCurrency).filter(([, v]) => Math.abs(v) > 0);
+            if (nonZero.length === 0) return <p className="font-bold text-muted-foreground">{isEn ? 'The drawer is already empty.' : 'الصندوق فارغ أصلاً.'}</p>;
+            return (
+              <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 space-y-1">
+                <p className="text-xs font-semibold text-destructive">{isEn ? 'Will be cleared:' : 'سيُصفَّر:'}</p>
+                {nonZero.map(([code, v]) => (
+                  <div key={code} className="flex items-center justify-between text-sm">
+                    <span>{code}</span>
+                    <span dir="ltr" className={v < 0 ? 'tabular-nums font-bold text-info' : 'tabular-nums font-bold text-destructive'}>
+                      {v > 0 ? '−' : '+'}{roundForCurrency(Math.abs(v), code)} {code}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          <div className="space-y-1">
+            <Label>{isEn ? 'Reason (optional)' : 'السبب (اختياري)'}</Label>
+            <Input value={zeroNote} onChange={e => setZeroNote(e.target.value)} placeholder={isEn ? 'e.g. cash taken out' : 'مثال: سحب النقد'} />
+          </div>
         </div>
       </FullScreenSheet>
 

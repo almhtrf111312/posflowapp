@@ -1407,6 +1407,15 @@ export async function runQaFixes(k, newWorldFn) {
     const ex = await w.one(`select public.add_expense_atomic('op-gen-exp','other',4,'d',current_date,null,$1::uuid,'drawer') r`, [gen]);
     truthy('GENERAL an expense can be paid from the general drawer', ex.r && (ex.r.success === true || ex.r.id));
     check('GENERAL ...and leaves it (215 - 4)', await bal(gen), 211);
+    // Zero the general drawer: the whole balance leaves (per currency), history is kept, the balance becomes 0.
+    const beforeZeroRows = Number((await w.one(`select count(*)::int c from public.shift_transactions where shift_id=$1`, [gen])).c);
+    const z = (await w.one(`select public.zero_general_drawer_atomic('emptied','op-zero-1') r`)).r;
+    check('GENERAL zero succeeds', z.success, true);
+    check('GENERAL balance is zero after zeroing', await bal(gen), 0);
+    check('GENERAL expected_balance cache is zero after zeroing', await w.expected(gen), 0);
+    check('GENERAL zeroing deletes no history', Number((await w.one(`select count(*)::int c from public.shift_transactions where shift_id=$1`, [gen])).c) >= beforeZeroRows, true);
+    check('GENERAL zero replay adds nothing', (await w.one(`select public.zero_general_drawer_atomic('emptied','op-zero-1') r`)).r.replayed, true);
+    check('GENERAL balance still zero after replay', await bal(gen), 0);
   }
   // Cashier permissions on the server (D-36): products:add and purchases.
   {

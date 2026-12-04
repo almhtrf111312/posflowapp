@@ -129,11 +129,11 @@ g.__deadUplink = false;
 ok('uplink back: manual check works', (await lu.checkForWebUpdate({ force: true })) === 'downloaded');
 
 // diagnostics: native events and lifecycle are recorded and shown with the bundle table
-reset(); g.__listeners = {}; g.__upd.bundles = [{ id: 'id9', version: '1.5.298-w12-rbtest', status: 'pending' }]; g.__upd.next = { id: 'id9', version: '1.5.298-w12-rbtest', status: 'pending' };
+reset(); g.__listeners = {}; g.__failedUpdate = { bundle: { version: '1.5.298-w12-rbtest' } }; g.__upd.bundles = [{ id: 'id9', version: '1.5.298-w12-rbtest', status: 'pending' }]; g.__upd.next = { id: 'id9', version: '1.5.298-w12-rbtest', status: 'pending' };
 const dispose2 = lu.initLiveUpdate(); await new Promise((r) => setTimeout(r, 50));
 g.__listeners.setNext?.forEach((f: any) => f({ bundle: { version: '1.5.298-w12-rbtest' } }));
 const diag = await lu.getLiveUpdateDiagnostics();
-ok('diagnostics: lists next bundle, bundle statuses and recorded events', diag.includes('next: 1.5.298-w12-rbtest (pending)') && diag.includes('1.5.298-w12-rbtest=pending') && diag.includes('setNext 1.5.298-w12-rbtest') && diag.includes('start'), diag.replace(/\n/g, ' | '));
+ok('diagnostics: lists next bundle, bundle statuses and recorded events', diag.includes('next: 1.5.298-w12-rbtest (pending)') && diag.includes('1.5.298-w12-rbtest=pending') && diag.includes('setNext 1.5.298-w12-rbtest') && diag.includes('start') && diag.includes('ROLLED_BACK_FROM 1.5.298-w12-rbtest') && diag.includes('start-native cur=builtin next=1.5.298-w12-rbtest(pending)'), diag.replace(/\n/g, ' | '));
 dispose2(); g.__upd.next = null;
 
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);

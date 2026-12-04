@@ -285,9 +285,26 @@ export async function getLiveUpdateDiagnostics(): Promise<string> {
   return out.join('\n');
 }
 
+/** Records where the plugin thinks it is (current/next) at a lifecycle point, with the real time. */
+async function logSnapshot(tag: string): Promise<void> {
+  try {
+    const { u } = await loadUpdater();
+    const cur = await u.current();
+    let nx = 'none';
+    try { const n = await u.getNextBundle(); if (n) nx = `${n.version}(${n.status})`; } catch { /* ignore */ }
+    logLiveEvent(tag, `cur=${cur?.bundle?.version || 'builtin'} next=${nx}`);
+  } catch { /* best-effort */ }
+}
+
 async function attachDiagnostics(): Promise<void> {
   try {
     const { u } = await loadUpdater();
+    // The native side keeps the last failed (rolled-back) bundle until read once; record it so a rollback leaves proof.
+    try {
+      const f = await (u as unknown as { getFailedUpdate: () => Promise<{ bundle?: { version?: string } } | null> }).getFailedUpdate();
+      if (f?.bundle?.version) logLiveEvent('ROLLED_BACK_FROM', f.bundle.version);
+    } catch { /* older plugin or none */ }
+    // NOTE: retained native events are replayed here with the time of this attach, not the time they happened.
     for (const ev of ['set', 'setNext', 'appReloaded', 'appReady', 'updateFailed', 'downloadComplete', 'downloadFailed'] as const) {
       await (u as unknown as { addListener: (e: string, f: (d: { bundle?: { version?: string } } | undefined) => void) => Promise<unknown> })
         .addListener(ev, (d) => logLiveEvent(ev, d?.bundle?.version || ''));
@@ -301,7 +318,8 @@ let initialized = false;
 export function initLiveUpdate(): () => void {
   if (!isNative() || initialized) return () => undefined;
   initialized = true;
-  logLiveEvent('start', getCachedWebBundleVersion());
+  logLiveEvent('start', 'cachedVersion=' + getCachedWebBundleVersion());
+  void logSnapshot('start-native');
   void attachDiagnostics();
   void markAppReady();
   const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
@@ -314,7 +332,7 @@ export function initLiveUpdate(): () => void {
   let removeListener: (() => void) | null = null;
   let disposed = false;
   void import('@capacitor/app').then(async ({ App }) => {
-    const handle = await App.addListener('appStateChange', (s) => { logLiveEvent(s.isActive ? 'fg' : 'bg'); if (s.isActive) void checkForWebUpdate(); });
+    const handle = await App.addListener('appStateChange', (s) => { void logSnapshot(s.isActive ? 'fg' : 'bg'); if (s.isActive) void checkForWebUpdate(); });
     if (disposed) void handle.remove(); else removeListener = () => { void handle.remove(); };
   }).catch(() => undefined);
   return () => { disposed = true; clearTimeout(timer); clearInterval(periodic); authSub?.subscription?.unsubscribe(); removeListener?.(); initialized = false; };

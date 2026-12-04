@@ -254,10 +254,14 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     stagedBundle = { id: bundle.id, version: target.version };
     lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
 
-    try {
-      const { showSmartToast } = await import('@/hooks/use-smart-toast');
-      showSmartToast({ type: 'info', title: 'تحديث جاهز', description: 'يُطبَّق عند فتح التطبيق المرة القادمة' });
-    } catch { /* toast is optional */ }
+    // Customers get no mid-work notice: the update applies silently when they leave the app and they see "updated
+    // successfully" on return. Only the owner's beta test devices are told a bundle is waiting.
+    if (getUpdateChannel() === 'beta') {
+      try {
+        const { showSmartToast } = await import('@/hooks/use-smart-toast');
+        showSmartToast({ type: 'info', title: 'تحديث جاهز', description: 'يُطبَّق تلقائياً عند الخروج من التطبيق' });
+      } catch { /* toast is optional */ }
+    }
     return 'downloaded';
   } catch (err) {
     console.warn('[LiveUpdate] check failed:', err);

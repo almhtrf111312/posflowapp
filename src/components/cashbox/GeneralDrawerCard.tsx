@@ -10,12 +10,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, Landmark } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
-import { formatMoney } from '@/lib/utils';
+import { formatMoney, formatDateTime, cn } from '@/lib/utils';
 import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
 import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { addActivityLog } from '@/lib/activity-log';
 import {
   ensureGeneralDrawerCloud, countGeneralDrawerCloud, loadShiftExpectedFromMovements, addShiftTransactionCloud, loadShiftMovements,
+  loadGeneralDrawerLastCount, GeneralDrawerLastCount,
 } from '@/lib/cloud/cashbox-cloud';
 import { ShiftDetailsDialog } from './ShiftDetailsDialog';
 
@@ -32,6 +33,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [lastCount, setLastCount] = useState<GeneralDrawerLastCount | null>(null);
   const opRef = useRef(newOpId());
   // Stable object: the details dialog reloads when its shift prop changes.
   // «فترة جديدة»: the balance is real cash and never reset; only the details list starts again from this moment.
@@ -73,6 +75,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         map[code] = round8((map[code] || 0) + sign * units);
       });
       setByCurrency(map);
+      setLastCount(await loadGeneralDrawerLastCount(gid));
     }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
@@ -143,6 +146,21 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   const countCurrencies = Array.from(new Set(['USD', ...enabled.map(c => c.code.toUpperCase()), ...Object.keys(byCurrency)]))
     .map(code => ({ code, rate: code === 'USD' ? 1 : (enabled.find(c => c.code.toUpperCase() === code)?.rate || 0) }));
 
+  const lastCountLine = lastCount ? (
+    <div dir={isEn ? 'ltr' : 'rtl'} className={cn(
+      'text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border',
+      lastCount.matched ? 'bg-success/10 border-success/30 text-success' : 'bg-warning/10 border-warning/40 text-warning-foreground',
+    )}>
+      <span className="font-semibold">{isEn ? 'Last count' : 'آخر مطابقة'}:</span>{' '}
+      <span dir="ltr" className="tabular-nums">{formatDateTime(lastCount.at)}</span>{' — '}
+      {lastCount.matched
+        ? <span className="font-semibold">{isEn ? 'Perfect match ✓' : 'مطابقة تامّة ✓'}</span>
+        : <span className="font-semibold">{lastCount.diffs.map(d =>
+            `${d.difference > 0 ? (isEn ? 'Surplus' : 'فائض') : (isEn ? 'Shortage' : 'عجز')} ${Math.abs(Number(d.difference))} ${d.code}`
+          ).join(' · ')}</span>}
+    </div>
+  ) : null;
+
   if (!id) return null;
 
   return (
@@ -172,6 +190,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         {isOwner && <Button size="sm" variant="outline" onClick={() => { setMode('deposit'); setAmount(''); }}>{isEn ? 'Add cash' : 'إيداع'}</Button>}
         {isOwner && <Button size="sm" onClick={() => { setMode('count'); setCounts({}); opRef.current = newOpId(); }}>{isEn ? 'Count the drawer' : 'عدّ الصندوق'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => setConfirmPeriod(true)}>{isEn ? 'New period' : 'فترة جديدة'}</Button>}
+        {lastCountLine && <div className="w-full">{lastCountLine}</div>}
       </CardContent>
 
       <Dialog open={mode !== null} onOpenChange={(o) => { if (!o) setMode(null); }}>
@@ -180,6 +199,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
             <DialogTitle>{mode === 'count' ? (isEn ? 'Count the general drawer' : 'عدّ الصندوق العام') : (isEn ? 'Add cash to the general drawer' : 'إيداع في الصندوق العام')}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
+            {mode === 'count' && lastCountLine}
             {mode === 'count' && (
               <div className="rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground space-y-1">
                 <p>{isEn

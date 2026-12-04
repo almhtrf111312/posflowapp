@@ -513,6 +513,36 @@ export const loadDeferredShiftVariances = async (): Promise<DeferredShiftVarianc
   }
 };
 
+/** Last general-drawer count (even a perfect match), stamped by count_general_drawer_atomic.
+ *  Used to show a clear "last count: matched / surplus / shortage at <time>" line. */
+export interface GeneralDrawerLastCount {
+  at: string;
+  matched: boolean;
+  diffs: { code: string; expected: number; counted: number; difference: number; difference_usd: number }[];
+  note: string | null;
+}
+
+export const loadGeneralDrawerLastCount = async (shiftId: string): Promise<GeneralDrawerLastCount | null> => {
+  try {
+    const { data, error } = await sb.from('cash_shifts').select('*').eq('id', shiftId).maybeSingle();
+    if (error || !data) return null;
+    const row = data as unknown as { last_count_at: string | null; last_count_result: Record<string, unknown> | null };
+    if (!row.last_count_at || !row.last_count_result) return null;
+    const r = row.last_count_result as { matched?: boolean; diffs?: unknown; note?: string | null };
+    const all = Array.isArray(r.diffs)
+      ? (r.diffs as { code: string; expected: number; counted: number; difference: number; difference_usd: number }[])
+      : [];
+    return {
+      at: row.last_count_at,
+      matched: r.matched === true,
+      diffs: all.filter(d => Number(d.difference) !== 0),
+      note: (r.note ?? null) as string | null,
+    };
+  } catch {
+    return null;
+  }
+};
+
 export const resolveShiftVarianceCloud = async (shiftId: string, decision: 'accept' | 'dismiss', note?: string): Promise<{ ok: boolean; error?: string }> => {
   const { error } = await sb.rpc('resolve_shift_variance_atomic', { _shift_id: shiftId, _decision: decision, _note: note || null });
   return error ? { ok: false, error: error.message } : { ok: true };

@@ -22,6 +22,8 @@ import { ShiftFxDialog } from '@/components/cashbox/ShiftFxDialog';
 import { GeneralDrawerCard } from '@/components/cashbox/GeneralDrawerCard';
 import { ShiftDetailsDialog } from '@/components/cashbox/ShiftDetailsDialog';
 import { CashierShiftsManager } from '@/components/cashbox/CashierShiftsManager';
+import { CurrencyMatrix, type MatrixRow } from '@/components/cashbox/CurrencyMatrix';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { loadShiftSupplierMoney, ShiftSupplierMoney } from '@/lib/cloud/suppliers-cloud';
 import { useActionGuard } from '@/hooks/use-action-guard';
 import { cn, formatCurrency, formatMoney, formatDateTime, formatNumber } from '@/lib/utils';
@@ -90,6 +92,7 @@ export default function CashShifts() {
 
   // Dialog states
   const [isLoadingCloud, setIsLoadingCloud] = useState(true);
+  const [tab, setTab] = useState<'shift' | 'safe' | 'closed'>('shift');
   const [showStartDialog, setShowStartDialog] = useState(false);
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const [activeShiftCurrency, setActiveShiftCurrency] = useState<string>('USD');
@@ -486,6 +489,32 @@ export default function CashShifts() {
         }
       />
 
+      <Tabs value={tab} onValueChange={(v) => setTab(v as 'shift' | 'safe' | 'closed')} className="space-y-3">
+        <TabsList className="grid h-auto w-full grid-cols-3 gap-1 rounded-xl p-1">
+          <TabsTrigger value="shift" className="gap-1.5 px-1 py-2 text-[12.5px] font-semibold">
+            {isEn ? 'Shift' : 'الوردية'}
+            {openShift && <span className="h-1.5 w-1.5 rounded-full bg-success" />}
+          </TabsTrigger>
+          <TabsTrigger value="safe" className="px-1 py-2 text-[12.5px] font-semibold">{isEn ? 'General drawer' : 'الصندوق العام'}</TabsTrigger>
+          <TabsTrigger value="closed" className="gap-1 px-1 py-2 text-[12.5px] font-semibold">
+            <span className="truncate">{isEn ? 'Closed shifts' : 'الورديات المغلقة'}</span>
+            {isOwner && deferred.length > 0 && (
+              <span dir="ltr" className="rounded-full border border-warning/40 bg-warning/15 px-1.5 text-[10px] font-bold leading-4 text-warning">{deferred.length}</span>
+            )}
+          </TabsTrigger>
+        </TabsList>
+
+        {isOwner && deferred.length > 0 && tab !== 'closed' && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+              <span className="truncate">{isEn ? `${deferred.length} shift variance(s) awaiting your decision` : `لديك ${deferred.length} فرق وردية بانتظار قرارك`}</span>
+            </div>
+            <Button size="sm" variant="outline" className="shrink-0" onClick={() => setTab('closed')}>{isEn ? 'Review' : 'مراجعة'}</Button>
+          </div>
+        )}
+
+        <TabsContent value="shift" className="mt-0 space-y-4">
       {/* Current Shift Status */}
       {openShift ? (
         <Card className="border-primary/50 bg-primary/5">
@@ -547,48 +576,22 @@ export default function CashShifts() {
                     {isEn ? "Drawer Cash Breakdown by Currency:" : "تفصيل النقدية بالدرج حسب العملة:"}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {enabledCurrencies.map((currency) => {
-                    const color = currency.code === 'USD' ? 'text-info' : 'text-primary';
-                    const data = openShiftCurrencies[currency.code] || { opening: 0, sales: 0, expenses: 0, expected: 0 };
-                    const fmt = (amount: number) => formatCurrency(
-                      amount,
-                      currency.symbol,
-                      currency.decimals,
-                      currency.code,
-                      currency.name
-                    );
-
-                    return (
-                      <div key={currency.code} className="bg-background rounded-lg p-3 border space-y-2">
-                        <div className="flex items-center justify-between font-bold text-sm">
-                          <span className={`flex items-center gap-1.5 ${color}`}>
-                            <Banknote className="w-4 h-4" /> {getCurrencyDisplayLabel(currency.code, currency.symbol, currency.name)}
-                          </span>
-                          <Badge variant="outline" className="font-mono text-xs">{currency.code}</Badge>
-                        </div>
-                        <div className="text-xs space-y-1 text-muted-foreground pt-1">
-                          <div className="flex justify-between">
-                            <span>{isEn ? "Opening:" : "الافتتاحي:"}</span>
-                            <span dir="ltr" className="inline-block font-medium text-foreground tabular-nums">{fmt(data.opening)}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>{isEn ? "Sales & Collections:" : "المبيعات والمقبوضات:"}</span>
-                            <span dir="ltr" className="inline-block font-medium text-success tabular-nums">+{fmt(data.sales)}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>{isEn ? "Expenses:" : "المصروفات:"}</span>
-                            <span dir="ltr" className="inline-block font-medium text-destructive tabular-nums">-{fmt(data.expenses)}</span>
-                          </div>
-                          <div className="flex justify-between pt-1 border-t font-bold text-foreground text-sm">
-                            <span>{isEn ? "Expected in Drawer:" : "المتوقع بالدرج:"}</span>
-                            <span dir="ltr" className={`inline-block ${color} font-mono tabular-nums`}>{fmt(data.expected)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <CurrencyMatrix
+                  codes={enabledCurrencies.map(c => c.code)}
+                  headerLabel={isEn ? 'Item' : 'البيان'}
+                  rows={([
+                    { key: 'opening', label: isEn ? 'Opening' : 'الافتتاحي', tone: 'plain', pick: 'opening' },
+                    { key: 'sales', label: isEn ? 'Sales & Collections' : 'المبيعات والمقبوضات', tone: 'in', signed: true, pick: 'sales' },
+                    { key: 'expenses', label: isEn ? 'Expenses' : 'المصروفات', tone: 'out', signed: true, pick: 'expenses', neg: true },
+                    { key: 'expected', label: isEn ? 'Expected in Drawer' : 'المتوقع بالدرج', tone: 'total', strong: true, pick: 'expected' },
+                  ] as const).map((r): MatrixRow => ({
+                    key: r.key, label: r.label, tone: r.tone, strong: 'strong' in r ? r.strong : undefined, signed: 'signed' in r ? r.signed : undefined,
+                    values: Object.fromEntries(enabledCurrencies.map(c => {
+                      const d = openShiftCurrencies[c.code] || { opening: 0, sales: 0, expenses: 0, expected: 0 };
+                      return [c.code, 'neg' in r ? -d[r.pick] : d[r.pick]];
+                    })),
+                  }))}
+                />
               </div>
             )}
           </CardContent>
@@ -607,12 +610,16 @@ export default function CashShifts() {
         </Card>
       )}
 
-      {user?.id && <GeneralDrawerCard isOwner={isOwner} userId={user.id} userName={userName} isEn={isEn} />}
-
       {isOwner && user?.id && (
         <CashierShiftsManager ownerId={user.id} ownerName={userName} isEn={isEn} onChanged={() => { loadData(); loadDeferred(); }} />
       )}
+        </TabsContent>
 
+        <TabsContent value="safe" className="mt-0 space-y-4">
+      {user?.id && <GeneralDrawerCard isOwner={isOwner} userId={user.id} userName={userName} isEn={isEn} />}
+        </TabsContent>
+
+        <TabsContent value="closed" className="mt-0 space-y-4">
       {isOwner && deferred.length > 0 && (
         <Card className="border-warning/40">
           <CardHeader className="p-4 sm:p-5 pb-3">
@@ -626,11 +633,17 @@ export default function CashShifts() {
                   <span>{d.cashier_name || (isEn ? 'Cashier' : 'كاشير')} — {d.closed_at ? formatDateTime(d.closed_at) : ''}</span>
                   <span dir="ltr" className={cn('inline-block font-mono font-bold tabular-nums', (d.variance || 0) < 0 ? 'text-destructive' : 'text-info')}>{(d.variance || 0) > 0 ? '+' : ''}{formatUsd(d.variance || 0)}</span>
                 </div>
-                <div className="text-[11px] text-muted-foreground font-mono space-y-0.5">
-                  {(d.currency_counts || []).filter(c => c.variance !== 0).map(c => (
-                    <div key={c.code}>{c.code}: {isEn ? 'Expected' : 'متوقع'} {c.expected} / {isEn ? 'Counted' : 'معدود'} {c.counted} / {isEn ? 'Diff' : 'فرق'} {c.variance > 0 ? '+' : ''}{c.variance}</div>
-                  ))}
-                </div>
+                {(d.currency_counts || []).length > 0 && (
+                  <CurrencyMatrix
+                    codes={(d.currency_counts || []).map(c => c.code)}
+                    headerLabel={isEn ? 'Reconcile' : 'المطابقة'}
+                    rows={[
+                      { key: 'e', label: isEn ? 'Expected' : 'المتوقع', tone: 'plain', values: Object.fromEntries((d.currency_counts || []).map(c => [c.code, c.expected])) },
+                      { key: 'c', label: isEn ? 'Counted' : 'المعدود', tone: 'plain', values: Object.fromEntries((d.currency_counts || []).map(c => [c.code, c.counted])) },
+                      { key: 'v', label: isEn ? 'Difference' : 'الفرق', tone: 'diff', signed: true, strong: true, values: Object.fromEntries((d.currency_counts || []).map(c => [c.code, c.variance])) },
+                    ]}
+                  />
+                )}
                 <div className="flex gap-2">
                   <Button size="sm" onClick={async () => {
                     const r = await resolveShiftVarianceCloud(d.id, 'accept', isEn ? 'Approved by owner' : 'اعتماد من المالك');
@@ -696,6 +709,9 @@ export default function CashShifts() {
           )}
         </CardContent>
       </Card>
+
+        </TabsContent>
+      </Tabs>
 
       <ShiftDetailsDialog shift={detailsShiftInput} isEn={isEn} onClose={() => setDetailsShift(null)} />
 

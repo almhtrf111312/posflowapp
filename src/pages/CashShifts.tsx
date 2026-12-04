@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAuth } from '@/hooks/auth-context';
 import { useLanguage } from '@/hooks/language-context';
 import { ListPageSkeleton } from '@/components/ui/page-skeleton';
@@ -63,7 +64,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
-  Banknote
+  Banknote,
+  ArrowLeft,
+  ArrowRight
 } from 'lucide-react';
 import { toast } from '@/lib/sonner-bridge';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -696,24 +699,41 @@ export default function CashShifts() {
 
       <ShiftDetailsDialog shift={detailsShiftInput} isEn={isEn} onClose={() => setDetailsShift(null)} />
 
-      {/* Start Shift Dialog */}
-      <Dialog open={showStartDialog} onOpenChange={setShowStartDialog}>
-        <DialogContent
-          className="w-[min(calc(100vw-1.5rem),32rem)] max-h-[calc(100dvh-1.5rem)] flex flex-col p-0 overflow-hidden rounded-[24px]"
-          onPointerDownOutside={(e) => { if (Object.values(openings).some(Boolean)) e.preventDefault(); }}
-          onEscapeKeyDown={(e) => { if (Object.values(openings).some(Boolean)) e.preventDefault(); }}
+      {/* Start Shift — full-screen page (no modal: avoids keyboard jank & nested containers) */}
+      {showStartDialog && createPortal(
+        <div
+          className="fixed inset-0 z-50 h-[100dvh] w-full bg-background flex flex-col overflow-hidden animate-in fade-in-50 duration-150 pt-[var(--app-safe-top,0px)]"
+          dir={isEn ? 'ltr' : 'rtl'}
         >
-          <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-border/60 text-start pe-12">
-            <DialogTitle className="flex items-center gap-2">
-              <PlayCircle className="h-5 w-5 text-primary" />
-              {t('cashShifts.startShiftTitle')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('cashShifts.startShiftDesc')}
-            </DialogDescription>
-          </DialogHeader>
+          {/* Sticky header with back */}
+          <div className="shrink-0 bg-card border-b border-border/80 px-4 py-3 sm:px-6 shadow-xs z-40">
+            <div className="max-w-2xl w-full mx-auto flex items-center gap-2.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 rounded-xl"
+                onClick={() => setShowStartDialog(false)}
+                aria-label={t('common.cancel')}
+              >
+                {isEn ? <ArrowLeft className="h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}
+              </Button>
+              <div className="w-9 h-9 bg-primary/10 rounded-xl flex items-center justify-center ring-1 ring-primary/20 shrink-0">
+                <PlayCircle className="h-5 w-5 text-primary" />
+              </div>
+              <div className="min-w-0 text-start">
+                <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground truncate">
+                  {t('cashShifts.startShiftTitle')}
+                </h2>
+                <p className="text-xs text-muted-foreground truncate">
+                  {t('cashShifts.startShiftDesc')}
+                </p>
+              </div>
+            </div>
+          </div>
 
-          <DialogBody className="space-y-4">
+          {/* Scrollable body */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="max-w-2xl w-full mx-auto p-4 sm:p-6 pb-28 space-y-4">
             <div className="text-xs text-muted-foreground">
               {isEn ? "Enter the opening cash available in the drawer for each currency:" : "أدخل الرصيد الافتتاحي المتوفر في درج الكاشير لكل عملة:"}
             </div>
@@ -780,18 +800,23 @@ export default function CashShifts() {
                 {isEn ? 'The general drawer does not hold enough: ' : 'الصندوق العام لا يكفي: '}{startShortWarning}
               </p>
             )}
-          </DialogBody>
+            </div>
+          </div>
 
-          <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t border-border/60">
-            <Button variant="outline" size="default" onClick={() => setShowStartDialog(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="default" size="default" onClick={() => { void handleStartShift(); }}>
-              {startShortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : t('cashShifts.startShift')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          {/* Sticky footer */}
+          <div className="shrink-0 border-t border-border/80 bg-card px-4 py-3 sm:px-6 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+            <div className="max-w-2xl w-full mx-auto flex gap-2 justify-end">
+              <Button variant="outline" size="default" onClick={() => setShowStartDialog(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button variant="default" size="default" onClick={() => { void handleStartShift(); }}>
+                {startShortWarning ? (isEn ? 'Open anyway' : 'فتح رغم ذلك') : t('cashShifts.startShift')}
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Close Shift Dialog */}
       <Dialog open={showCloseDialog} onOpenChange={setShowCloseDialog}>

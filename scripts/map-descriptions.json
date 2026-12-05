@@ -430,5 +430,6 @@
   "src/components/cashbox/GeneralDrawerMatrix.tsx": "General drawer matrix (display only): balance + movement kinds per currency, built on CurrencyMatrix",
   "src/components/cashbox/CurrencyMatrix.tsx": "Generic per-currency matrix (display only): currency named once in the header pill, numbers alone in cells, long numbers shrink",
   "src/components/cashbox/FullScreenSheet.tsx": "Shared full-screen page shell for cashbox flows (header with back, scrollable body, sticky footer) — cash entry opens as a second screen, not a modal popup",
-  "supabase/migrations/20261204140000_zero_general_drawer.sql": "zero_general_drawer_atomic: empty the general drawer to zero by pushing the whole balance out as a movement (no history deleted); owner-only, idempotent, period-open guarded."
+  "supabase/migrations/20261204140000_zero_general_drawer.sql": "zero_general_drawer_atomic: empty the general drawer to zero by pushing the whole balance out as a movement (no history deleted); owner-only, idempotent, period-open guarded.",
+  "src/components/layout/UpdateReadyCard.tsx": "Notifications card for Live Update: download progress bar, then a restart-and-install button (auto update still applies on leaving the app)"
 }

@@ -286,14 +286,20 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
                   onChange={e => setCounts(prev => ({ ...prev, [c.code]: e.target.value }))} />
               </div>
             )) : (
-              <div className="space-y-1">
-                <Label>{isEn ? 'Amount' : 'المبلغ'}</Label>
-                <div className="flex gap-2">
-                  <Input className="flex-1" type="number" inputMode="decimal" min="0" value={amount} onChange={e => setAmount(e.target.value)} />
-                  <select className="h-10 rounded-md border border-input bg-background px-2 text-sm" value={depositCcy} onChange={e => setDepositCcy(e.target.value)}>
-                    {countCurrencies.filter(c => c.code === 'USD' || c.rate > 0).map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
-                  </select>
+              <div className="space-y-2">
+                <Label>{isEn ? 'Currency' : 'العملة'}</Label>
+                <div className="flex flex-wrap gap-2">
+                  {countCurrencies.filter(c => c.code === 'USD' || c.rate > 0).map(c => (
+                    <button key={c.code} type="button" onClick={() => setDepositCcy(c.code)}
+                      className={cn('rounded-full h-9 px-4 text-sm font-bold transition-all select-none',
+                        depositCcy === c.code ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground')}>
+                      {c.code}
+                    </button>
+                  ))}
                 </div>
+                <Label>{isEn ? `Amount (${depositCcy})` : `المبلغ (${depositCcy})`}</Label>
+                <Input type="number" inputMode="decimal" min="0" value={amount} onChange={e => setAmount(e.target.value)} />
+                <p className="text-xs text-muted-foreground">{isEn ? 'This ADDS cash to the drawer. To empty it use «Zero the drawer».' : 'هذه الشاشة تضيف نقداً إلى الصندوق. لتفريغه استخدم «تصفير الصندوق».'}</p>
               </div>
             )}
             {mode === 'count' && (

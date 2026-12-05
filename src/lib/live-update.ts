@@ -119,6 +119,17 @@ function logLiveEvent(name: string, detail = ''): void {
 let stagedBundle: { id: string; version: string } | null = null;
 export const getStagedBundleVersion = (): string | null => stagedBundle?.version ?? null;
 
+/** What the user can see about an update: downloading (with percent) → ready to install. Display only. */
+export interface LiveUpdateState { phase: 'idle' | 'downloading' | 'ready'; version: string | null; percent: number }
+let updateState: LiveUpdateState = { phase: 'idle', version: null, percent: 0 };
+const updateListeners = new Set<(s: LiveUpdateState) => void>();
+const setUpdateState = (s: LiveUpdateState): void => { updateState = s; updateListeners.forEach(fn => { try { fn(s); } catch { /* listener errors never break updates */ } }); };
+export const getLiveUpdateState = (): LiveUpdateState => updateState;
+export function subscribeLiveUpdate(fn: (s: LiveUpdateState) => void): () => void {
+  updateListeners.add(fn);
+  return () => { updateListeners.delete(fn); };
+}
+
 const isNative = (): boolean => {
   try { return Capacitor.isNativePlatform(); } catch { return false; }
 };
@@ -242,7 +253,11 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
       try {
         const listed = await updater.list();
         const b = listed.bundles.find((x) => x.version === target.version && x.status !== 'error');
-        if (b) { stagedBundle = { id: b.id, version: b.version }; return opts.force ? 'downloaded' : 'up-to-date'; }
+        if (b) {
+          stagedBundle = { id: b.id, version: b.version };
+          setUpdateState({ phase: 'ready', version: b.version, percent: 100 });
+          return opts.force ? 'downloaded' : 'up-to-date';
+        }
       } catch { /* fall through */ }
       return 'up-to-date';
     }
@@ -257,22 +272,34 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
 
     downloadStage = true;
     const url = supabase.storage.from(BUCKET).getPublicUrl(target.storage_path).data.publicUrl;
-    const bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
+    setUpdateState({ phase: 'downloading', version: target.version, percent: 0 });
+    let progressHandle: { remove: () => Promise<void> } | null = null;
+    try {
+      progressHandle = await updater.addListener('download', (ev) => {
+        setUpdateState({ phase: 'downloading', version: target.version, percent: Math.max(0, Math.min(99, Math.round(Number(ev?.percent) || 0))) });
+      });
+    } catch { /* progress is cosmetic */ }
+    let bundle: Awaited<ReturnType<typeof updater.download>>;
+    try {
+      bundle = await updater.download({ url, version: target.version, checksum: target.sha256 });
+    } finally {
+      void progressHandle?.remove();
+    }
     await updater.next({ id: bundle.id });
     stagedBundle = { id: bundle.id, version: target.version };
     lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
+    setUpdateState({ phase: 'ready', version: target.version, percent: 100 });
 
-    // Customers get no mid-work notice: the update applies silently when they leave the app and they see "updated
-    // successfully" on return. Only the owner's beta test devices are told a bundle is waiting.
-    if (getUpdateChannel() === 'beta') {
-      try {
-        const { showSmartToast } = await import('@/hooks/use-smart-toast');
-        showSmartToast({ type: 'info', title: 'تحديث جاهز', description: 'يُطبَّق تلقائياً عند الخروج من التطبيق' });
-      } catch { /* toast is optional */ }
-    }
+    // Owner decision 2026-12-05: everyone is told a new version is ready (Notifications has «restart and install»).
+    // It is still applied automatically when the user leaves the app, so ignoring the notice is fine.
+    try {
+      const { showSmartToast } = await import('@/hooks/use-smart-toast');
+      showSmartToast({ type: 'info', title: 'يوجد تحديث جاهز', description: 'افتح الإشعارات واضغط «إعادة التشغيل والتثبيت»، أو يُطبَّق تلقائياً عند الخروج من التطبيق' });
+    } catch { /* toast is optional */ }
     return 'downloaded';
   } catch (err) {
     console.warn('[LiveUpdate] check failed:', err);
+    if (updateState.phase === 'downloading') setUpdateState({ phase: 'idle', version: null, percent: 0 });
     if (!downloadStage) releaseThrottleOnFailure?.();
     return 'error';
   } finally {

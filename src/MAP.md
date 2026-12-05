@@ -16,7 +16,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `components/debug/` | 3 | Debug probes, per-feature error boundary, safe-mode screen. | [MAP.md](components/debug/MAP.md) |
 | `components/demo/` | 1 | Demo-mode UI. | — |
 | `components/invoices/` | 1 | Invoice UI pieces. | — |
-| `components/layout/` | 8 | main layout, headers, navigation | [MAP.md](components/layout/MAP.md) |
+| `components/layout/` | 9 | main layout, headers, navigation | [MAP.md](components/layout/MAP.md) |
 | `components/license/` | 7 | license / subscription UI | [MAP.md](components/license/MAP.md) |
 | `components/pos/` | 12 | POS screen pieces (cart, scanner dialogs, variants) | [MAP.md](components/pos/MAP.md) |
 | `components/printer/` | 1 | Printer pairing UI. | — |

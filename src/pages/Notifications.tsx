@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { UpdateReadyCard } from '@/components/layout/UpdateReadyCard';
 import { useLanguage } from '@/hooks/language-context';
 import { useNotifications, type Notification } from '@/hooks/notifications-context';
 import { useAuth } from '@/hooks/auth-context';
@@ -275,6 +276,8 @@ export default function Notifications() {
           </div>
         }
       />
+
+      <UpdateReadyCard />
 
       {/* كبسولات التصفية (الكل / غير المقروءة / المقروءة) */}
       <div className="grid grid-cols-3 gap-2 border-b border-border/60 pb-2 w-full">

@@ -49,6 +49,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [fullLog, setFullLog] = useState(false); // «السجل الكامل»: every movement incl. periods before the last zero
   const [lastCount, setLastCount] = useState<GeneralDrawerLastCount | null>(seedRef.current?.lastCount ?? null);
   const opRef = useRef(newOpId());
   // Stable object: the details dialog reloads when its shift prop changes.
@@ -103,8 +104,8 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
     }
   };
   const detailsShift = useMemo(() => (showDetails && id
-    ? { id, userName: isEn ? 'General drawer' : 'الصندوق العام', openedAt: periodStart || new Date().toISOString(), openingCash: 0, status: 'open' as const, since: periodStart }
-    : null), [showDetails, id, isEn, periodStart]);
+    ? { id, userName: isEn ? 'General drawer' : 'الصندوق العام', openedAt: periodStart || new Date().toISOString(), openingCash: 0, status: 'open' as const, since: fullLog ? null : periodStart }
+    : null), [showDetails, id, isEn, periodStart, fullLog]);
 
   const reload = useCallback(async () => {
     const gid = await ensureGeneralDrawerCloud();
@@ -237,7 +238,8 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
         <GeneralDrawerMatrix byCurrency={byCurrency} moves={moves} since={periodStart} isEn={isEn} />
       </CardContent>
       <CardContent className="flex flex-wrap gap-2 pt-4">
-        <Button size="sm" variant="outline" onClick={() => setShowDetails(true)}>{isEn ? 'Details' : 'التفاصيل'}</Button>
+        <Button size="sm" variant="outline" onClick={() => { setFullLog(false); setShowDetails(true); }}>{isEn ? 'Details' : 'التفاصيل'}</Button>
+        {periodStart && <Button size="sm" variant="outline" onClick={() => { setFullLog(true); setShowDetails(true); }}>{isEn ? 'Full log' : 'السجل الكامل'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => { setMode('deposit'); setAmount(''); }}>{isEn ? 'Add cash' : 'إيداع'}</Button>}
         {isOwner && <Button size="sm" onClick={() => { setMode('count'); setCounts({}); opRef.current = newOpId(); }}>{isEn ? 'Count the drawer' : 'عدّ الصندوق'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => setConfirmPeriod(true)}>{isEn ? 'New period' : 'فترة جديدة'}</Button>}

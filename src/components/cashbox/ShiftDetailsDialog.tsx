@@ -117,6 +117,14 @@ export function ShiftDetailsDialog({ shift, isEn, onClose }: { shift: ShiftSumma
             <p className="text-sm text-muted-foreground">{isEn ? 'No drawer movements (or no connection).' : 'لا توجد حركات صندوق (أو لا يوجد اتصال).'}</p>
           ) : (
             <>
+              {shift?.since && visible.length === 0 && hiddenCount > 0 && (
+                <div className="rounded-xl border border-border bg-muted/40 p-3 space-y-2 text-sm">
+                  <p>{isEn ? 'No movements in the current period yet (it started after the last zeroing).' : 'لا توجد حركات في الفترة الحالية بعد (بدأت بعد آخر تصفير).'}</p>
+                  <button type="button" className="w-full rounded-lg bg-primary text-primary-foreground font-bold py-2" onClick={() => setShowAll(true)}>
+                    {isEn ? 'View the previous log' : 'عرض السجل السابق'} ({hiddenCount})
+                  </button>
+                </div>
+              )}
               {shift?.since && (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
                   <span>{showAll

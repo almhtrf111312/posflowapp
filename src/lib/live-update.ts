@@ -321,9 +321,30 @@ export async function applyStagedBundleNow(): Promise<'applied' | 'busy' | 'none
 }
 
 /** Plain-text snapshot for the hidden beta diagnostics: current/next bundle, every stored bundle with status, recent events. */
+/** Screen-layout facts (status-bar padding, viewport offset, drawer position) to diagnose content sitting too low. */
+function layoutDiagnostics(): string[] {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return [];
+  try {
+    const cs = getComputedStyle(document.documentElement);
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top,0px)';
+    document.body.appendChild(probe);
+    const envTop = getComputedStyle(probe).paddingTop;
+    probe.remove();
+    const aside = document.querySelector('aside[data-tour="sidebar"]') as HTMLElement | null;
+    const ar = aside?.getBoundingClientRect();
+    const vv = window.visualViewport;
+    return [
+      `layout: appSafeTop=${cs.getPropertyValue('--app-safe-top').trim()} native=${cs.getPropertyValue('--native-status-bar-height').trim()} env=${envTop}`,
+      `layout: innerH=${window.innerHeight} dpr=${window.devicePixelRatio} vvTop=${vv ? vv.offsetTop : '-'} scrollY=${window.scrollY}`,
+      `layout: sidebarTop=${ar ? Math.round(ar.top) : '-'} sidebarPadTop=${aside ? getComputedStyle(aside).paddingTop : '-'}`,
+    ];
+  } catch { return []; }
+}
+
 export async function getLiveUpdateDiagnostics(): Promise<string> {
-  const out: string[] = [];
-  if (!isNative()) return 'not native';
+  const out: string[] = layoutDiagnostics();
+  if (!isNative()) return out.length ? out.join('\n') + '\nnot native' : 'not native';
   try {
     const { u } = await loadUpdater();
     const cur = await u.current();

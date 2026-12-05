@@ -1407,6 +1407,8 @@ export async function runQaFixes(k, newWorldFn) {
     const ex = await w.one(`select public.add_expense_atomic('op-gen-exp','other',4,'d',current_date,null,$1::uuid,'drawer') r`, [gen]);
     truthy('GENERAL an expense can be paid from the general drawer', ex.r && (ex.r.success === true || ex.r.id));
     check('GENERAL ...and leaves it (215 - 4)', await bal(gen), 211);
+    // The TRY rate changed over time: 1000 more lira booked at 20 (= 50 USD) while the earlier lira were booked at 10.
+    await w.one(`select public.record_shift_movement_atomic($1::uuid,$2::uuid,'sale',50,'inv-g4','t','TRY',1000,20) r`, ['88888888-8888-4888-8888-0000000000a4', gen]);
     // Zero the general drawer: the whole balance leaves (per currency), history is kept, the balance becomes 0.
     const beforeZeroRows = Number((await w.one(`select count(*)::int c from public.shift_transactions where shift_id=$1`, [gen])).c);
     const z = (await w.one(`select public.zero_general_drawer_atomic('emptied','op-zero-1') r`)).r;

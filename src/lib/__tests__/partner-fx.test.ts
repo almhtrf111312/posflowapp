@@ -1,4 +1,4 @@
-import { capitalMaxInForeign, capitalOriginalRate, capitalUsdFromForeign, profitUsdFromForeign } from '../partner-fx';
+import { capitalMaxInForeign, capitalOriginalRate, capitalUsdFromForeign, partnerDeleteRefusal, profitUsdFromForeign } from '../partner-fx';
 
 let failed = 0;
 let passed = 0;
@@ -21,6 +21,16 @@ eq('withdrawals and history entries are ignored', capitalOriginalRate([...deposi
 eq('USD deposit keeps rate 1', capitalOriginalRate([{ type: 'deposit', amount: 100, originalAmount: 100 }]), 1);
 eq('no deposits = 0 (no conversion possible)', capitalOriginalRate([]), 0);
 eq('zero rate = 0 USD', capitalUsdFromForeign(100, 0), 0);
+// F-02 (external audit 2026-12-06): 8 decimals like the server's round(original / rate, 8), not 4
+eq('capital 100 at rate 3 = 33.33333333 USD (server value)', capitalUsdFromForeign(100, 3), 33.33333333);
+eq('profit 100 at rate 7 = 14.28571429 USD (server value)', profitUsdFromForeign(100, 7), 14.28571429);
+
+// invariant 3 (audit follow-up 2026-12-06): a partner with money on the account is not deleted
+eq('delete refused with remaining capital', partnerDeleteRefusal({ currentCapital: 100, currentBalance: 0, pendingProfit: 0 }) ? 1 : 0, 1);
+eq('delete refused with profit balance', partnerDeleteRefusal({ currentCapital: 0, currentBalance: 0.5 }) ? 1 : 0, 1);
+eq('delete refused with pending profit (debts not yet paid)', partnerDeleteRefusal({ pendingProfit: 2 }) ? 1 : 0, 1);
+eq('delete refused with a negative balance too', partnerDeleteRefusal({ currentBalance: -3 }) ? 1 : 0, 1);
+eq('delete allowed when everything is settled', partnerDeleteRefusal({ currentCapital: 0, currentBalance: 0.001, pendingProfit: 0 }) ? 1 : 0, 0);
 
 console.log(`${failed ? 'FAIL' : 'PASS'} partner-fx: ${passed} passed, ${failed} failed`);
 console.log(`Passed Cases: ${passed}`);

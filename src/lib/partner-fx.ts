@@ -20,7 +20,9 @@ export interface CapitalHistoryLike {
   target?: string;
 }
 
-const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+// F-02: USD amounts keep 8 decimals, like partner_withdrawal_atomic (round(_original_amount / rate, 8)); 4 decimals
+// made the on-screen/local figure differ from the posted one (external audit 2026-12-06).
+const round8 = (n: number) => Math.round(n * 1e8) / 1e8;
 
 /** Currency of a capital deposit. Old rows without it: USD when original = USD amount, else the requested currency. */
 const depositCurrency = (h: CapitalHistoryLike, requested: string): string => {
@@ -71,7 +73,7 @@ export function capitalWithdrawalRate(
 
 /** USD taken from capital for a foreign-currency amount, at the original deposit rate. */
 export function capitalUsdFromForeign(originalAmount: number, capitalRate: number): number {
-  return capitalRate > 0 ? round4(originalAmount / capitalRate) : 0;
+  return capitalRate > 0 ? round8(originalAmount / capitalRate) : 0;
 }
 
 /** Foreign amount that the whole capital is worth at its original deposit rate. */
@@ -81,5 +83,17 @@ export function capitalMaxInForeign(capitalUsd: number, capitalRate: number): nu
 
 /** USD taken from profit for a foreign-currency amount, at today's rate. */
 export function profitUsdFromForeign(originalAmount: number, todayRate: number): number {
-  return todayRate > 0 ? round4(originalAmount / todayRate) : 0;
+  return todayRate > 0 ? round8(originalAmount / todayRate) : 0;
+}
+
+/**
+ * A partner is never hard-deleted while money is still on their account (invariant 3: history is kept, nothing owed is
+ * lost; found in the external-audit follow-up 2026-12-06): remaining capital, profit balance or pending profit (still
+ * waiting for debts to be paid — deleting the partner would orphan it). Returns the refusal message, or null.
+ */
+export function partnerDeleteRefusal(p: { currentCapital?: number | null; currentBalance?: number | null; pendingProfit?: number | null }): string | null {
+  const open = [p.currentCapital, p.currentBalance, p.pendingProfit].some(v => Math.abs(Number(v) || 0) > 0.005);
+  return open
+    ? 'لا يمكن حذف شريك ما زال له رأس مال أو رصيد أرباح أو أرباح معلّقة. اسحبها أو سوِّها أولاً حتى لا يضيع حقه من السجلات.'
+    : null;
 }

@@ -10,6 +10,15 @@ import { round8 } from '../money-engine';
 
 export type MaintenancePaymentType = 'cash' | 'debt';
 
+/**
+ * D-35 (external audit 2026-12-06): a user the owner requires to open a shift cannot post a maintenance invoice, cash or
+ * credit, without an open shift — the same rule as a POS sale (CartPanel). Before, the cash invoice was posted as paid
+ * with no drawer movement at all. Returns the refusal message, or null when the invoice may be posted.
+ */
+export function maintenanceShiftRefusal(hasOpenShift: boolean, shiftRequired: boolean): string | null {
+  return !hasOpenShift && shiftRequired ? 'يجب فتح وردية قبل البيع' : null;
+}
+
 /** Queued payload (also the source of the pending invoice shown on the device, see invoices-cloud mergeSyncQueueInvoices). */
 export interface MaintenanceQueueData {
   operationId: string;

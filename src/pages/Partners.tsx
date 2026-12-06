@@ -1,6 +1,6 @@
 import { round8 } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
-import { capitalMaxInForeign, capitalWithdrawalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '@/lib/partner-fx';
+import { capitalMaxInForeign, capitalWithdrawalRate, capitalUsdFromForeign, partnerDeleteRefusal, type CapitalHistoryLike } from '@/lib/partner-fx';
 import { getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
 import {
   Search,
@@ -375,6 +375,8 @@ export default function Partners() {
 
     const deletedName = selectedPartner.name;
     const deletedId = selectedPartner.id;
+    const refusal = partnerDeleteRefusal(partners.find(p => p.id === deletedId) ?? selectedPartner);
+    if (refusal) { toast.error(refusal); setShowDeleteDialog(false); return; }
     const success = await deletePartnerCloud(selectedPartner.id);
 
     if (success) {
@@ -588,6 +590,9 @@ export default function Partners() {
   };
 
   const openDeleteDialog = (partner: Partner) => {
+    // invariant 3: a partner with capital, profit balance or pending profit is not deleted (nothing owed is lost)
+    const refusal = partnerDeleteRefusal(partner);
+    if (refusal) { toast.error(refusal); return; }
     setSelectedPartner(partner);
     setShowDeleteDialog(true);
   };

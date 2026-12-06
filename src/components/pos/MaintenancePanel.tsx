@@ -40,10 +40,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from '@/lib/sonner-bridge';
-import { buildMaintenanceOperation } from '@/lib/cloud/maintenance-invoice-atomic';
+import { buildMaintenanceOperation, maintenanceShiftRefusal } from '@/lib/cloud/maintenance-invoice-atomic';
 import { addToQueueIfNotExists } from '@/lib/sync-queue';
 import { emitEvent, EVENTS } from '@/lib/events';
-import { addSalesToShift, getCashDrawerId } from '@/lib/cashbox-store';
+import { addSalesToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser } from '@/lib/cashbox-store';
+import { isAppOffline } from '@/hooks/use-network-status';
 import { assertCurrencyUsable } from '@/lib/money-engine';
 import { getCurrencySymbolByCode, resolveInvoiceCurrencySymbol } from '@/lib/currencies';
 import { loadCustomersCloud } from '@/lib/cloud/customers-cloud';
@@ -151,13 +152,29 @@ export function MaintenancePanel({
     return customerName.trim() || 'فاتورة صيانة نقدي';
   };
 
-  const handleCashSale = () => {
+  // D-35: a user required to open a shift cannot post a maintenance invoice without one (cash or credit), like a POS sale.
+  // A device without a local shift first adopts the one open in the cloud (2.5 s cap, never blocks offline).
+  const shiftRefusal = async (): Promise<string | null> => {
+    if (!getActiveShift() && !isAppOffline() && user?.id) {
+      try {
+        const { reconcileDrawerWithCloud } = await import('@/lib/cloud/cashbox-cloud');
+        await Promise.race([reconcileDrawerWithCloud(user.id), new Promise(resolve => setTimeout(resolve, 2500))]);
+      } catch { /* continue with the local state */ }
+    }
+    return maintenanceShiftRefusal(Boolean(getActiveShift()), isShiftRequiredForCurrentUser());
+  };
+
+  const handleCashSale = async () => {
     if (!validateForm()) return;
+    const refusal = await shiftRefusal();
+    if (refusal) { toast.error(refusal); return; }
     setShowCashDialog(true);
   };
 
   const handleDebtSale = async () => {
     if (!validateForm()) return;
+    const refusal = await shiftRefusal();
+    if (refusal) { toast.error(refusal); return; }
 
     // التحقق إذا كان العميل موجوداً في قاعدة البيانات
     const existingCustomers = await loadCustomersCloud();
@@ -180,6 +197,12 @@ export function MaintenancePanel({
     setIsSaving(true);
 
     try {
+      // D-35: checked again at confirmation (the dialog may have been opened before the shift closed or the rule changed)
+      const refusal = maintenanceShiftRefusal(Boolean(getActiveShift()), isShiftRequiredForCurrentUser());
+      if (refusal) {
+        toast.error(refusal);
+        return;
+      }
       const effectiveName = getEffectiveCustomerName();
       const fullDescription = [
         getServiceLabel(),

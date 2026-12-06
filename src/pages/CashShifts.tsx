@@ -468,7 +468,7 @@ export default function CashShifts() {
               {t('cashShifts.refresh')}
             </Button>
             {openShift ? (
-              <Button variant="destructive" size="default" onClick={() => setShowCloseDialog(true)}>
+              <Button variant="destructive" size="default" onClick={() => { loadData(); setShowCloseDialog(true); }}>
                 <StopCircle className="h-4 w-4 shrink-0" />
                 {t('cashShifts.closeShift')}
               </Button>

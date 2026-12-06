@@ -1,7 +1,7 @@
 // ACC-03 (external audit 2026-12-06; owner: «فواتير الصيانة كمان صلحها ... نفذها»). Runs the REAL module used by the
 // maintenance panel and the queue replay: src/lib/cloud/maintenance-invoice-atomic.ts (+ saleAtForPosting of the POS sale).
 // The server side (one transaction, idempotent, F-20, partner profit, debt, drawer) is golden MNT (migration 20261207030000).
-import { buildMaintenanceOperation, maintenanceRpcArgs } from '../cloud/maintenance-invoice-atomic';
+import { buildMaintenanceOperation, maintenanceRpcArgs, maintenanceShiftRefusal } from '../cloud/maintenance-invoice-atomic';
 
 let passed = 0, failed = 0;
 const ok = (n: string, c: boolean, extra = '') => { if (c) { passed++; console.log(`PASS ${n}`); } else { failed++; console.log(`FAIL ${n} ${extra}`); } };
@@ -34,6 +34,11 @@ ok('TRY: rate 34 and 1,700 TRY received for 50 USD', a3._currency === 'TRY' && a
 const a4 = maintenanceRpcArgs(buildMaintenanceOperation({ ...base, paymentType: 'cash', currency: 'TRY', exchangeRate: 0 }, 'op-try-2', new Date(now).toISOString()), posting(now));
 ok('a foreign currency without a rate is sent as null (the server refuses it, F-05; never 1)', a4._exchange_rate === null);
 ok('negative parts cost is clamped to 0', maintenanceRpcArgs(buildMaintenanceOperation({ ...base, paymentType: 'cash', partsCost: -5 }, 'op-x', new Date(now).toISOString()), posting(now))._parts_cost === 0);
+
+// D-35 (external audit 2026-12-06): shift required + no open shift -> refused (was posted as paid with no drawer row)
+ok('shift required and none open: refused like a POS sale', maintenanceShiftRefusal(false, true) === 'يجب فتح وردية قبل البيع');
+ok('shift required and one open: allowed', maintenanceShiftRefusal(true, true) === null);
+ok('shift not required, none open: allowed (general drawer / D-38 owner decision)', maintenanceShiftRefusal(false, false) === null);
 
 console.log(`\nmaintenance-atomic: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

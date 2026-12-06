@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { MessageCircle, Headphones, AlertCircle, ArrowLeft, ArrowRight, Shield } from 'lucide-react';
 import { useLanguage } from '@/hooks/language-context';
 import { useLicense } from '@/hooks/license-context';
@@ -23,7 +23,19 @@ export default function ContactDeveloper() {
   const userEmail = (location.state as { email?: string } | null)?.email;
   const license = useLicense();
   const licenseState = (license as typeof license & { licenseState?: typeof license })?.licenseState || license;
-  const [chatOpen, setChatOpen] = useState(true);
+  // The chat is its own view (?chat=1, so the phone's Back returns to this page) and is loaded only when opened:
+  // visiting «Contact developer» no longer fetches the conversation every time.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const chatOpen = searchParams.get('chat') === '1';
+  const pushedChatRef = useRef(false);
+  const openChat = useCallback((replace = false) => {
+    pushedChatRef.current = !replace;
+    setSearchParams(prev => { const n = new URLSearchParams(prev); n.set('chat', '1'); return n; }, { replace });
+  }, [setSearchParams]);
+  const closeChat = () => {
+    if (pushedChatRef.current) { pushedChatRef.current = false; navigate(-1); return; }
+    setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete('chat'); return n; }, { replace: true });
+  };
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [publishedVersion, setPublishedVersion] = useState<string>();
   const [webBundle, setWebBundle] = useState<string>(getCachedWebBundleVersion());
@@ -86,15 +98,15 @@ export default function ContactDeveloper() {
 
   useEffect(() => {
     if ((location.state as { openChat?: boolean } | null)?.openChat) {
-      setChatOpen(true);
+      openChat(true);
     }
-  }, [location.state]);
+  }, [location.state, openChat]);
 
   useEffect(() => {
-    const handleOpenChat = () => setChatOpen(true);
+    const handleOpenChat = () => openChat();
     window.addEventListener('posflow:open-support-chat', handleOpenChat);
     return () => window.removeEventListener('posflow:open-support-chat', handleOpenChat);
-  }, []);
+  }, [openChat]);
 
 
   const reasonDetails = (() => {
@@ -141,6 +153,14 @@ export default function ContactDeveloper() {
 
 
   const isStandalone = location.pathname === '/contact-developer';
+
+  if (chatOpen) {
+    return (
+      <div className="p-3 sm:p-4 md:p-6 max-w-3xl mx-auto">
+        <InlineSupportChatPanel onClose={closeChat} className="h-[calc(100dvh-7rem)]" />
+      </div>
+    );
+  }
 
   return (
     <div className="w-full min-w-0 max-w-4xl mx-auto p-3 sm:p-4 md:p-6 space-y-4 md:space-y-6" dir={direction}>
@@ -253,14 +273,15 @@ export default function ContactDeveloper() {
       </div>
 
       {/* Live Support Chat CTA */}
-      {!chatOpen && <div className="rounded-2xl border border-primary/30 bg-primary/5 p-5 flex items-center gap-4">
+      <div role="button" tabIndex={0} onClick={() => openChat()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openChat(); }}
+        className="rounded-2xl border border-primary/30 bg-primary/5 p-5 flex items-center gap-4 cursor-pointer hover:bg-primary/10 transition-colors" data-testid="support-chat-card">
         <div className="w-12 h-12 rounded-xl bg-primary/20 flex items-center justify-center shrink-0">
           <Headphones className="w-6 h-6 text-primary" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-0.5">
             <h2 className="text-base sm:text-lg font-bold text-foreground tracking-tight">
-              {isEn ? "Live Technical Support" : "الدعم الفني المباشر"}
+              {isEn ? "Contact technical support" : "تواصل مع الدعم الفني"}
             </h2>
             <Badge variant="outline" className="bg-success/15 text-success border-success/30">
               <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse me-1 inline-block" />
@@ -273,18 +294,13 @@ export default function ContactDeveloper() {
         </div>
         <Button
           size="sm"
-          onClick={() => setChatOpen(true)}
+          onClick={(e) => { e.stopPropagation(); openChat(); }}
           className="shrink-0 gap-1.5"
         >
           <MessageCircle className="w-3.5 h-3.5" />
           {isEn ? "Start Chat" : "ابدأ المحادثة"}
         </Button>
-      </div>}
-
-      {/* Embedded Inline Chat (opens when button is clicked) */}
-      {chatOpen && (
-        <InlineSupportChatPanel onClose={() => setChatOpen(false)} />
-      )}
+      </div>
 
       {/* Social / Contact Links */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">

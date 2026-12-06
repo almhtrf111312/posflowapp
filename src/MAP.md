@@ -21,7 +21,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `components/pos/` | 12 | POS screen pieces (cart, scanner dialogs, variants) | [MAP.md](components/pos/MAP.md) |
 | `components/printer/` | 1 | Printer pairing UI. | — |
 | `components/privacy/` | 1 | Privacy acceptance state (versioned) hook. | — |
-| `components/products/` | 7 | product & purchase forms | [MAP.md](components/products/MAP.md) |
+| `components/products/` | 8 | product & purchase forms | [MAP.md](components/products/MAP.md) |
 | `components/purchases/` | 4 | purchase invoice views | [MAP.md](components/purchases/MAP.md) |
 | `components/reports/` | 24 | reports tabs, charts, exports | [MAP.md](components/reports/MAP.md) |
 | `components/settings/` | 28 | settings sections | [MAP.md](components/settings/MAP.md) |

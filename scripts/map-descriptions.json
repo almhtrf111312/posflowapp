@@ -42,7 +42,7 @@
   "src/components/layout/tab-paths.ts": "Maps a pathname to its primary keep-alive tab path.",
   "src/components/pos/use-sync-state.ts": "Sync state hook used by the POS cart panel.",
   "src/components/settings/surplus-profit-sync.ts": "Surplus-profit setting sync from store settings, with local cache.",
-  "src/components/support/InlineSupportChatPanel.tsx": "Inline support chat panel.",
+  "src/components/support/InlineSupportChatPanel.tsx": "Support chat panel (loads the conversation when mounted); optional className sets its height, used full-view by Contact developer",
   "src/components/support/SupportChat.tsx": "Support chat UI (FAB, chat window, message parts).",
   "src/components/support/support-helpers.ts": "Support chat formatting and message parsing helpers.",
   "src/components/auth/AppLockOverlay.tsx": "App PIN lock overlay.",
@@ -432,6 +432,7 @@
   "src/components/cashbox/FullScreenSheet.tsx": "Shared full-screen page shell for cashbox flows (header with back, scrollable body, sticky footer) — cash entry opens as a second screen, not a modal popup",
   "supabase/migrations/20261205120000_zero_general_drawer_usd_book.sql": "Fix to zero_general_drawer_atomic: also clears the USD residue left by exchange-rate changes (zero-unit revaluation row) so the USD equivalent is exactly 0 after zeroing.",
   "supabase/migrations/20261204140000_zero_general_drawer.sql": "zero_general_drawer_atomic: empty the general drawer to zero by pushing the whole balance out as a movement (no history deleted); owner-only, idempotent, period-open guarded.",
-  "src/components/layout/UpdateReadyCard.tsx": "Notifications card for Live Update: download progress bar, then a restart-and-install button (auto update still applies on leaving the app)",
+  "src/components/layout/UpdateReadyCard.tsx": "Sync-menu card for Live Update: download progress bar, then an «apply update» button that restarts on the new version (auto update still applies on leaving the app)",
+  "src/components/products/ProductLargeCard.tsx": "Products large view card (display only): full-width row, contained image on the left third with ⋯ menu and stock badge, sale/cost/profit lines",
   "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted"
 }

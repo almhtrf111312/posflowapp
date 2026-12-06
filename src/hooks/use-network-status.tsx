@@ -132,14 +132,20 @@ export async function checkRealInternetAccess(
         if (res.status >= 200 && res.status < 600) return true;
         throw new Error(`HTTP ${res.status}`);
       }),
+      // Same host without headers (no CORS preflight): an opaque answer still proves DNS + TLS to the app's server.
+      fetchProbe(`${backendUrl}/auth/v1/health`),
+    );
+  } else {
+    // Only when the app has no server configured: any public host proves internet.
+    probes.push(
+      fetchProbe('https://1.1.1.1/cdn-cgi/trace'),
+      fetchProbe('https://msftconnecttest.com/connecttest.txt'),
+      fetchProbe('https://captive.apple.com/hotspot-detect.html'),
     );
   }
-
-  probes.push(
-    fetchProbe('https://1.1.1.1/cdn-cgi/trace'),
-    fetchProbe('https://msftconnecttest.com/connecttest.txt'),
-    fetchProbe('https://captive.apple.com/hotspot-detect.html'),
-  );
+  // Owner video 2026-12-06: with a broken private DNS / VPN, 1.1.1.1 (reached by IP, no DNS) answered while the app's
+  // server could not be reached, so the app stayed "online" and every save waited on a request that never returned.
+  // Online now means the APP'S SERVER answers; otherwise every data path takes its offline (queue) route.
 
   try {
     await (Promise as unknown as { any: <T>(p: Promise<T>[]) => Promise<T> }).any(probes);
@@ -176,6 +182,36 @@ async function runConnectivityCheck(): Promise<void> {
     }
   })();
   return checkInFlight;
+}
+
+let lastSlowReport = 0;
+/**
+ * Called by data paths whose request took too long (weak or fake network). Re-checks the app's server at once instead
+ * of waiting for the next periodic check (up to 30 s), so the following actions take the offline route. Never blocks.
+ */
+export function reportSlowNetwork(): void {
+  if (Date.now() - lastSlowReport < 3000) return;
+  lastSlowReport = Date.now();
+  void runConnectivityCheck().catch(() => {});
+}
+
+export const NETWORK_TIMED_OUT: unique symbol = Symbol('network-timeout');
+/**
+ * Waits for `work` at most `ms`. On timeout returns NETWORK_TIMED_OUT and re-checks the server (reportSlowNetwork);
+ * the request itself keeps running in the background, so a write must be safe to repeat (client id / idempotent replay).
+ */
+export async function raceNetwork<T>(work: PromiseLike<T>, ms: number): Promise<T | typeof NETWORK_TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([
+      Promise.resolve(work),
+      new Promise<typeof NETWORK_TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(NETWORK_TIMED_OUT), ms); }),
+    ]);
+    if (out === NETWORK_TIMED_OUT) reportSlowNetwork();
+    return out;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function scheduleNextCheck() {

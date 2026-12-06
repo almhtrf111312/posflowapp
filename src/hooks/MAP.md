@@ -32,7 +32,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `use-mobile.tsx` | Breakpoint/device-type hooks (mobile, tablet, desktop). | MOBILE_BREAKPOINT, TABLET_BREAKPOINT, useIsMobile, useIsTablet, useIsDesktop, useDeviceType, useResponsive · 1 types | — | — |
 | `use-money.tsx` | Money formatting/conversion hook over money-engine. | useMoney | lib/money-engine | — |
 | `use-native-chat-alerts.ts` | Native support-chat alerts. | useNativeChatAlerts | auth-context, lib/native-notifications | tbl: support_conversations, support_messages |
-| `use-network-status.tsx` | Network status and local-data mode (offline/local-only) helpers. | isAppOffline, isLocalDataMode, isNetworkOnline, recheckConnectivityNow, getNetworkStatus, checkRealInternetAccess, useNetworkStatus · 1 types | lib/subscription-lock | — |
+| `use-network-status.tsx` | Network status and local-data mode (offline/local-only) helpers. | isAppOffline, isLocalDataMode, isNetworkOnline, recheckConnectivityNow, getNetworkStatus, checkRealInternetAccess, reportSlowNetwork, NETWORK_TIMED_OUT, raceNetwork, useNetworkStatus · 1 types | lib/subscription-lock | — |
 | `use-notifications.tsx` | In-app notifications provider (context, hook and types in notifications-context). | NotificationsProvider | auth-context, notifications-context, lib/cloud/debts-cloud, lib/cloud/products-cloud, lib/toast-config | tbl: user_notifications |
 | `use-product-limits.ts` | Product count limits for the current plan. | useProductLimits · 1 types | auth-context, license-context, lib/cloud/products-cloud | tbl: products |
 | `use-push-registration.ts` | Push token registration. | usePushRegistration | auth-context | rpc: register_push_token |

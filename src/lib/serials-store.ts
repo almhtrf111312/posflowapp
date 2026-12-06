@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { reportSlowNetwork } from '@/hooks/use-network-status';
 
 // اختيارات الأرقام التسلسلية للسلة الحالية (في الذاكرة فقط؛ الخادم هو المرجع عند الحفظ)
 const selected = new Map<string, string[]>();
@@ -81,7 +82,9 @@ const TIMED_OUT = Symbol('timeout');
 async function capped<T>(work: PromiseLike<T>, ms = SERIAL_LOOKUP_TIMEOUT_MS): Promise<T | typeof TIMED_OUT> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([Promise.resolve(work), new Promise<typeof TIMED_OUT>(r => { timer = setTimeout(() => r(TIMED_OUT), ms); })]);
+    const out = await Promise.race([Promise.resolve(work), new Promise<typeof TIMED_OUT>(r => { timer = setTimeout(() => r(TIMED_OUT), ms); })]);
+    if (out === TIMED_OUT) reportSlowNetwork();
+    return out;
   } finally { if (timer) clearTimeout(timer); }
 }
 

@@ -1,4 +1,4 @@
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 // Cloud Customers Store - Supabase-backed customers management
 import { 
   fetchFromSupabase, 
@@ -221,6 +221,9 @@ export const invalidateCustomersCache = () => {
 };
 
 // Add customer
+const CUSTOMER_LIST_TIMEOUT_MS = 3000;
+const CUSTOMER_SAVE_TIMEOUT_MS = 6000;
+
 export const addCustomerCloud = async (
   customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt' | 'totalPurchases' | 'totalDebt' | 'invoiceCount' | 'lastPurchase'>
 ): Promise<Customer | null> => {
@@ -248,20 +251,24 @@ export const addCustomerCloud = async (
   const normalizedName = customer.name.trim();
 
   // ✅ التحقق من عدم وجود عميل بنفس الاسم
-  const existingCustomers = await loadCustomersCloud();
-  const duplicate = existingCustomers.find(c => 
-    c.name.toLowerCase().trim() === normalizedName.toLowerCase().trim()
-  );
-  
-  if (duplicate) {
+  // Weak/fake network (owner 2026-12-06): the device list answers first; the cloud list is awaited at most 3 s.
+  const sameName = (c: Customer) => c.name.toLowerCase().trim() === normalizedName.toLowerCase().trim();
+  const localCustomers = mergeSyncQueueCustomers(customersCache || loadCustomersLocally() || []);
+  if (localCustomers.some(sameName)) {
     console.warn('[addCustomerCloud] Customer with same name already exists');
     return null;
   }
-  
-  // Offline: save on device now, upload automatically when internet returns
-  if (isOfflineNow()) {
+  const cloudCustomers = await raceNetwork(loadCustomersCloud(), CUSTOMER_LIST_TIMEOUT_MS);
+  if (cloudCustomers !== NETWORK_TIMED_OUT && cloudCustomers.some(sameName)) {
+    console.warn('[addCustomerCloud] Customer with same name already exists');
+    return null;
+  }
+
+  // One client id for this customer: the online insert and the queued replay use the same id, so a slow insert
+  // that lands later and its replay never create two customers (replay upserts by id, ignoreDuplicates).
+  const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `cust_${Date.now()}`;
+  const saveOnDevice = () => {
     const nowIso = new Date().toISOString();
-    const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `cust_${Date.now()}`;
     const payload = {
       id, name: normalizedName, phone: customer.phone || null, email: customer.email || null,
       address: customer.address || null, total_purchases: 0, total_debt: 0, invoice_count: 0, cashier_id: getCurrentUserId() || null,
@@ -270,6 +277,11 @@ export const addCustomerCloud = async (
     const local = toCustomer({ ...payload, user_id: '', last_purchase: null, created_at: nowIso, updated_at: nowIso } as unknown as CloudCustomer);
     commitLocal([local, ...(customersCache || loadCustomersLocally() || [])]);
     return local;
+  };
+
+  // Offline: save on device now, upload automatically when internet returns
+  if (isOfflineNow()) {
+    return saveOnDevice();
   }
 
   // ✅ جلب معرف الكاشير الحالي لحفظه مع العميل
@@ -281,7 +293,8 @@ export const addCustomerCloud = async (
     } catch { /* ignore */ }
   }
 
-  const inserted = await insertToSupabase<CloudCustomer>('customers', {
+  const insertedOrTimeout = await raceNetwork(insertToSupabase<CloudCustomer>('customers', {
+    id,
     name: normalizedName,
     phone: customer.phone || null,
     email: customer.email || null,
@@ -290,8 +303,13 @@ export const addCustomerCloud = async (
     total_debt: 0,
     invoice_count: 0,
     cashier_id: cashierId, // ✅ حفظ من أضاف العميل
-  });
-  
+  }), CUSTOMER_SAVE_TIMEOUT_MS);
+  // The server did not answer in time: keep the customer on the device and let the queue upload it (same id).
+  if (insertedOrTimeout === NETWORK_TIMED_OUT) {
+    return saveOnDevice();
+  }
+  const inserted = insertedOrTimeout;
+
   if (inserted) {
     const newCustomer = toCustomer(inserted);
     // ✅ تحديث الكاش المحلي وفي الذاكرة فوراً لضمان توفره لحظياً

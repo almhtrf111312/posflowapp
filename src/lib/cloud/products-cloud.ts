@@ -1,4 +1,4 @@
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 // Cloud Products Store - Supabase-backed products management
 import {
   fetchFromSupabase,
@@ -1295,6 +1295,7 @@ export const getProductByIdCloud = async (id: string): Promise<Product | null> =
 };
 
 // Get product by barcode (searches all barcodes) - IDB first for instant offline lookup
+const BARCODE_CLOUD_TIMEOUT_MS = 4000;
 export const getProductByBarcodeCloud = async (barcode: string): Promise<Product | null> => {
   // Try IDB first for instant result (even offline)
   try {
@@ -1307,8 +1308,10 @@ export const getProductByBarcodeCloud = async (barcode: string): Promise<Product
     console.warn('[ProductsCloud] IDB barcode lookup failed:', e);
   }
 
-  // Fallback to memory cache / cloud
-  const products = await loadProductsLocalFirst();
+  // Fallback to memory cache / cloud. The cloud is reached only when the device has no products at all; on a weak or
+  // fake network that load is awaited at most 4 s (the scan then reports "not found" instead of freezing).
+  const loaded = await raceNetwork(loadProductsLocalFirst(), BARCODE_CLOUD_TIMEOUT_MS);
+  const products = loaded === NETWORK_TIMED_OUT ? [] : loaded;
   return products.find(p =>
     !p.archived && (
       p.barcode === barcode ||

@@ -24,7 +24,7 @@ const REGISTERED = [
   { file: 'financial-precision.test.ts', kind: 'production', covers: 'money-engine: rounding, conversion, precise arithmetic' },
   { file: 'profit-engine.test.ts', kind: 'production', covers: 'profit-engine: realized/pending profit, write-offs, ranges' },
   { file: 'invoice-profit.test.ts', kind: 'production', covers: 'invoice-profit: invoice profit metrics' },
-  { file: 'report-metrics.test.ts', kind: 'production', covers: 'report-metrics: net sales, revenue, unit cost, profit' },
+  { file: 'report-metrics.test.ts', kind: 'production', covers: 'report-metrics: net sales, revenue, unit cost, profit, inventory valuation line (ACC-08), returns rows with partial refunds (ACC-09)' },
   { file: 'pos-currency-scope.test.ts', kind: 'production', covers: 'POS currency scope: cart/catalog currency isolation' },
   { file: 'manual-debt-rpc.test.ts', kind: 'production', covers: 'manual debt RPC through the Supabase SDK and server refusal propagation' },
   { file: 'debt-fx.test.ts', kind: 'production', covers: 'debt-fx: foreign-currency debts credited at the invoice rate (F-27)' },

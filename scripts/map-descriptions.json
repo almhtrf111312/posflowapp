@@ -236,7 +236,7 @@
   "src/lib/cloud/partners-cloud.ts": "Partners: CRUD, capital deposit/withdrawal and profit distribution (atomic RPCs).",
   "src/lib/cloud/pos-sale-atomic.ts": "POS sale through the atomic RPC bundle; a cash sale or a credit sale's cash down payment posts its drawer movement in the same transaction.",
   "src/lib/cloud/products-cloud.ts": "Products local-first/cloud CRUD, cashier sanitizing, caches.",
-  "src/lib/cloud/profit-ledger-cloud.ts": "Dated debt payments and write-offs feeding the profit engine.",
+  "src/lib/cloud/profit-ledger-cloud.ts": "Dated debt payments, write-offs, FX differences, inventory valuation adjustments and partial refunds feeding the profit engine and reports.",
   "src/lib/cloud/profits-cloud.ts": "Gross profit record sync and reversal.",
   "src/lib/cloud/purchase-invoices-cloud.ts": "Purchase invoices: CRUD, edit and cancel via RPC; finalizePurchaseInvoiceCloud(id, replaceItems?) finalizes, with items in one transaction for the queue replay.",
   "src/lib/cloud/purchase-queue-processor.ts": "Replays queued quick-purchase and purchase-invoice operations (purchase invoice: items + finalize in one server transaction).",
@@ -318,7 +318,7 @@
   "src/lib/refund-permission.ts": "Cashier refund permission lookup.",
   "src/lib/remote-updates.ts": "Remote release config and broadcasts (forced-update rules).",
   "src/lib/report-links.ts": "Report to filtered-invoices-page link builders.",
-  "src/lib/report-metrics.ts": "Pure report metrics: net sales, revenue, unit cost, profit.",
+  "src/lib/report-metrics.ts": "Pure report metrics: net sales, revenue, unit cost, profit, ledger lines by day (FX, inventory valuation), returns rows with partial refunds.",
   "src/lib/reports/": "Generic dataset-to-PDF/Excel export builder.",
   "src/lib/safe-area.ts": "Safe-area inset initialization.",
   "src/lib/safe-storage.ts": "Validated localStorage writes with quota handling.",
@@ -410,6 +410,7 @@
   "src/lib/__tests__/debt-fx.test.ts": "Production test for debt-fx (finance gate)",
   "src/lib/partner-fx.ts": "Partner currency rules (D-10): capital at the original deposit rate, profit at today rate",
   "src/lib/__tests__/partner-fx.test.ts": "Production test for partner-fx (finance gate)",
+  "src/lib/__tests__/maintenance-atomic.test.ts": "Production test for the atomic maintenance invoice bundle and RPC args (finance gate)",
   "src/lib/__tests__/expense-reversal.test.ts": "Production test for reversed expenses in periods (finance gate)",
   "src/hooks/app-lock-context.ts": "App lock context, useAppLock hook and PIN hashing/verification helpers.",
   "src/hooks/auth-context.ts": "Auth context, useAuth hook, session cache helpers and account-status check.",
@@ -441,5 +442,6 @@
   "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
   "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
   "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
-  "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads)."
+  "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads).",
+  "src/lib/cloud/maintenance-invoice-atomic.ts": "Maintenance invoice: queue bundle builder and RPC args for process_maintenance_invoice_atomic (ACC-03)."
 }

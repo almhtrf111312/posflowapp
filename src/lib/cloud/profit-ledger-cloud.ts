@@ -22,6 +22,17 @@ export interface ProfitLedger {
    * Empty until migration 20261123071000 is applied.
    */
   fxDifferences: Array<{ date: string; amountUsd: number }>;
+  /**
+   * Inventory valuation adjustments (purchase return / cancel / edit: the stock left at a cost other than its average).
+   * The official period close adds them to the net result (_inventory_valuation_for_period); the reports show the same
+   * line (owner 2026-12-06, ACC-08). USD, > 0 gain, < 0 loss. Empty when they cannot be read.
+   */
+  inventoryAdjustments?: Array<{ date: string; amountUsd: number }>;
+  /**
+   * Partial refunds written by refund_invoice_partial_atomic in the activity log (owner 2026-12-06, ACC-09): the amount
+   * returned and its real day, for the returns report. Empty when they cannot be read.
+   */
+  partialRefunds?: Array<{ invoiceNumber: string; date: string; amountUsd: number }>;
   /** Original sale profit and refund day per invoice (audit F5). Empty when the records cannot be read. */
   profitSnapshots?: Array<{ invoiceId: string; grossProfit: number; recordedAt: string; reversedAt: string | null }>;
   /** When the ledger was last fetched from the server; 0 if never. */
@@ -32,6 +43,9 @@ const CACHE_KEY = 'posflow_profit_ledger_v1';
 const CACHE_TTL_MS = 20000;
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 50;
+
+/** Source types the official period close counts (_inventory_valuation_for_period). */
+export const INVENTORY_ADJUSTMENT_SOURCES = ['purchase_return', 'purchase_cancel', 'purchase_edit'] as const;
 
 const EMPTY_LEDGER: ProfitLedger = { payments: [], writeoffs: [], fxDifferences: [], fetchedAt: 0 };
 
@@ -55,6 +69,8 @@ export function loadProfitLedgerLocally(): ProfitLedger {
       writeoffs: parsed.writeoffs,
       fxDifferences: Array.isArray(parsed.fxDifferences) ? parsed.fxDifferences : [],
       profitSnapshots: Array.isArray(parsed.profitSnapshots) ? parsed.profitSnapshots : [],
+      inventoryAdjustments: Array.isArray(parsed.inventoryAdjustments) ? parsed.inventoryAdjustments : [],
+      partialRefunds: Array.isArray(parsed.partialRefunds) ? parsed.partialRefunds : [],
       fetchedAt: Number(parsed.fetchedAt) || 0,
     };
   } catch {
@@ -76,12 +92,13 @@ export function invalidateProfitLedgerCache(): void {
   if (memoryLedger) memoryLedger = { ...memoryLedger, fetchedAt: 0 };
 }
 
-/** Reads every row of a table; throws on any error so callers keep their cache. */
-async function fetchAllRows(table: string, columns: string): Promise<Record<string, unknown>[]> {
+/** Reads every row of a table (optionally only rows whose `filter.column` is in `filter.values`); throws on any error. */
+async function fetchAllRows(table: string, columns: string, filter?: { column: string; values: string[] }): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     const from = page * PAGE_SIZE;
-    const { data, error } = await sb.from(table as keyof Database['public']['Tables']).select(columns).range(from, from + PAGE_SIZE - 1);
+    const base = sb.from(table as keyof Database['public']['Tables']).select(columns);
+    const { data, error } = await (filter ? base.in(filter.column as never, filter.values as never) : base).range(from, from + PAGE_SIZE - 1);
     if (error) throw error;
     const batch = (data ?? []) as unknown as Record<string, unknown>[];
     rows.push(...batch);
@@ -93,6 +110,12 @@ async function fetchAllRows(table: string, columns: string): Promise<Record<stri
 async function fetchLedger(userId: string): Promise<ProfitLedger> {
   // Original profit records: read separately so a failure never blocks the payments and write-offs.
   const snapshotRows = await fetchAllRows('profit_records', 'invoice_id, gross_profit, revenue, recorded_at, is_reversed, reversed_at').catch(() => []);
+  // Read apart too: neither may block the payments and write-offs.
+  const [valuationRows, partialRefundRows] = await Promise.all([
+    fetchAllRows('inventory_valuation_adjustments', 'variance_usd, created_at, source_type',
+      { column: 'source_type', values: [...INVENTORY_ADJUSTMENT_SOURCES] }).catch(() => []),
+    fetchAllRows('activity_log', 'entity_name, metadata, created_at', { column: 'action_type', values: ['partial_refund'] }).catch(() => []),
+  ]);
   const [debts, payments, writeoffs] = await Promise.all([
     fetchAllRows('debts', 'id, invoice_id, is_cash_debt'),
     // '*' on purpose: settled_amount / fx_difference_usd exist only after the FX migration is applied.
@@ -145,6 +168,15 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
       // D-12: only the original sale row is a snapshot; partial-refund rows have negative revenue.
       .filter(r => r.invoiceId && !(typeof r.revenue === 'number' && r.revenue < 0))
       .map(({ revenue: _rev, ...r }) => r),
+    inventoryAdjustments: valuationRows
+      .map(r => ({ date: String(r.created_at ?? ''), amountUsd: Number(r.variance_usd) || 0 }))
+      .filter(r => r.date && r.amountUsd !== 0),
+    partialRefunds: partialRefundRows
+      .map(r => {
+        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as { invoice_number?: unknown; refund_amount?: unknown };
+        return { invoiceNumber: String(meta.invoice_number ?? r.entity_name ?? ''), date: String(r.created_at ?? ''), amountUsd: Number(meta.refund_amount) || 0 };
+      })
+      .filter(r => r.invoiceNumber && r.date && r.amountUsd > 0),
     fetchedAt: Date.now(),
   };
 

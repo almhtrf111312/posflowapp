@@ -1,7 +1,7 @@
 // Stubs for offline-adds.test.ts. The server either never answers ('hang') or answers at once ('ok'), switched by
 // globalThis.__net. Every write that reaches the "server" and every queued operation is recorded.
 type Op = { id: string; type: string; data: Record<string, unknown>; timestamp: string };
-type G = { __net: 'hang' | 'ok'; __server: { kind: string; table: string; payload: unknown }[]; __queue: Op[]; __toasts: string[] };
+type G = { __net: 'hang' | 'ok'; __server: { kind: string; table: string; payload: unknown }[]; __queue: Op[]; __toasts: string[]; __rpcError?: string };
 const g = globalThis as unknown as G;
 g.__net = 'hang'; g.__server = []; g.__queue = []; g.__toasts = [];
 const never = <T,>() => new Promise<T>(() => {});

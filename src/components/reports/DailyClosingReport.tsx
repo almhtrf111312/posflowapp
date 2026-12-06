@@ -13,6 +13,7 @@ import { exportToPDF } from '@/lib/pdf-export';
 import { toast } from '@/lib/sonner-bridge';
 import { Input } from '@/components/ui/input';
 import { toLocalDateString } from '@/lib/date-utils';
+import { ledgerTotal } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 
 interface Props {
@@ -104,7 +105,11 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
     const dayFxDifference = selectedDate
       ? (profitLedger?.fxDifferences || []).filter(f => toLocalDateString(f.date) === selectedDate).reduce((sum, f) => sum + f.amountUsd, 0)
       : 0;
-    const netProfit = selectedDate ? daySummary.netProfit + dayFxDifference : 0;
+    // ACC-08: purchase return/cancel/edit inventory valuation adjustment of this day — own line, in the net like the period close
+    const dayInventoryAdjustment = selectedDate
+      ? ledgerTotal(profitLedger?.inventoryAdjustments, selectedDate, selectedDate, toLocalDateString)
+      : 0;
+    const netProfit = selectedDate ? daySummary.netProfit + dayFxDifference + dayInventoryAdjustment : 0;
 
     return {
       salesInvoices,
@@ -123,6 +128,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       debtPayments,
       netProfit,
       fxDifference: selectedDate ? dayFxDifference : 0,
+      inventoryAdjustment: dayInventoryAdjustment,
       invoiceCount: dayInvoices.length,
       expenseCount: dayExpenses.length,
     };
@@ -139,6 +145,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       { item: t('reports.totalProfit') || 'إجمالي الأرباح', amount: data.totalProfit },
       { item: t('reports.totalExpenses') || 'إجمالي المصاريف', amount: data.totalExpenses },
       ...(data.fxDifference !== 0 ? [{ item: t('reports.fxDifference') || 'فرق سعر الصرف', amount: data.fxDifference }] : []),
+      ...(data.inventoryAdjustment !== 0 ? [{ item: 'تسوية تقييم المخزون (مرتجع/إلغاء/تعديل مشتريات)', amount: data.inventoryAdjustment }] : []),
       { item: t('reports.netProfit') || 'صافي الربح', amount: data.netProfit },
       { item: t('reports.newDebts') || 'ديون جديدة', amount: data.newDebts },
       { item: t('reports.debtPayments') || 'تسديدات ديون', amount: data.debtPayments },
@@ -176,6 +183,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       { item: t('reports.totalProfit') || 'إجمالي الأرباح', amount: data.totalProfit },
       { item: t('reports.totalExpenses') || 'إجمالي المصاريف', amount: data.totalExpenses },
       ...(data.fxDifference !== 0 ? [{ item: t('reports.fxDifference') || 'فرق سعر الصرف', amount: data.fxDifference }] : []),
+      ...(data.inventoryAdjustment !== 0 ? [{ item: 'تسوية تقييم المخزون (مرتجع/إلغاء/تعديل مشتريات)', amount: data.inventoryAdjustment }] : []),
       { item: t('reports.netProfit') || 'صافي الربح', amount: data.netProfit },
       { item: t('reports.newDebts') || 'ديون جديدة', amount: data.newDebts },
       { item: t('reports.debtPayments') || 'تسديدات ديون مستلمة', amount: data.debtPayments },
@@ -251,6 +259,11 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
           {data.fxDifference !== 0 && (
             <p className="text-[11px] text-muted-foreground mt-1">
               {t('reports.fxDifference') || 'فرق سعر الصرف'}: <span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(data.fxDifference)}</span>
+            </p>
+          )}
+          {data.inventoryAdjustment !== 0 && (
+            <p className="text-[11px] text-muted-foreground mt-1">
+              تسوية تقييم المخزون: <span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(data.inventoryAdjustment)}</span>
             </p>
           )}
         </div>

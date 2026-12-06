@@ -16,7 +16,7 @@ import { formatReportAmount, formatNumber, cn } from '@/lib/utils';
 import { toLocalDateString, isDateInRange, getTodayLocal } from '@/lib/date-utils';
 import { useNavigate } from 'react-router-dom';
 import { invoicesLink } from '@/lib/report-links';
-import { isSalesInvoice, invoiceNetSales, invoiceGrossSales, itemNetRevenue, itemProfit, itemUnitCost } from '@/lib/report-metrics';
+import { isSalesInvoice, invoiceNetSales, invoiceGrossSales, itemNetRevenue, itemProfit, itemUnitCost, returnsReportRows, type ReturnRow } from '@/lib/report-metrics';
 
 type Range = { from: string; to: string };
 const subtitleOf = (r: Range) => `الفترة من ${r.from} إلى ${r.to}`;
@@ -233,21 +233,14 @@ export function ReceivablesAgingReport({ debts }: { debts: Debt[] }) {
 /* ---------------------------------------------------------------- */
 /* 3) المرتجعات والخصومات                                             */
 /* ---------------------------------------------------------------- */
-export function ReturnsDiscountsReport({ invoices, dateRange }: { invoices: Invoice[]; dateRange: Range }) {
+export function ReturnsDiscountsReport({ invoices, dateRange, partialRefunds }: { invoices: Invoice[]; dateRange: Range; partialRefunds?: Array<{ invoiceNumber: string; date: string; amountUsd: number }> }) {
   const navigate = useNavigate();
   const [view, setView] = useState<'returns' | 'discounts'>('returns');
 
-  const returns = useMemo(() => invoices
-    .filter(inv => (inv.type === 'sale' || inv.type === 'maintenance') && inv.status === 'refunded')
-    // تاريخ الاسترداد = آخر تعديل للفاتورة المستردة
-    .map(inv => ({ inv, day: toLocalDateString(inv.updatedAt || inv.createdAt) }))
-    .filter(r => isDateInRange(r.day, dateRange.from, dateRange.to))
-    .map(({ inv, day }) => ({
-      id: inv.id, day, saleDay: toLocalDateString(inv.createdAt),
-      customer: inv.customerName || 'عميل نقدي', cashier: inv.cashierName || '-',
-      amount: invoiceGrossSales(inv),
-    }))
-    .sort((a, b) => b.day.localeCompare(a.day)), [invoices, dateRange.from, dateRange.to]);
+  // الاسترداد الكلي (تاريخ آخر تعديل) + كل استرداد جزئي بيومه ومبلغه من سجل الخادم (ACC-09)
+  const returns = useMemo(
+    () => returnsReportRows(invoices, partialRefunds, dateRange.from, dateRange.to, toLocalDateString),
+    [invoices, partialRefunds, dateRange.from, dateRange.to]);
 
   const discounts = useMemo(() => invoices
     .filter(inv => isSalesInvoice(inv) && Number(inv.discount || 0) > 0)
@@ -272,7 +265,8 @@ export function ReturnsDiscountsReport({ invoices, dateRange }: { invoices: Invo
         { key: 'saleDay', label: 'تاريخ البيع' },
         { key: 'customer', label: 'العميل' },
         { key: 'cashier', label: 'الكاشير' },
-        { key: 'amount', label: 'المبلغ المسترد (بدون ضريبة)', kind: 'money' },
+        { key: 'amount', label: 'المبلغ المسترد', kind: 'money' },
+        { key: 'kind', label: 'النوع' },
       ]
       : [
         { key: 'day', label: 'التاريخ' },
@@ -281,7 +275,7 @@ export function ReturnsDiscountsReport({ invoices, dateRange }: { invoices: Invo
         { key: 'invoiceTotal', label: 'صافي الفاتورة', kind: 'money' },
         { key: 'amount', label: 'الخصم', kind: 'money' },
       ],
-    rows: list,
+    rows: view === 'returns' ? returns.map(r => ({ ...r, kind: r.partial ? 'جزئي' : 'كلي' })) : list,
     totals: { amount: view === 'returns' ? totalReturns : totalDiscounts },
     summary: [
       { label: 'عدد المرتجعات', value: returns.length },
@@ -313,16 +307,19 @@ export function ReturnsDiscountsReport({ invoices, dateRange }: { invoices: Invo
       </div>
       {list.length === 0 ? <Empty icon={<Undo2 />} text={view === 'returns' ? 'لا توجد مرتجعات في هذه الفترة' : 'لا توجد خصومات في هذه الفترة'} /> : (
         <Card><CardContent className="p-0 divide-y divide-border/40">
-          {list.map(r => (
-            <div key={r.id} className="flex items-center gap-2 p-2.5 cursor-pointer hover:bg-muted/40"
-              onClick={() => navigate(invoicesLink({ invoice: r.id, refunded: view === 'returns' }))}>
+          {list.map((r, i) => {
+            const partial = view === 'returns' && (r as ReturnRow).partial;
+            return (
+            <div key={`${r.id}-${i}`} className="flex items-center gap-2 p-2.5 cursor-pointer hover:bg-muted/40"
+              onClick={() => navigate(invoicesLink({ invoice: r.id, refunded: view === 'returns' && !partial }))}>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold truncate">{r.customer}</p>
-                <p className="text-xs text-muted-foreground">#{r.id} • {r.day} • {r.cashier}</p>
+                <p className="text-xs text-muted-foreground">#{r.id} • {r.day} • {r.cashier}{partial ? ' • استرداد جزئي' : ''}</p>
               </div>
               <p className="text-xs font-bold shrink-0"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(r.amount)}</span></p>
             </div>
-          ))}
+            );
+          })}
         </CardContent></Card>
       )}
     </ReportShell>

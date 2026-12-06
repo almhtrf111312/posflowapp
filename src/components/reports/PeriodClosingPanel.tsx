@@ -16,6 +16,7 @@ import {
 import { formatReportAmount } from '@/lib/utils';
 import { toast } from '@/lib/sonner-bridge';
 import { toLocalDateString } from '@/lib/date-utils';
+import { ledgerTotal } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 import { useActionGuard } from '@/hooks/use-action-guard';
 import { computeProfitSummary } from '@/lib/profit-engine';
@@ -87,15 +88,20 @@ export function PeriodClosingPanel({ invoices, expenses, profitLedger, canClose 
   const fxInPeriod = useMemo(() => (profitLedger.fxDifferences || [])
     .filter(f => { const d = toLocalDateString(f.date); return Boolean(from && to && from <= to && d >= from && d <= to); })
     .reduce((sum, f) => sum + f.amountUsd, 0), [profitLedger, from, to]);
+  // ACC-08: the official close adds the purchase return/cancel/edit valuation adjustment to its net (_inventory_valuation_for_period)
+  const invAdjInPeriod = useMemo(() => (from && to && from <= to)
+    ? ledgerTotal(profitLedger.inventoryAdjustments, from, to, toLocalDateString) : 0, [profitLedger, from, to]);
+  const netWithInv = preview.netProfit + invAdjInPeriod;
 
   const rows: { label: string; value: number; tone?: string; strong?: boolean }[] = [
     { label: tr('المبيعات (بدون الضريبة)', 'Sales (excluding tax)'), value: preview.sales },
     { label: tr('الربح المحقق', 'Realized profit'), value: preview.realizedProfit, tone: 'text-success' },
     { label: tr('المصاريف', 'Expenses'), value: preview.expenses, tone: 'text-destructive' },
     { label: tr('خسارة الديون المعدومة', 'Bad-debt loss'), value: preview.badDebtLoss, tone: 'text-destructive' },
-    { label: tr('صافي الربح', 'Net profit'), value: preview.netProfit, tone: preview.netProfit >= 0 ? 'text-success' : 'text-destructive', strong: true },
+    ...(invAdjInPeriod !== 0 ? [{ label: tr('تسوية تقييم المخزون (مرتجع/إلغاء/تعديل مشتريات)', 'Inventory valuation adjustment (purchase return/cancel/edit)'), value: invAdjInPeriod, tone: invAdjInPeriod >= 0 ? 'text-success' : 'text-destructive' }] : []),
+    { label: tr('صافي الربح', 'Net profit'), value: netWithInv, tone: netWithInv >= 0 ? 'text-success' : 'text-destructive', strong: true },
     { label: tr('فرق صرف الديون (سطر منفصل)', 'Debt FX difference (separate line)'), value: fxInPeriod, tone: fxInPeriod >= 0 ? 'text-success' : 'text-destructive' },
-    { label: tr('صافي الربح بعد فرق الصرف', 'Net profit after FX'), value: preview.netProfit + fxInPeriod, tone: preview.netProfit + fxInPeriod >= 0 ? 'text-success' : 'text-destructive', strong: true },
+    { label: tr('صافي الربح بعد فرق الصرف', 'Net profit after FX'), value: netWithInv + fxInPeriod, tone: netWithInv + fxInPeriod >= 0 ? 'text-success' : 'text-destructive', strong: true },
     { label: tr('أرباح معلّقة (لا تدخل في الصافي)', 'Pending profit (not in net)'), value: preview.pendingProfit, tone: 'text-warning' },
   ];
 

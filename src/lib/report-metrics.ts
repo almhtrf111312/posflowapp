@@ -95,3 +95,60 @@ export function itemProfit(item: MetricItem, inv: MetricInvoice, catalogCost?: n
   }
   return itemNetRevenue(item, inv) - itemDiscountShare(item, inv) - itemUnitCost(item, catalogCost) * num(item.quantity ?? 1);
 }
+
+/** يوم من تاريخ (تمرَّر toLocalDateString من date-utils حتى تبقى الدالة نقية). */
+export type DayOf = (date: string) => string;
+
+const round8m = (n: number) => Math.round(n * 1e8) / 1e8;
+
+/**
+ * مجموع سطور دفتر الأرباح (فرق الصرف، تسوية تقييم المخزون…) لكل يوم داخل الفترة [from, to] (أيام بصيغة YYYY-MM-DD).
+ * يستخدمه صافي الربح ومخطط الاتجاه حتى يطابق مجموعُ الأيام البطاقةَ (D-06، ACC-08).
+ */
+export function ledgerByDay(rows: Array<{ date: string; amountUsd: number }> | undefined, from: string, to: string, dayOf: DayOf): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of rows ?? []) {
+    const d = dayOf(r.date);
+    if (!d || d < from || d > to) continue;
+    out.set(d, round8m((out.get(d) || 0) + num(r.amountUsd)));
+  }
+  return out;
+}
+
+/** مجموع سطور الدفتر داخل الفترة. */
+export function ledgerTotal(rows: Array<{ date: string; amountUsd: number }> | undefined, from: string, to: string, dayOf: DayOf): number {
+  let s = 0;
+  for (const v of ledgerByDay(rows, from, to, dayOf).values()) s += v;
+  return round8m(s);
+}
+
+export type ReturnRow = { id: string; day: string; saleDay: string; customer: string; cashier: string; amount: number; partial: boolean };
+
+/**
+ * صفوف تقرير المرتجعات (ACC-09، قرار المالك 2026-12-06):
+ * - كل استرداد جزئي سطرٌ بمبلغه ويومه الحقيقي (من سجل النشاط الذي يكتبه الخادم).
+ * - الفاتورة المستردة كلياً سطرٌ بإجماليها في يوم آخر تعديل لها؛ إن صار إجماليها صفراً لأن كل بنودها أُرجعت
+ *   بمرتجعات جزئية فلا سطر لها (مرتجعاتها الجزئية تمثّلها) — قبلها كانت تظهر بمبلغ صفر وتغيب المرتجعات الجزئية.
+ */
+export function returnsReportRows(
+  invoices: Array<MetricInvoice & { id: string; createdAt: string; updatedAt?: string; customerName?: string; cashierName?: string }>,
+  partialRefunds: Array<{ invoiceNumber: string; date: string; amountUsd: number }> | undefined,
+  from: string, to: string, dayOf: DayOf,
+): ReturnRow[] {
+  const byId = new Map(invoices.map(inv => [inv.id, inv]));
+  const rows: ReturnRow[] = [];
+  for (const inv of invoices) {
+    if (!(inv.type === 'sale' || inv.type === 'maintenance') || inv.status !== 'refunded') continue;
+    if (num(inv.total) <= 0) continue;
+    const day = dayOf(inv.updatedAt || inv.createdAt);
+    if (day < from || day > to) continue;
+    rows.push({ id: inv.id, day, saleDay: dayOf(inv.createdAt), customer: inv.customerName || 'عميل نقدي', cashier: inv.cashierName || '-', amount: invoiceGrossSales(inv), partial: false });
+  }
+  for (const r of partialRefunds ?? []) {
+    const day = dayOf(r.date);
+    if (!day || day < from || day > to) continue;
+    const inv = byId.get(r.invoiceNumber);
+    rows.push({ id: r.invoiceNumber, day, saleDay: inv ? dayOf(inv.createdAt) : '-', customer: inv?.customerName || 'عميل نقدي', cashier: inv?.cashierName || '-', amount: round8m(num(r.amountUsd)), partial: true });
+  }
+  return rows.sort((a, b) => b.day.localeCompare(a.day));
+}

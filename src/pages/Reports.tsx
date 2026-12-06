@@ -68,7 +68,7 @@ import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/clou
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
 import { computeProfitSummary, realizedProfitToDate, expenseIsCounted } from '@/lib/profit-engine';
-import { invoiceGrossSales, itemNetRevenue, itemProfit, isSalesInvoice } from '@/lib/report-metrics';
+import { invoiceGrossSales, itemNetRevenue, itemProfit, isSalesInvoice, ledgerByDay, ledgerTotal } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
 import { loadProfitLedgerCloud, loadProfitLedgerLocally, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
@@ -815,15 +815,17 @@ function ReportsContent() {
       const d = toLocalDateString(f.date);
       if (isDateInRange(d, dateRange.from, dateRange.to)) fxByDay.set(d, round8((fxByDay.get(d) || 0) + f.amountUsd));
     });
-    const days = new Set<string>([...reportData.allDailySales.map(r => r.date), ...expByDay.keys(), ...fxByDay.keys()]);
+    // ACC-08: inventory valuation adjustment (purchase return/cancel/edit WAC variance) — same line the period close adds
+    const invAdjByDay = ledgerByDay(profitLedger.inventoryAdjustments, dateRange.from, dateRange.to, toLocalDateString);
+    const days = new Set<string>([...reportData.allDailySales.map(r => r.date), ...expByDay.keys(), ...fxByDay.keys(), ...invAdjByDay.keys()]);
     return [...days].sort().map(date => {
       const row = reportData.allDailySales.find(r => r.date === date);
       const grossProfit = row?.profit || 0;
       const expenses = expByDay.get(date) || 0;
-      const netProfit = round8(grossProfit - expenses - (row?.badDebtLoss || 0) + (fxByDay.get(date) || 0));
+      const netProfit = round8(grossProfit - expenses - (row?.badDebtLoss || 0) + (fxByDay.get(date) || 0) + (invAdjByDay.get(date) || 0));
       return { date, sales: row?.sales || 0, grossProfit, expenses, netProfit };
     });
-  }, [reportData.allDailySales, expenseReportData.expenses, profitLedger.fxDifferences, dateRange.from, dateRange.to]);
+  }, [reportData.allDailySales, expenseReportData.expenses, profitLedger.fxDifferences, profitLedger.inventoryAdjustments, dateRange.from, dateRange.to]);
 
   // Profit Margin & Sales Trend Calculations
   const profitMargin = useMemo(() => {
@@ -985,7 +987,9 @@ function ReportsContent() {
         .filter(f => isDateInRange(toLocalDateString(f.date), dateRange.from, dateRange.to))
         .reduce((sum, f) => sum + f.amountUsd, 0)
     );
-    const netProfit = round8(grossProfit - totalExpenses - badDebtLoss + fxDifference);
+    // ACC-08: inventory valuation adjustment — its own line, added to the net exactly like the official period close
+    const inventoryAdjustment = ledgerTotal(profitLedger.inventoryAdjustments, dateRange.from, dateRange.to, toLocalDateString);
+    const netProfit = round8(grossProfit - totalExpenses - badDebtLoss + fxDifference + inventoryAdjustment);
     const netProfitMargin = reportData.summary.totalSales > 0
       ? ((netProfit / reportData.summary.totalSales) * 100).toFixed(1)
       : '0.0';
@@ -1067,7 +1071,7 @@ function ReportsContent() {
             label: isEn ? 'Actual Net Profit' : 'صافي الربح الفعلي (Net Profit)',
             color: netProfit >= 0 ? 'text-success' : 'text-destructive',
             bg: netProfit >= 0 ? 'bg-success/10' : 'bg-destructive/10',
-            subtext: isRTL ? `هامش الصافي: ${netProfitMargin}% (بعد المصاريف والديون المعدومة${fxDifference !== 0 ? ' وفرق الصرف' : ''})` : `Net margin: ${netProfitMargin}% (after expenses and bad debts${fxDifference !== 0 ? ' and FX difference' : ''})`,
+            subtext: isRTL ? `هامش الصافي: ${netProfitMargin}% (بعد المصاريف والديون المعدومة${fxDifference !== 0 ? ' وفرق الصرف' : ''}${inventoryAdjustment !== 0 ? ' وتسوية المخزون' : ''})` : `Net margin: ${netProfitMargin}% (after expenses and bad debts${fxDifference !== 0 ? ' and FX difference' : ''}${inventoryAdjustment !== 0 ? ' and inventory adjustment' : ''})`,
           },
           ...(fxDifference !== 0 ? [{
             icon: Coins,
@@ -1076,6 +1080,14 @@ function ReportsContent() {
             color: fxDifference >= 0 ? 'text-success' : 'text-destructive',
             bg: fxDifference >= 0 ? 'bg-success/10' : 'bg-destructive/10',
             subtext: isEn ? 'Included in net profit; not sales profit and not shared with partners' : 'مُضمَّن في صافي الربح؛ ليس ربح مبيعات ولا يُوزَّع على الشركاء',
+          }] : []),
+          ...(inventoryAdjustment !== 0 ? [{
+            icon: Coins,
+            value: formatReportAmount(inventoryAdjustment),
+            label: isEn ? 'Inventory valuation adjustment (purchase return/cancel/edit)' : 'تسوية تقييم المخزون (مرتجع/إلغاء/تعديل مشتريات)',
+            color: inventoryAdjustment >= 0 ? 'text-success' : 'text-destructive',
+            bg: inventoryAdjustment >= 0 ? 'bg-success/10' : 'bg-destructive/10',
+            subtext: isEn ? 'Cost-average difference; included in net profit like the period close, not shared with partners' : 'فرق متوسط التكلفة؛ مُضمَّن في صافي الربح كما في إقفال الفترة، ولا يُوزَّع على الشركاء',
           }] : []),
           {
             icon: Banknote,
@@ -3559,7 +3571,7 @@ function ReportsContent() {
         )}
         {activeReport === 'returns-discounts' && (
           <Suspense fallback={<div className="p-8 text-center text-muted-foreground"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div>}>
-            <ReturnsDiscountsReport invoices={cloudInvoices} dateRange={dateRange} />
+            <ReturnsDiscountsReport invoices={cloudInvoices} dateRange={dateRange} partialRefunds={profitLedger.partialRefunds} />
           </Suspense>
         )}
         {activeReport === 'tax-summary' && (

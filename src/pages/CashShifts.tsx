@@ -22,6 +22,7 @@ import { GeneralDrawerCard } from '@/components/cashbox/GeneralDrawerCard';
 import { ShiftDetailsDialog } from '@/components/cashbox/ShiftDetailsDialog';
 import { CashierShiftsManager } from '@/components/cashbox/CashierShiftsManager';
 import { CurrencyMatrix, type MatrixRow } from '@/components/cashbox/CurrencyMatrix';
+import { orderCurrencyColumns } from '@/components/cashbox/currency-columns';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { loadShiftSupplierMoney, ShiftSupplierMoney } from '@/lib/cloud/suppliers-cloud';
 import { useActionGuard } from '@/hooks/use-action-guard';
@@ -566,7 +567,7 @@ export default function CashShifts() {
                   </span>
                 </div>
                 <CurrencyMatrix
-                  codes={enabledCurrencies.map(c => c.code)}
+                  codes={orderCurrencyColumns(enabledCurrencies.map(c => c.code), enabledCurrencies.map(c => c.code))}
                   headerLabel={isEn ? 'Item' : 'البيان'}
                   rows={([
                     { key: 'opening', label: isEn ? 'Opening' : 'الافتتاحي', tone: 'plain', pick: 'opening' },

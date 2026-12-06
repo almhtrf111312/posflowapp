@@ -432,5 +432,6 @@
   "src/components/cashbox/FullScreenSheet.tsx": "Shared full-screen page shell for cashbox flows (header with back, scrollable body, sticky footer) — cash entry opens as a second screen, not a modal popup",
   "supabase/migrations/20261205120000_zero_general_drawer_usd_book.sql": "Fix to zero_general_drawer_atomic: also clears the USD residue left by exchange-rate changes (zero-unit revaluation row) so the USD equivalent is exactly 0 after zeroing.",
   "supabase/migrations/20261204140000_zero_general_drawer.sql": "zero_general_drawer_atomic: empty the general drawer to zero by pushing the whole balance out as a movement (no history deleted); owner-only, idempotent, period-open guarded.",
-  "src/components/layout/UpdateReadyCard.tsx": "Notifications card for Live Update: download progress bar, then a restart-and-install button (auto update still applies on leaving the app)"
+  "src/components/layout/UpdateReadyCard.tsx": "Notifications card for Live Update: download progress bar, then a restart-and-install button (auto update still applies on leaving the app)",
+  "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted"
 }

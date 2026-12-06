@@ -3,7 +3,8 @@
 // Figures are derived from the drawer's cloud movements exactly like the balance (units of each currency, F-18).
 import { useMemo } from 'react';
 import { INFLOW_TYPES } from '@/lib/shift-adopt';
-import { round8 } from '@/lib/money-engine';
+import { round8, getEnabledCurrencies } from '@/lib/money-engine';
+import { orderCurrencyColumns } from './currency-columns';
 import { CurrencyMatrix, type MatrixRow } from './CurrencyMatrix';
 import type { ShiftMovementRow } from '@/lib/cloud/cashbox-cloud';
 
@@ -43,7 +44,7 @@ export function GeneralDrawerMatrix({ byCurrency, moves, since, isEn }: {
       const m = (cellMap[row.ar] ||= {});
       m[code] = round8((m[code] || 0) + units);
     });
-    const order = ['USD', ...Array.from(present).filter(c => c !== 'USD').sort()];
+    const order = orderCurrencyColumns(present, getEnabledCurrencies().map(c => c.code));
     return { codes: order, cells: cellMap };
   }, [byCurrency, moves, since]);
 

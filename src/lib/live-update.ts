@@ -15,6 +15,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { isLocalDataMode, recheckConnectivityNow } from '@/hooks/use-network-status';
 import { reportSecurityTamper } from '@/lib/security-tamper';
 import { getActiveLocks } from '@/lib/transaction-lock';
+import { getSafeAreaDebug } from '@/lib/safe-area';
 
 /**
  * المفتاح العام لتوقيع الحزم (Ed25519، base64 خام 32 بايت). القيمة الفارغة = التحديث الحي معطّل (يفشل مغلقاً).
@@ -337,7 +338,7 @@ function layoutDiagnostics(): string[] {
     return [
       `layout: appSafeTop=${cs.getPropertyValue('--app-safe-top').trim()} native=${cs.getPropertyValue('--native-status-bar-height').trim()} env=${envTop}`,
       `layout: innerH=${window.innerHeight} dpr=${window.devicePixelRatio} vvTop=${vv ? vv.offsetTop : '-'} scrollY=${window.scrollY}`,
-      `layout: sidebarTop=${ar ? Math.round(ar.top) : '-'} sidebarPadTop=${aside ? getComputedStyle(aside).paddingTop : '-'}`,
+      `layout: sidebarTop=${ar ? Math.round(ar.top) : '-'} sidebarPadTop=${aside ? getComputedStyle(aside).paddingTop : '-'} ${getSafeAreaDebug()} screenH=${window.screen.height} outerH=${window.outerHeight}`,
     ];
   } catch { return []; }
 }

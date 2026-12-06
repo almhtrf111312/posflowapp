@@ -146,6 +146,72 @@ import { getLocalDateString, DateQuickFilter, isInvoiceToday, isInvoiceThisWeek,
 const refundKey = (item: { productId?: string; name: string }): string =>
   item.productId || (item as unknown as { id?: string }).id || item.name;
 
+// Quantities still on the invoice (the server lowers invoice_items.quantity on each partial refund).
+const remainingRefundQuantities = (invoice: Invoice): Record<string, number> => {
+  const out: Record<string, number> = {};
+  (invoice.items || []).forEach(item => {
+    const qty = Number(item.quantity) || 0;
+    if (!item.refunded && qty > 0) out[refundKey(item)] = qty;
+  });
+  return out;
+};
+
+const computePartialRefundStats = (invoiceToRefund: Invoice | null, partialRefundQuantities: Record<string, number>) => {
+    if (!invoiceToRefund || !invoiceToRefund.items) {
+      return { totalRefundAmount: 0, itemsCount: 0, unitsCount: 0, isValid: false, cashToReturn: 0, debtReduction: 0 };
+    }
+    let totalRefundAmount = 0;
+    let unitsCount = 0;
+    let itemsCount = 0;
+
+    invoiceToRefund.items.forEach(item => {
+      const key = refundKey(item);
+      const qty = partialRefundQuantities[key] || 0;
+      if (qty > 0) {
+        unitsCount += qty;
+        itemsCount += 1;
+        totalRefundAmount += item.price * qty;
+      }
+    });
+
+    // توزيع الخصم/الضريبة على مستوى الفاتورة بشكل نسبي (مطابق للخادم)
+    const sub = Number(invoiceToRefund.subtotal) || 0;
+    const ratio = sub > 0 ? (Number(invoiceToRefund.total) || 0) / sub : 1;
+    totalRefundAmount = roundCurrency(totalRefundAmount * ratio);
+
+    let cashToReturn = 0;
+    let debtReduction = 0;
+    // الفاتورة الإلكترونية لا تُرجع شيئاً من الصندوق النقدي
+    const isDigitalInvoice = invoiceToRefund.paymentMethod === 'digital';
+
+    if (isDigitalInvoice) {
+      debtReduction = invoiceToRefund.paymentType === 'debt'
+        ? Math.min(totalRefundAmount, Number(invoiceToRefund.debtRemaining ?? (invoiceToRefund.total - (invoiceToRefund.debtPaid ?? 0))))
+        : 0;
+      cashToReturn = 0;
+    } else if (invoiceToRefund.paymentType === 'debt') {
+      const debtRemaining = Number(invoiceToRefund.debtRemaining ?? (invoiceToRefund.total - (invoiceToRefund.debtPaid ?? 0)));
+      if (totalRefundAmount <= debtRemaining) {
+        debtReduction = totalRefundAmount;
+        cashToReturn = 0;
+      } else {
+        debtReduction = debtRemaining;
+        cashToReturn = roundCurrency(totalRefundAmount - debtRemaining);
+      }
+    } else {
+      cashToReturn = totalRefundAmount;
+    }
+
+    return {
+      totalRefundAmount,
+      itemsCount,
+      unitsCount,
+      isValid: unitsCount > 0,
+      cashToReturn,
+      debtReduction
+    };
+};
+
 
 export default function Invoices() {
   const { t, language, isRTL } = useLanguage();
@@ -866,61 +932,21 @@ export default function Invoices() {
     setPartialRefundQuantities(allZero);
   };
 
-  const partialRefundStats = useMemo(() => {
-    if (!invoiceToRefund || !invoiceToRefund.items) {
-      return { totalRefundAmount: 0, itemsCount: 0, unitsCount: 0, isValid: false, cashToReturn: 0, debtReduction: 0 };
-    }
-    let totalRefundAmount = 0;
-    let unitsCount = 0;
-    let itemsCount = 0;
+  const partialRefundStats = useMemo(
+    () => computePartialRefundStats(invoiceToRefund, partialRefundQuantities),
+    [invoiceToRefund, partialRefundQuantities],
+  );
 
-    invoiceToRefund.items.forEach(item => {
-      const key = refundKey(item);
-      const qty = partialRefundQuantities[key] || 0;
-      if (qty > 0) {
-        unitsCount += qty;
-        itemsCount += 1;
-        totalRefundAmount += item.price * qty;
-      }
-    });
-
-    // توزيع الخصم/الضريبة على مستوى الفاتورة بشكل نسبي (مطابق للخادم)
-    const sub = Number(invoiceToRefund.subtotal) || 0;
-    const ratio = sub > 0 ? (Number(invoiceToRefund.total) || 0) / sub : 1;
-    totalRefundAmount = roundCurrency(totalRefundAmount * ratio);
-
-    let cashToReturn = 0;
-    let debtReduction = 0;
-    // الفاتورة الإلكترونية لا تُرجع شيئاً من الصندوق النقدي
-    const isDigitalInvoice = invoiceToRefund.paymentMethod === 'digital';
-
-    if (isDigitalInvoice) {
-      debtReduction = invoiceToRefund.paymentType === 'debt'
-        ? Math.min(totalRefundAmount, Number(invoiceToRefund.debtRemaining ?? (invoiceToRefund.total - (invoiceToRefund.debtPaid ?? 0))))
-        : 0;
-      cashToReturn = 0;
-    } else if (invoiceToRefund.paymentType === 'debt') {
-      const debtRemaining = Number(invoiceToRefund.debtRemaining ?? (invoiceToRefund.total - (invoiceToRefund.debtPaid ?? 0)));
-      if (totalRefundAmount <= debtRemaining) {
-        debtReduction = totalRefundAmount;
-        cashToReturn = 0;
-      } else {
-        debtReduction = debtRemaining;
-        cashToReturn = roundCurrency(totalRefundAmount - debtRemaining);
-      }
-    } else {
-      cashToReturn = totalRefundAmount;
-    }
-
-    return {
-      totalRefundAmount,
-      itemsCount,
-      unitsCount,
-      isValid: unitsCount > 0,
-      cashToReturn,
-      debtReduction
-    };
-  }, [invoiceToRefund, partialRefundQuantities]);
+  // An invoice already partially refunded: "full refund" returns only what is left on it (partial RPC with all
+  // remaining quantities), because the full RPC refuses a second cash refund on the same invoice.
+  const isInvoicePartiallyRefunded = (invoice: Invoice | null): boolean => {
+    if (!invoice || invoice.status === 'refunded') return false;
+    return refundMeta[invoice.id]?.mode === 'partial' ||
+      Boolean(invoice.items && invoice.items.length > 0 && invoice.items.some(it => it.refunded || it.quantity <= 0)) ||
+      Boolean((invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).is_partially_refunded || (invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).partially_refunded);
+  };
+  const refundRemainingOnly = isInvoicePartiallyRefunded(invoiceToRefund) &&
+    Object.keys(invoiceToRefund ? remainingRefundQuantities(invoiceToRefund) : {}).length > 0;
 
   const confirmRefund = () => refundGuard.run(async () => {
     if (!invoiceToRefund) return;
@@ -1087,9 +1113,11 @@ export default function Invoices() {
     }
   });
 
-  const confirmPartialRefund = () => refundGuard.run(async () => {
+  const confirmPartialRefund = (quantitiesOverride?: Record<string, number>) => refundGuard.run(async () => {
     if (!invoiceToRefund) return;
     const invoice = invoiceToRefund;
+    const refundQuantities = quantitiesOverride ?? partialRefundQuantities;
+    const refundStats = quantitiesOverride ? computePartialRefundStats(invoice, quantitiesOverride) : partialRefundStats;
     saveRefundMeta(invoice.id, 'partial');
     const invoiceLabel = invoice.id;
     const refundShiftId = getCashDrawerId();
@@ -1100,7 +1128,7 @@ export default function Invoices() {
       // ✅ معرف المنتج قد يكون في productId أو id حسب مصدر البيانات
       const pid = item.productId || (item as unknown as { id?: string }).id;
       const key = refundKey(item);
-      const qty = partialRefundQuantities[key] || 0;
+      const qty = refundQuantities[key] || 0;
       if (qty > 0) {
         itemsToRefund.push({
           productId: pid,
@@ -1124,15 +1152,15 @@ export default function Invoices() {
     const operationId = crypto.randomUUID();
 
     if (!isOnline) {
-      if (invoice.paymentType === 'debt' && partialRefundStats.cashToReturn > 0) {
+      if (invoice.paymentType === 'debt' && refundStats.cashToReturn > 0) {
         toast.error('اتصل بالخادم للتحقق من إيصالات القبض قبل رد دفعات الدين', { id: toastId });
         return;
       }
-      if (!refundShiftId && invoice.paymentType !== 'debt' && invoice.paymentMethod !== 'digital' && partialRefundStats.cashToReturn > 0) {
+      if (!refundShiftId && invoice.paymentType !== 'debt' && invoice.paymentMethod !== 'digital' && refundStats.cashToReturn > 0) {
         toast.error('الاسترداد النقدي يتطلب وردية أصلية', { id: toastId });
         return;
       }
-      const refundedTotal = partialRefundStats.totalRefundAmount;
+      const refundedTotal = refundStats.totalRefundAmount;
       const remainingTotal = Math.max(0, (invoice.total || 0) - refundedTotal);
       const isFull = remainingTotal <= 0;
 
@@ -2820,6 +2848,22 @@ export default function Invoices() {
 
           {/* Scrollable Content Body */}
           <div className="flex-1 overflow-y-auto px-6 py-2 space-y-4">
+            {refundMode === 'full' && refundRemainingOnly && (
+              <div role="status" className="rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-xs text-foreground text-start flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                <span className="leading-relaxed">
+                  {language === 'en'
+                    ? 'This invoice was partially refunded before; only the items still on it will be refunded.'
+                    : language === 'tr'
+                    ? 'Bu fatura daha önce kısmen iade edildi; yalnızca faturada kalan ürünler iade edilecek.'
+                    : language === 'fa'
+                    ? 'این فاکتور قبلاً به‌صورت جزئی مرجوع شده است؛ فقط اقلام باقی‌مانده در آن مرجوع می‌شوند.'
+                    : language === 'ku'
+                    ? 'ئەم فاکتۆرە پێشتر بەشێکی گەڕێندراوەتەوە؛ تەنها ئەو کاڵایانەی ماونەتەوە دەگەڕێندرێنەوە.'
+                    : 'هذه الفاتورة مُسترجعة جزئياً سابقاً؛ سيتم استرجاع العناصر المتبقية فيها فقط.'}
+                </span>
+              </div>
+            )}
             {/* Debt specific alert */}
             {invoiceToRefund?.paymentType === 'debt' && (
               <div className="rounded-xl border border-warning/30 bg-warning/10 p-3.5 space-y-2 text-xs text-foreground text-start">
@@ -3047,7 +3091,9 @@ export default function Invoices() {
               <Button
                 variant="destructive"
                 size="default"
-                onClick={confirmRefund}
+                onClick={() => (refundRemainingOnly && invoiceToRefund
+                  ? confirmPartialRefund(remainingRefundQuantities(invoiceToRefund))
+                  : confirmRefund())}
                 disabled={refundGuard.isRunning}
                 aria-busy={refundGuard.isRunning}
               >
@@ -3058,7 +3104,7 @@ export default function Invoices() {
               <Button
                 variant="destructive"
                 size="default"
-                onClick={confirmPartialRefund}
+                onClick={() => confirmPartialRefund()}
                 disabled={refundGuard.isRunning || !partialRefundStats.isValid}
                 aria-busy={refundGuard.isRunning}
               >

@@ -1628,6 +1628,22 @@ export async function runQaFixes(k, newWorldFn) {
     await w.one(`select public.mark_invoice_digital($1) r`, [d6.invoice_number]);
     const r6 = await w.one(`select shift_id s, payment_method m from public.debt_payments where operation_id='aud-sale-000006:down'`);
     check('AUD digital down-payment row is a transfer with no shift', `${r6.s}/${r6.m}`, 'null/transfer');
+    // "full refund" of an invoice already partially refunded = partial RPC with every remaining unit (the UI route,
+    // src/pages/Invoices.tsx): the full RPC refuses a second cash refund, the remaining-items refund closes the invoice.
+    for (const type of ['cash', 'debt']) {
+      const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUDR',10,6,10) returning id`, [OWNER])).id;
+      const sr = await sale(`aud-rem-${type}`, type, 100, its(pr, 10, 6), 0, sh2);
+      await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [sr.invoice_number, JSON.stringify([{ product_id: pr, quantity: 6 }]), `aud-rem-p1-${type}`, sh2]);
+      if (type === 'cash') {
+        check('AUD full RPC after a cash partial refund is refused', await w.fails(w.q(`select * from public.refund_invoice_atomic($1,'drawer',$2::uuid,'USD',null,1,'drawer')`, [sr.invoice_number, sh2])) !== null, true);
+      }
+      const before2 = await w.expected(sh2);
+      const rr = (await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [sr.invoice_number, JSON.stringify([{ product_id: pr, quantity: 4 }]), `aud-rem-p2-${type}`, sh2])).r;
+      const ir = await w.one(`select status, total::float8 t from public.invoices where invoice_number=$1`, [sr.invoice_number]);
+      check(`AUD ${type} remaining-items refund: fully refunded, status refunded, total 0, stock 10`,
+        `${rr.is_fully_refunded}/${ir.status}/${ir.t}/${(await pc(pr)).q}`, 'true/refunded/0/10');
+      check(`AUD ${type} remaining-items refund: drawer out ${type === 'cash' ? 40 : 0}`, before2 - (await w.expected(sh2)), type === 'cash' ? 40 : 0);
+    }
   }
 }
 

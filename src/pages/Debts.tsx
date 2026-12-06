@@ -431,7 +431,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
     paymentBusyRef.current = true;
 
     try {
-      // ط§ظ‚ط±ط£ ط§ظ„ط±طµظٹط¯ ط§ظ„ط­ظ‚ظٹظ‚ظٹ ظ…ظ† ط§ظ„ط®ط§ط¯ظ… ظ‚ط¨ظ„ ط§ظ„طھط­ظ‚ظ‚
+      // اقرأ الرصيد الحقيقي من الخادم قبل التحقق
       invalidateDebtsCache();
       const latestList = await loadDebtsCloud();
       const latest = latestList.find(d => d.id === selectedDebt.id) || selectedDebt;
@@ -480,7 +480,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
         'cash'
       );
 
-      // Confirm pending profits proportionally to payment (ظ…ط­ظ„ظٹط§ظ‹ + ط³ط­ط§ط¨ظٹط§ظ‹)
+      // Confirm pending profits proportionally to payment (محلياً + سحابياً)
       const paymentRatio = updatedDebt?.remainingDebt === 0 || remainingNow <= 0
         ? 1 : Math.min(1, (creditUsd ?? finalPaymentUSD) / remainingNow);
       confirmPendingProfit(selectedDebt.invoiceId, paymentRatio);

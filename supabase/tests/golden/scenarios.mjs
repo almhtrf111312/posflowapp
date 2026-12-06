@@ -1565,6 +1565,70 @@ export async function runQaFixes(k, newWorldFn) {
     truthy('PERM a cashier cannot grant itself refund', (await asUser(CASH, `update public.user_roles set can_refund=true where user_id=$1 returning 1`, [CASH])) === null
       ? (await w.one(`select can_refund from public.user_roles where user_id=$1`, [CASH])).can_refund === false : true);
   }
+
+  // AUD (accounting audit 2026-12-06, migration 20261206190000): customer returns recompute the average at the SALE cost,
+  // a partial refund of a closed-period invoice is accepted like the full one, a drawer purchase without a supplier posts
+  // its cash-out, and the down-payment ledger row links its shift (digital -> transfer).
+  {
+    const w = await newWorldFn();
+    const sale = (op, type, total, its, down, shift) => w.one(
+      `select * from public.process_pos_sale_with_drawer_atomic($1,$2,'AUD','',$3,0,0,0,0,$3,0,'USD',null::uuid,$4::jsonb,$5,1,null,$6::uuid,null,null)`,
+      [op, type, total, its, down, shift]);
+    const its = (pid, q, cost) => JSON.stringify([{ product_id: pid, product_name: 'AUD', quantity: q, unit_price: 10, amount_usd: 10 * q, amount_original: 10 * q, cost_price: cost }]);
+    const pc = async (pid) => w.one(`select quantity::float8 q, cost_price::float8 c from public.products where id=$1`, [pid]);
+    const sh = await w.newShift(100);
+    // partial return: sold 10 at cost 6, then 10 received at 12 -> 10 @ 12; 6 come back at 6 -> 16 @ 9.75
+    const p1 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUD1',10,6,10) returning id`, [OWNER])).id;
+    const s1 = await sale('aud-sale-000001', 'cash', 100, its(p1, 10, 6), 0, sh);
+    await w.one(`select * from public.receive_stock_wac($1,10,12,'aud')`, [p1]);
+    await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,'aud-pref-000001',$3::uuid,null,null,null,'drawer') r`, [s1.invoice_number, JSON.stringify([{ product_id: p1, quantity: 6 }]), sh]);
+    const a1 = await pc(p1);
+    check('AUD partial return: stock 16', a1.q, 16);
+    check('AUD partial return: average (10x12 + 6x6) / 16 = 9.75', a1.c, 9.75);
+    check('AUD partial return: the sale keeps its own cost (profit 4 x (10-6) = 16)', (await w.one(`select profit::float8 p from public.invoices where invoice_number=$1`, [s1.invoice_number])).p, 16);
+    // full return (own invoice): sold 4 at 6 (10 -> 6 left), 6 received at 12 -> 12 @ 9; 4 back at 6 -> (108 + 24) / 16 = 8.25
+    const pf = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUDF',10,6,10) returning id`, [OWNER])).id;
+    const sf = await sale('aud-sale-00000f', 'cash', 40, its(pf, 4, 6), 0, sh);
+    await w.one(`select * from public.receive_stock_wac($1,6,12,'aud')`, [pf]);
+    await w.q(`select * from public.refund_invoice_atomic($1,'drawer',$2::uuid,'USD',null,1,'drawer')`, [sf.invoice_number, sh]);
+    const a2 = await pc(pf);
+    check('AUD full return: stock 16, average (12 x 9 + 4 x 6) / 16 = 8.25', `${a2.q}/${a2.c}`, '16/8.25');
+    // free goods (sale cost 0) never lower the average
+    const p2 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUD2',10,0,5) returning id`, [OWNER])).id;
+    const s2 = await sale('aud-sale-000002', 'cash', 20, its(p2, 2, 0), 0, sh);
+    await w.one(`select * from public.receive_stock_wac($1,3,8,'aud')`, [p2]);
+    await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,'aud-pref-000002',$3::uuid,null,null,null,'drawer') r`, [s2.invoice_number, JSON.stringify([{ product_id: p2, quantity: 1 }]), sh]);
+    // before the return: 3 left at 0 + 3 received at 8 -> 6 @ 4; a free unit coming back keeps 4 (not (24 + 0) / 7 = 3.43)
+    check('AUD free goods returned keep the average (4)', (await pc(p2)).c, 4);
+    // closed period: partial refund accepted on the refund day, like the full refund
+    const p3 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUD3',10,6,10) returning id`, [OWNER])).id;
+    const old = await sale('aud-sale-000003', 'cash', 20, its(p3, 2, 6), 0, sh);
+    await w.q(`update public.invoices set date='2026-01-10', created_at='2026-01-10' where invoice_number=$1`, [old.invoice_number]);
+    await w.one(`select public.close_accounting_period_atomic('2026-01-01','2026-01-31','UTC') r`);
+    const before = await w.expected(sh);
+    check('AUD partial refund of a closed-period invoice is accepted', await w.fails(w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,'aud-pref-000003',$3::uuid,null,null,null,'drawer') r`, [old.invoice_number, JSON.stringify([{ product_id: p3, quantity: 1 }]), sh])), null);
+    check('AUD ...its cash leaves the current drawer (10)', before - (await w.expected(sh)), 10);
+    check('AUD ...the profit reduction is dated on the refund day', (await w.one(`select count(*)::int c from public.profit_records where invoice_id=$1 and gross_profit < 0 and recorded_at::date = current_date`, [old.invoice_number])).c, 1);
+    // drawer purchase without a supplier posts the cash-out once
+    const p4 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUD4',9,3,10) returning id`, [OWNER])).id;
+    const sh2 = await w.newShift(500);
+    const inv = (await w.one(`insert into public.purchase_invoices(id,user_id,invoice_number,supplier_name,status,payment_method,amount_paid,paid_from,paid_shift_id,paid_currency,invoice_date,actual_items_count,actual_total_quantity,actual_grand_total,expected_items_count,expected_total_quantity,expected_grand_total) values (gen_random_uuid(),$1,'PI-AUD','no supplier','draft','cash',50,'drawer',$2,'USD',current_date,0,0,0,0,0,0) returning id`, [OWNER, sh2])).id;
+    const line = JSON.stringify([{ product_id: p4, product_name: 'AUD4', quantity: 10, cost_price: 5 }]);
+    await w.one(`select public.finalize_purchase_invoice_with_items_atomic($1,$2::jsonb) r`, [inv, line]);
+    check('AUD drawer purchase without a supplier: drawer 500 - 50 = 450', await w.expected(sh2), 450);
+    check('AUD ...one movement with the purchase reference', (await w.one(`select count(*)::int c from public.shift_transactions where reference_id=$1 and type='supplier_payment'`, ['purchase:' + inv])).c, 1);
+    await w.one(`select public.finalize_purchase_invoice_with_items_atomic($1,$2::jsonb) r`, [inv, line]);
+    check('AUD ...a replay posts nothing more (450)', await w.expected(sh2), 450);
+    // down-payment ledger row: linked to its shift; digital -> transfer
+    const p5 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUD5',10,6,50) returning id`, [OWNER])).id;
+    await sale('aud-sale-000005', 'debt', 100, its(p5, 10, 6), 30, sh2);
+    const r5 = await w.one(`select shift_id::text s, payment_method m from public.debt_payments where operation_id='aud-sale-000005:down'`);
+    check('AUD down-payment row is linked to the drawer shift', `${r5.s === sh2}/${r5.m}`, 'true/cash');
+    const d6 = await sale('aud-sale-000006', 'debt', 100, its(p5, 10, 6), 30, null);
+    await w.one(`select public.mark_invoice_digital($1) r`, [d6.invoice_number]);
+    const r6 = await w.one(`select shift_id s, payment_method m from public.debt_payments where operation_id='aud-sale-000006:down'`);
+    check('AUD digital down-payment row is a transfer with no shift', `${r6.s}/${r6.m}`, 'null/transfer');
+  }
 }
 
 

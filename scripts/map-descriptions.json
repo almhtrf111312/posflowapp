@@ -436,5 +436,6 @@
   "src/components/products/ProductLargeCard.tsx": "Products large view card (display only): full-width row, contained image on the left third with ⋯ menu and stock badge, sale/cost/profit lines",
   "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted",
   "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
+  "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
   "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads)."
 }

@@ -2,7 +2,8 @@
  * Partner currency rules (docs/FINANCE_LAW.md D-10). The accounting base is USD.
  *
  *  - Capital is held in USD at the deposit. A capital withdrawal in a foreign currency is valued at the ORIGINAL
- *    deposit rate: the weighted rate over the partner's capital deposits (sum of original amounts / sum of USD).
+ *    deposit rate: the weighted rate over the partner's capital deposits in that currency (sum of original amounts /
+ *    sum of USD); with no capital deposit in that currency, at today's rate (owner 2026-12-06).
  *  - Profit is held in USD. A profit withdrawal in a foreign currency is valued at TODAY's rate for that currency.
  *
  * The server (partner_withdrawal_atomic, migration 20261123075000) is the authority; these helpers only keep the
@@ -49,6 +50,23 @@ export function capitalOriginalRate(history: CapitalHistoryLike[] | null | undef
     }
   }
   return usd > 0 ? original / usd : 0;
+}
+
+/**
+ * Rate used for a capital withdrawal in a foreign currency (owner 2026-12-06, migration 20261207020000): the original
+ * rate of the partner's capital deposits in that currency; when the partner never deposited capital in it, TODAY's
+ * rate. 0 = no usable rate (refuse; never value at 1). The server applies the same rule.
+ */
+export function capitalWithdrawalRate(
+  history: CapitalHistoryLike[] | null | undefined,
+  currency: string,
+  todayRate: number | null | undefined,
+): { rate: number; source: 'original' | 'today' | 'none' } {
+  const original = capitalOriginalRate(history, currency);
+  if (original > 0) return { rate: original, source: 'original' };
+  const today = Number(todayRate);
+  if (Number.isFinite(today) && today > 0) return { rate: today, source: 'today' };
+  return { rate: 0, source: 'none' };
 }
 
 /** USD taken from capital for a foreign-currency amount, at the original deposit rate. */

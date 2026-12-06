@@ -2,10 +2,10 @@
 //  ACC-05 src/lib/sale-discount.ts (CartPanel cash sale: line and category profits after a tax-inclusive discount)
 //  ACC-10 src/lib/closed-shift-refusal.ts (sync-operation-processor: debt payment / partner withdrawal / expense reversal
 //         refused for a closed shift are parked with "(F-20)", which sync-queue classifies as manual reconciliation)
-//  ACC-01 src/lib/partner-fx.ts (capital withdrawal rate per currency, capital deposits only)
+//  ACC-01 src/lib/partner-fx.ts (capital withdrawal rate per currency, capital deposits only; today's rate when none, Q6)
 import { discountTaxFactor, lineProfitAfterDiscount } from '../sale-discount';
 import { isClosedShiftRefusal, tagClosedShiftRefusal } from '../closed-shift-refusal';
-import { capitalOriginalRate, capitalUsdFromForeign } from '../partner-fx';
+import { capitalOriginalRate, capitalUsdFromForeign, capitalWithdrawalRate } from '../partner-fx';
 
 let passed = 0, failed = 0;
 const ok = (n: string, c: boolean, extra = '') => { if (c) { passed++; console.log(`PASS ${n}`); } else { failed++; console.log(`FAIL ${n} ${extra}`); } };
@@ -36,6 +36,15 @@ ok('ACC-01 TRY rate = 34 (TRY capital deposits only)', near(capitalOriginalRate(
 ok('ACC-01 34,000 TRY take 1,000 USD of capital (not 1,942.86)', near(capitalUsdFromForeign(34000, capitalOriginalRate(history, 'TRY')), 1000));
 ok('ACC-01 no capital deposit in SYP -> 0 (the withdrawal is refused, never valued at 1)', capitalOriginalRate(history, 'SYP') === 0);
 ok('ACC-01 old deposits without currency count as USD only', capitalOriginalRate([{ type: 'deposit', amount: 100, originalAmount: 100 }], 'TRY') === 0);
+
+// Owner 2026-12-06 («اقبله بسعر اليوم», migration 20261207020000): no capital deposit in that currency -> today's rate
+const usdOnly = [{ type: 'deposit', amount: 1000, originalAmount: 1000, currency: 'USD', target: 'capital' }];
+const t1 = capitalWithdrawalRate(usdOnly, 'TRY', 34);
+ok('Q6 USD-only capital, TRY withdrawal -> today\'s rate 34', t1.source === 'today' && near(t1.rate, 34));
+ok('Q6 ...340 TRY take 10 USD (was refused; before that valued at 1 = 340 USD)', near(capitalUsdFromForeign(340, t1.rate), 10));
+const t2 = capitalWithdrawalRate(history, 'TRY', 40);
+ok('Q6 a TRY capital deposit exists -> its original 34 wins over today\'s 40', t2.source === 'original' && near(t2.rate, 34));
+ok('Q6 no deposit and no usable today rate -> 0 (refused, never 1)', capitalWithdrawalRate(usdOnly, 'TRY', 0).rate === 0 && capitalWithdrawalRate(usdOnly, 'TRY', undefined).source === 'none' && capitalWithdrawalRate(usdOnly, 'TRY', Number.NaN).rate === 0);
 
 console.log(`\naudit-1206-fixes: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

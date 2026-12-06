@@ -1751,6 +1751,7 @@ const en: TranslationDict = {
   'settings.dataToBeDeleted': 'Data to be deleted',
   'settings.resetAllData': 'Reset All Data',
   'partners.originalDepositRate': 'Original deposit rate',
+  'partners.todayRateNoCapitalDeposit': "Today's rate (no capital deposit in this currency)",
   'settings.resetFinalButton': 'Yes, reset everything now',
   'settings.resetCountdownHint': 'Wait {n} seconds. A backup will be saved to this device before anything is deleted.',
   'settings.resetReadyHint': 'A backup is saved to this device first, then the cloud data is deleted.',

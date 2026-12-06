@@ -1,6 +1,6 @@
 import { round8 } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
-import { capitalMaxInForeign, capitalOriginalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '@/lib/partner-fx';
+import { capitalMaxInForeign, capitalWithdrawalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '@/lib/partner-fx';
 import { getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
 import {
   Search,
@@ -388,11 +388,15 @@ export default function Partners() {
     }
   };
 
+  // D-10: rate of a foreign capital withdrawal — the original deposit rate in that currency, else today's (owner 2026-12-06)
+  const foreignCapitalRate = (partner: NonNullable<typeof selectedPartner>) =>
+    capitalWithdrawalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency, getCurrencyDef(withdrawCurrency).rate);
+
   // D-10: the capital shown in the withdrawal currency (foreign currencies use the original deposit rate)
   const capitalInWithdrawCurrency = (partner: NonNullable<typeof selectedPartner>): number =>
     withdrawCurrency === 'USD'
       ? (partner.currentCapital || 0)
-      : capitalMaxInForeign(partner.currentCapital || 0, capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency));
+      : capitalMaxInForeign(partner.currentCapital || 0, foreignCapitalRate(partner).rate);
 
   const handleWithdraw = async () => {
     if (isSubmitting || withdrawing.current) return;
@@ -411,9 +415,7 @@ export default function Partners() {
     if (!request) {
       // D-10: capital in a foreign currency is valued at the ORIGINAL deposit rate; profit at today's rate
       const isForeignCapital = withdrawType === 'capital' && withdrawCurrency !== 'USD';
-      const capitalRate = isForeignCapital
-        ? capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency)
-        : 0;
+      const capitalRate = isForeignCapital ? foreignCapitalRate(selectedPartner).rate : 0;
       const rate = withdrawCurrency === 'USD' ? 1 : isForeignCapital ? capitalRate : getCurrencyDef(withdrawCurrency).rate;
       // F-02: USD keeps 8 decimals (the foreign amount below stays at its own 2 decimals)
       const amount = round8(isForeignCapital
@@ -1583,8 +1585,8 @@ export default function Partners() {
               {/* D-10: foreign-currency capital is valued at the original deposit rate; show it so the amount is clear */}
               {withdrawType === 'capital' && withdrawCurrency !== 'USD' && (
                 <p className="text-xs text-muted-foreground">
-                  {t('partners.originalDepositRate')}: <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
-                    {formatNumber(capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency))} {withdrawCurrency}
+                  {foreignCapitalRate(selectedPartner).source === 'today' ? t('partners.todayRateNoCapitalDeposit') : t('partners.originalDepositRate')}: <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
+                    {formatNumber(foreignCapitalRate(selectedPartner).rate)} {withdrawCurrency}
                   </span> / 1 USD
                 </p>
               )}

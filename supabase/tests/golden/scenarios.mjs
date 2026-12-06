@@ -1663,9 +1663,16 @@ export async function runQaFixes(k, newWorldFn) {
     await w.one(`select public.partner_withdrawal_atomic($1,1000,'capital','t',$2::uuid,'TRY',34000,34,'gem-acc01-1') r`, [pMix, sh]);
     check('GEM ACC-01 34,000 TRY take 1,000 USD of capital (was 1,942.86)', await cap(pMix), 1000);
     const pUsd = await partner('GEM usd', [{ type: 'deposit', amount: 1000, originalAmount: 1000, currency: 'USD', target: 'capital' }]);
-    truthy('GEM ACC-01 TRY withdrawal with only USD capital is refused (was valued at 1)',
-      (await w.fails(w.one(`select public.partner_withdrawal_atomic($1,10,'capital','t',$2::uuid,'TRY',340,34,'gem-acc01-2') r`, [pUsd, sh]))) !== null);
+    // owner 2026-12-06 (migration 20261207020000): no capital deposit in that currency -> TODAY's rate sent by the app
+    // (before 20261207010000 it was valued at 1: 340 TRY took 340 USD; 20261207010000 refused it)
+    truthy('GEM ACC-01 TRY withdrawal with only USD capital and no rate sent is refused (never valued at 1)',
+      (await w.fails(w.one(`select public.partner_withdrawal_atomic($1,10,'capital','t',$2::uuid,'TRY',340,NULL,'gem-acc01-2n') r`, [pUsd, sh]))) !== null);
     check('GEM ACC-01 ...capital unchanged', await cap(pUsd), 1000);
+    await w.one(`select public.partner_withdrawal_atomic($1,10,'capital','t',$2::uuid,'TRY',340,34,'gem-acc01-2') r`, [pUsd, sh]);
+    check('GEM ACC-01 TRY withdrawal with only USD capital: 340 TRY at today\'s 34 take 10 USD', await cap(pUsd), 990);
+    check('GEM ACC-01 ...its drawer row is 10 USD / 340 TRY at 34', Number((await w.one(`select (amount*1000000 + currency_amount*10 + exchange_rate)::float8 v from public.shift_transactions where reference_id like '%gem-acc01-2%' and type='withdrawal'`)).v), 10 * 1000000 + 3400 + 34);
+    await w.one(`select public.partner_withdrawal_atomic($1,100,'capital','t',$2::uuid,'TRY',3400,40,'gem-acc01-4') r`, [pMix, sh]);
+    check('GEM ACC-01 a TRY deposit exists: its original rate 34 wins over today\'s 40 (3,400 TRY = 100 USD)', await cap(pMix), 900);
     const pOld = await partner('GEM legacy', [{ type: 'deposit', amount: 1000, originalAmount: 15000000 }]);
     await w.one(`select public.partner_withdrawal_atomic($1,500,'capital','t',$2::uuid,'SYP',7500000,15000,'gem-acc01-3') r`, [pOld, sh]);
     check('GEM ACC-01 an old deposit without currency still serves its foreign currency (7.5M SYP = 500)', await cap(pOld), 500);

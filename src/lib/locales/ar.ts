@@ -1914,6 +1914,7 @@ const ar = {
   'settings.dataToBeDeleted': 'البيانات التي سيتم حذفها',
   'settings.resetAllData': 'تصفير جميع البيانات',
   'partners.originalDepositRate': 'سعر الإيداع الأصلي',
+  'partners.todayRateNoCapitalDeposit': 'سعر اليوم (لا يوجد إيداع رأس مال بهذه العملة)',
   'settings.resetFinalButton': 'نعم، صفّر كل شيء الآن',
   'settings.resetCountdownHint': 'انتظر {n} ثانية. قبل الحذف ستُحفظ نسخة احتياطية على جهازك.',
   'settings.resetReadyHint': 'ستُحفظ نسخة احتياطية على جهازك أولاً، ثم يبدأ الحذف من السحابة.',

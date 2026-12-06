@@ -1,6 +1,6 @@
 import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { assertCurrencyUsable } from '../money-engine';
-import { capitalOriginalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '../partner-fx';
+import { capitalWithdrawalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '../partner-fx';
 import { round8 } from '../utils';
 // Cloud Partners Store - Supabase-backed partners management
 import { 
@@ -793,7 +793,8 @@ const executePartnerWithdrawal = async (
   let effectiveAmount = amount;
   let effectiveRate = exchangeRate;
   if (withdrawalType === 'capital' && currency !== 'USD' && originalAmount !== undefined) {
-    const capitalRate = capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], currency);
+    // no capital deposit in this currency -> today's rate sent by the screen (owner 2026-12-06; server: 20261207020000)
+    const capitalRate = capitalWithdrawalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], currency, exchangeRate).rate;
     if (capitalRate <= 0) throw new Error('لا يمكن حساب سعر الإيداع الأصلي لرأس مال الشريك');
     effectiveRate = capitalRate;
     effectiveAmount = capitalUsdFromForeign(originalAmount, capitalRate);

@@ -73,17 +73,32 @@ export async function warmSerialCache(force = false): Promise<void> {
   } catch { /* ignore */ }
 }
 
+// Weak or fake network (VPN, unreachable DNS): the phone still reports "online", so a request can hang for a long time.
+// The sale buttons wait on these lookups before any dialog opens, so they are capped and fall back to the device cache
+// (the same answer an offline device gets). The server still checks serials when the sale is saved.
+export const SERIAL_LOOKUP_TIMEOUT_MS = 1500;
+const TIMED_OUT = Symbol('timeout');
+async function capped<T>(work: PromiseLike<T>, ms = SERIAL_LOOKUP_TIMEOUT_MS): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([Promise.resolve(work), new Promise<typeof TIMED_OUT>(r => { timer = setTimeout(() => r(TIMED_OUT), ms); })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
 export async function loadTrackedProducts(ids: string[]): Promise<Record<string, boolean>> {
   if (ids.length === 0) return {};
   const cache = readCache();
   const fromCache = () => { const o: Record<string, boolean> = {}; ids.forEach(i => { if (cache.tracked[i]) o[i] = true; }); return o; };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return fromCache();
   try {
-    const { data, error } = await supabase.from('products').select('id, track_serials').in('id', ids);
+    const res = await capped(supabase.from('products').select('id, track_serials').in('id', ids));
+    if (res === TIMED_OUT) return fromCache();
+    const { data, error } = res;
     if (error) return fromCache();
     const out: Record<string, boolean> = {};
-    for (const r of data || []) { out[r.id] = !!r.track_serials; cache.tracked[r.id] = !!r.track_serials; }
-    writeJson(CACHE_KEY, cache);
+    const fresh = readCache();
+    for (const r of data || []) { out[r.id] = !!r.track_serials; fresh.tracked[r.id] = !!r.track_serials; }
+    writeJson(CACHE_KEY, fresh);
     return out;
   } catch { return fromCache(); }
 }
@@ -94,8 +109,10 @@ export async function loadInStockSerials(productId: string): Promise<string[]> {
   const fromCache = () => (cache.inStock[productId] || []).filter(x => !p.has(x));
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return fromCache();
   try {
-    const { data, error } = await supabase
-      .from('product_serials').select('serial').eq('product_id', productId).eq('status', 'in_stock').order('serial').limit(500);
+    const res = await capped(supabase
+      .from('product_serials').select('serial').eq('product_id', productId).eq('status', 'in_stock').order('serial').limit(500));
+    if (res === TIMED_OUT) return fromCache();
+    const { data, error } = res;
     if (error) return fromCache();
     const list = (data || []).map((r: { serial: string }) => r.serial);
     cache.inStock[productId] = list; writeJson(CACHE_KEY, cache);

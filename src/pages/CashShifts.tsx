@@ -625,7 +625,7 @@ export default function CashShifts() {
                 </div>
                 {(d.currency_counts || []).length > 0 && (
                   <CurrencyMatrix
-                    codes={(d.currency_counts || []).map(c => c.code)}
+                    codes={orderCurrencyColumns((d.currency_counts || []).map(c => c.code), enabledCurrencies.map(c => c.code))}
                     headerLabel={isEn ? 'Reconcile' : 'المطابقة'}
                     rows={[
                       { key: 'e', label: isEn ? 'Expected' : 'المتوقع', tone: 'plain', values: Object.fromEntries((d.currency_counts || []).map(c => [c.code, c.expected])) },

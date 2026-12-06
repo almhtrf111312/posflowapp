@@ -44,7 +44,10 @@ export async function checkTelegramRelease(): Promise<TelegramRelease> {
     responseType: 'text',
     connectTimeout: 6000,
     readTimeout: 6000,
-    webFetchExtra: { signal: AbortSignal.timeout(10000) },
+    // AbortSignal.timeout is missing on older Android WebViews and would throw before the request is even sent.
+    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? { webFetchExtra: { signal: AbortSignal.timeout(10000) } }
+      : {}),
   });
   if (response.status !== 200 || typeof response.data !== 'string') throw new Error('Channel unavailable');
   const latest = readTelegramRelease(response.data);

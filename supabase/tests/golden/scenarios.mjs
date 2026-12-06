@@ -492,6 +492,8 @@ export async function runLawFixes(k, newWorldFn) {
     check('PRX refused replay kept the draft items (delete rolled back)', (await itemsOf(inv2)).c, 1);
     check('PRX refused replay kept the draft status', (await w.one(`select status from public.purchase_invoices where id=$1`, [inv2])).status, 'draft');
     check('PRX refused replay did not move stock', await qty(), 5);
+    truthy('PRX a fractional quantity is refused, never rounded', String(await w.fails(replay(inv2, JSON.stringify([{ product_id: prod, product_name: 'PRX item', quantity: 2.5, cost_price: 10 }])))).includes('whole units'));
+    check('PRX fractional refusal kept the draft items', (await itemsOf(inv2)).c, 1);
     // guard: the app (role authenticated) cannot touch the items of a finalized invoice, but can of a draft
     const asApp = async (sql, params = []) => {
       await w.db.exec('begin');

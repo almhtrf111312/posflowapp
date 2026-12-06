@@ -198,6 +198,10 @@ BEGIN
     IF _qty IS NULL OR _qty <= 0 OR _cost IS NULL OR _cost < 0 OR NULLIF(trim(COALESCE(_it->>'product_name', '')), '') IS NULL THEN
       RAISE EXCEPTION 'Invalid item: %', _it::text;
     END IF;
+    -- quantity is an integer column: a fraction is refused (as the old direct insert was), never rounded silently.
+    IF _qty <> trunc(_qty) THEN
+      RAISE EXCEPTION 'Invalid item quantity (whole units only): %', _it::text;
+    END IF;
     INSERT INTO public.purchase_invoice_items (
       invoice_id, product_id, product_name, barcode, category, quantity, cost_price, sale_price, total_cost, serials
     ) VALUES (

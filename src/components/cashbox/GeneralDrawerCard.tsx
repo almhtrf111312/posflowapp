@@ -14,6 +14,8 @@ import { formatMoney, formatDateTime, cn } from '@/lib/utils';
 import { round8, getEnabledCurrencies, roundForCurrency } from '@/lib/money-engine';
 import { INFLOW_TYPES, OUTFLOW_TYPES } from '@/lib/shift-adopt';
 import { addActivityLog } from '@/lib/activity-log';
+import { EVENTS } from '@/lib/events';
+import { createCoalescedRunner } from '@/lib/coalesced-runner';
 import {
   ensureGeneralDrawerCloud, countGeneralDrawerCloud, loadShiftExpectedFromMovements, addShiftTransactionCloud, loadShiftMovements,
   loadGeneralDrawerLastCount, GeneralDrawerLastCount, zeroGeneralDrawerCloud,
@@ -35,7 +37,7 @@ const writeGenDrawerCache = (uid: string, c: GenDrawerCache) => {
   try { localStorage.setItem(genDrawerCacheKey(uid), JSON.stringify(c)); } catch { /* quota/private mode — ignore, data stays in the cloud */ }
 };
 
-export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner: boolean; userId: string; userName: string; isEn: boolean }) {
+export function GeneralDrawerCard({ isOwner, userId, userName, isEn, refreshKey = 0 }: { isOwner: boolean; userId: string; userName: string; isEn: boolean; refreshKey?: number }) {
   // Seed from the display cache once, so the numbers are visible immediately on re-entry.
   const seedRef = useRef<GenDrawerCache | null>(readGenDrawerCache(userId));
   const [id, setId] = useState<string | null>(seedRef.current?.id ?? null);
@@ -130,7 +132,18 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn }: { isOwner
     setLastCount(lc);
     writeGenDrawerCache(userId, { id: gid, balance: bal, byCurrency: map, moves: rows, lastCount: lc });
   }, [userId]);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); }, [reload, refreshKey]);
+
+  // Owner video 2026-12-06: after a sale with no open shift the card kept the old balance until it was opened again,
+  // because it loaded only once. It now reloads when a sale or drawer movement reaches the server (the same events the
+  // shifts screen listens to) and on the screen's «تحديث» (refreshKey). Close events are merged into one request, and a
+  // request never overlaps another: an event during a load runs one more load after it.
+  useEffect(() => {
+    const runner = createCoalescedRunner(reload, 600);
+    const names = [EVENTS.INVOICES_UPDATED, EVENTS.CASH_SHIFTS_UPDATED, EVENTS.EXPENSES_UPDATED];
+    names.forEach(n => window.addEventListener(n, runner.trigger));
+    return () => { runner.stop(); names.forEach(n => window.removeEventListener(n, runner.trigger)); };
+  }, [reload]);
 
   const submit = async () => {
     if (mode === 'count') {

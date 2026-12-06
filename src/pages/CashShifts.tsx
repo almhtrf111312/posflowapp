@@ -226,6 +226,9 @@ export default function CashShifts() {
     });
   };
 
+  // «تحديث» also reloads the general drawer card (it loads its own numbers from the server).
+  const [drawerRefreshKey, setDrawerRefreshKey] = useState(0);
+
   // Always call the latest loadData without re-subscribing every render
   const loadDataRef = useRef(loadData);
   loadDataRef.current = loadData;
@@ -460,7 +463,7 @@ export default function CashShifts() {
         icon={<Wallet className="h-5 w-5 text-primary" />}
         actions={
           <>
-            <Button variant="outline" size="default" onClick={loadData}>
+            <Button variant="outline" size="default" onClick={() => { loadData(); setDrawerRefreshKey(k => k + 1); }}>
               <RefreshCw className="h-4 w-4 shrink-0" />
               {t('cashShifts.refresh')}
             </Button>
@@ -606,7 +609,7 @@ export default function CashShifts() {
         </TabsContent>
 
         <TabsContent value="safe" className="mt-0 space-y-4">
-      {user?.id && <GeneralDrawerCard isOwner={isOwner} userId={user.id} userName={userName} isEn={isEn} />}
+      {user?.id && <GeneralDrawerCard isOwner={isOwner} userId={user.id} userName={userName} isEn={isEn} refreshKey={drawerRefreshKey} />}
         </TabsContent>
 
         <TabsContent value="closed" className="mt-0 space-y-4">

@@ -419,7 +419,7 @@
   "src/components/cashbox/CashierShiftsManager.tsx": "Owner card: cashiers' open shifts, close one remotely (count + accept/defer) or open one for a cashier",
   "src/components/cashbox/ShiftDetailsDialog.tsx": "Shift details: totals per movement kind and the full drawer movement list of one shift (read-only, from cloud movements)",
   "src/components/cashbox/ShiftFxDialog.tsx": "In-shift currency exchange dialog (cash out in one currency, in another)",
-  "src/components/cashbox/GeneralDrawerCard.tsx": "General store drawer card (D-35): balance, details, owner deposit and optional count, and the require-shift settings",
+  "src/components/cashbox/GeneralDrawerCard.tsx": "General store drawer card (D-35): balance, details, owner deposit and optional count, and the require-shift settings; reloads on sale/drawer events and on refreshKey",
   "android/app/src/main/java/com/posflow/app/files/BackupFolderPlugin.java": "Persists Android Documents folder access and writes and lists verified backups.",
   "android/app/src/main/java/com/posflow/app/files/PosFlowMediaScanPlugin.java": "Media scan plugin: indexes saved backups in Documents/PosFlow App so file managers show them.",
   "src/lib/data-epoch.ts": "Store data number after a reset: wipes a stale device (queue too), keeps backups, signs out.",
@@ -435,5 +435,6 @@
   "src/components/layout/UpdateReadyCard.tsx": "Sync-menu card for Live Update: download progress bar, then an «apply update» button that restarts on the new version (auto update still applies on leaving the app)",
   "src/components/products/ProductLargeCard.tsx": "Products large view card (display only): full-width row, contained image on the left third with ⋯ menu and stock badge, sale/cost/profit lines",
   "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted",
-  "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app."
+  "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
+  "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads)."
 }

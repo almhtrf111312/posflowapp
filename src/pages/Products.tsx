@@ -124,6 +124,7 @@ import { useCamera } from '@/hooks/use-camera';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { ProductImage } from '@/components/products/ProductImage';
+import { ProductLargeCard, type LargeCardPriceRow } from '@/components/products/ProductLargeCard';
 import { getSignedImageUrl } from '@/lib/image-upload';
 import { useDeferWhileHidden, usePageActivity } from '@/contexts/page-activity-context';
 
@@ -2688,7 +2689,7 @@ export default function Products() {
           <div className={cn(
             "gap-3",
             viewMode === 'grid'
-              ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+              ? "grid grid-cols-1 xl:grid-cols-2"
               : viewMode === 'list'
               ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5"
               : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"
@@ -2714,7 +2715,7 @@ export default function Products() {
         ) : (
           <div className={cn(
             viewMode === 'grid'
-              ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"
+              ? "grid grid-cols-1 xl:grid-cols-2 gap-3"
               : viewMode === 'list'
               ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5"
               : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 items-start"
@@ -2984,70 +2985,49 @@ export default function Products() {
                 );
               }
 
-              // 3. Large View (الوضع الكبير - الافتراضي)
+              // 3. Large View (الوضع الكبير - الافتراضي): full-width card matching the owner's reference design.
+              const priceParts = (usd: number) => {
+                const val = usd || 0;
+                if (m.activeCode === 'USD') return { value: `$${formatNumber(val, 2)}`, sub: null };
+                return { value: m.fmt(val), sub: m.getCurrencyDef('USD').enabled ? `(${formatMoney(val, 'USD', 2)})` : null };
+              };
+              const largeRows: LargeCardPriceRow[] = noInventory
+                ? (isRepairMode
+                  ? [
+                    { key: 'piece', label: t('products.pieceCost'), tone: 'cost', ...priceParts(product.costPrice) },
+                    { key: 'labor', label: t('products.laborCost'), tone: 'cost', value: `$${formatNumber(product.laborCost || 0, 2)}`, sub: null },
+                    { key: 'total', label: t('common.total'), tone: 'sale', ...priceParts(product.costPrice + (product.laborCost || 0)) },
+                  ]
+                  : [
+                    { key: 'sale', label: t('products.salePrice') || 'البيع', tone: 'sale', ...priceParts(product.salePrice) },
+                    { key: 'wholesale', label: t('products.wholesalePrice'), tone: 'cost', ...priceParts(product.wholesalePrice || 0) },
+                  ])
+                : [
+                  { key: 'sale', label: t('products.salePrice') || 'البيع', tone: 'sale', ...priceParts(product.salePrice) },
+                  { key: 'cost', label: t('products.costPrice') || 'الشراء', tone: 'cost', ...priceParts(product.costPrice) },
+                  {
+                    key: 'profit',
+                    label: profit >= 0 ? (t('products.profit') || 'الربح') : (t('products.loss') || 'الخسارة'),
+                    tone: profit > 0 ? 'profit' : profit < 0 ? 'loss' : 'zero',
+                    value: profit > 0 ? `+${m.fmt(profit)}` : profit < 0 ? `-${m.fmt(Math.abs(profit))}` : m.fmt(0),
+                    sub: null,
+                  },
+                ];
               return (
-                <div
+                <ProductLargeCard
                   key={product.id}
-                  className="bg-card rounded-2xl p-2 border border-border shadow-2xs relative hover:border-border/80 transition-colors fade-in"
-                >
-                  {/* Main Body: Right Info, Center Square Image, Left Stacked Actions */}
-                  <div className="flex items-center justify-between gap-2.5">
-                    {/* Right Column: Name, Barcode + Status, and Stock */}
-                    <div className="flex-1 min-w-0 space-y-1">
-                      {/* Product Name */}
-                      <h3
-                        className="font-semibold text-foreground text-sm sm:text-base leading-tight truncate cursor-pointer hover:text-primary transition-colors"
-                        title={product.name}
-                        onClick={() => openEditDialog(product)}
-                      >
-                        {product.name}
-                      </h3>
-
-                      {/* Barcode + Status (Spaced out with ample room) */}
-                      <div className="hidden md:flex items-center gap-2 flex-wrap">
-                        {/* Barcode Box */}
-                        {product.barcode && (
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigator.clipboard.writeText(product.barcode);
-                              toast.success(`تم نسخ الباركود: ${product.barcode}`);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.stopPropagation();
-                                navigator.clipboard.writeText(product.barcode);
-                                toast.success(`تم نسخ الباركود: ${product.barcode}`);
-                              }
-                            }}
-                            className="hidden md:inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 px-2 py-1 rounded-lg cursor-pointer transition-colors text-muted-foreground shadow-2xs"
-                            title={t('products.clickToCopyBarcode') || 'انقر لنسخ الباركود'}
-                          >
-                            <Copy className="w-3 h-3 text-muted-foreground/70 flex-shrink-0" />
-                            <span dir="ltr" className="inline-block font-mono text-xs font-bold tracking-wider tabular-nums">{product.barcode}</span>
-                          </div>
-                        )}
-
-                        {/* Status badge: on the image on phones (saves a line), next to the barcode on larger screens */}
-                        {!noInventory && (
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              "whitespace-nowrap hidden md:inline-flex",
-                              product.status === 'out_of_stock'
-                                ? "bg-destructive/15 text-destructive border-destructive/30"
-                                : product.status === 'low_stock'
-                                ? "bg-warning/15 text-warning border-warning/30"
-                                : "bg-success/15 text-success border-success/30"
-                            )}
-                          >
-                            {status.label}
-                          </Badge>
-                        )}
-                      </div>
-
+                  name={product.name}
+                  image={product.image}
+                  status={noInventory ? null : product.status}
+                  statusLabel={status.label}
+                  rows={largeRows}
+                  canEdit={canAddProducts}
+                  onEdit={() => openEditDialog(product)}
+                  onDelete={() => openDeleteDialog(product)}
+                  editLabel={t('common.edit') || 'تعديل'}
+                  deleteLabel={t('common.delete') || 'حذف'}
+                  moreLabel={t('common.more') || 'المزيد'}
+                  stockLine={<>
                       {/* Stock Information (Aligned on the right) */}
                       {!noInventory ? (
                         <div className="flex items-center gap-1.5 text-xs text-foreground/80 font-bold">
@@ -3099,6 +3079,35 @@ export default function Products() {
                         </div>
                       )}
 
+                  </>}
+                  extra={<>
+                    <div className="hidden md:flex items-center gap-2 flex-wrap mt-1">
+                        {/* Barcode Box */}
+                        {product.barcode && (
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigator.clipboard.writeText(product.barcode);
+                              toast.success(`تم نسخ الباركود: ${product.barcode}`);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.stopPropagation();
+                                navigator.clipboard.writeText(product.barcode);
+                                toast.success(`تم نسخ الباركود: ${product.barcode}`);
+                              }
+                            }}
+                            className="hidden md:inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 px-2 py-1 rounded-lg cursor-pointer transition-colors text-muted-foreground shadow-2xs"
+                            title={t('products.clickToCopyBarcode') || 'انقر لنسخ الباركود'}
+                          >
+                            <Copy className="w-3 h-3 text-muted-foreground/70 flex-shrink-0" />
+                            <span dir="ltr" className="inline-block font-mono text-xs font-bold tracking-wider tabular-nums">{product.barcode}</span>
+                          </div>
+                        )}
+
+                    </div>
                       {/* Size/Color badges if enabled */}
                       {fieldsConfig.sizeColor && (product.size || product.color) && (
                         <div className="flex flex-wrap gap-1">
@@ -3106,123 +3115,8 @@ export default function Products() {
                           {product.color && <span className="text-[11px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded">{product.color}</span>}
                         </div>
                       )}
-                  {/* Bottom 3-Metric Price Row (الشراء | البيع | الربح) */}
-                  {noInventory ? (
-                    <div className={cn("grid gap-0.5 text-center bg-muted/40 p-0.5 rounded-lg border border-border/80 mt-1", isRepairMode ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2")}>
-                      {isRepairMode ? (
-                        <>
-                          <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                            <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.pieceCost')}</span>
-                            <span className="text-[11px] font-black leading-tight text-foreground font-mono">{formatPrice(product.costPrice)}</span>
-                          </div>
-                          <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                            <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.laborCost')}</span>
-                            <span dir="ltr" className="inline-block text-xs font-bold leading-tight text-foreground font-mono tabular-nums">${formatNumber(product.laborCost || 0, 2)}</span>
-                          </div>
-                          <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0 col-span-2 sm:col-span-1">
-                            <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('common.total')}</span>
-                            <span className="text-[11px] font-black leading-tight text-primary font-mono">{formatPrice(product.costPrice + (product.laborCost || 0))}</span>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                            <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.salePrice') || 'البيع'}</span>
-                            <span className="text-[11px] font-black leading-tight text-primary font-mono">{formatPrice(product.salePrice)}</span>
-                          </div>
-                          <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                            <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.wholesalePrice')}</span>
-                            <span className="text-[11px] font-black leading-tight text-foreground font-mono">{formatPrice(product.wholesalePrice || 0)}</span>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-0.5 text-center bg-muted/40 p-0.5 rounded-lg border border-border/80 mt-1">
-                      {/* الشراء */}
-                      <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                        <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.costPrice') || 'الشراء'}</span>
-                        <span className="text-[11px] font-black leading-tight text-foreground font-mono">{formatPrice(product.costPrice)}</span>
-                      </div>
-                      {/* البيع */}
-                      <div className="bg-card px-0.5 py-0.5 rounded-md border border-border/70 min-w-0">
-                        <span className="text-[11px] text-muted-foreground font-bold block leading-tight truncate">{t('products.salePrice') || 'البيع'}</span>
-                        <span className="text-[11px] font-black leading-tight text-primary font-mono">{formatPrice(product.salePrice)}</span>
-                      </div>
-                      {/* الربح */}
-                      <div className={cn(
-                        "px-0.5 py-0.5 rounded-md border min-w-0 col-span-2 sm:col-span-1",
-                        profit > 0
-                          ? "bg-success/10 text-success border-success/20"
-                          : profit < 0
-                          ? "bg-destructive/10 text-destructive border-destructive/20"
-                          : "bg-card border-border/70 text-muted-foreground"
-                      )}>
-                        <span className="text-[11px] font-bold block leading-tight truncate">
-                          {profit >= 0 ? (t('products.profit') || "الربح") : (t('products.loss') || "الخسارة")}
-                        </span>
-                        <span dir="ltr" className="inline-block text-[11px] font-bold leading-tight font-mono tabular-nums">
-                          {profit > 0 
-                            ? `+${m.fmt(profit)}` 
-                            : profit < 0 
-                            ? `-${m.fmt(Math.abs(profit))}` 
-                            : m.fmt(0)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                    </div>
-
-                    {/* Center: Enlarged Square Image (+ stock badge on phones) */}
-                    <div className="relative w-24 h-24 rounded-2xl bg-muted/40 overflow-hidden border border-border shrink-0 aspect-square shadow-2xs flex items-center justify-center">
-                      <ProductImage
-                        imageUrl={product.image}
-                        alt={product.name}
-                        className="w-full h-full object-cover"
-                        iconClassName="w-10 h-10 text-muted-foreground/40"
-                      />
-                      {!noInventory && (
-                        <span className={cn(
-                          "md:hidden absolute bottom-0 inset-x-0 text-center text-[10px] font-bold py-0.5",
-                          product.status === 'out_of_stock' ? "bg-destructive/85 text-destructive-foreground"
-                            : product.status === 'low_stock' ? "bg-warning/85 text-warning-foreground"
-                            : "bg-success/85 text-success-foreground"
-                        )}>
-                          {status.label}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Left Column: Vertically Stacked Actions (Delete directly below Edit) */}
-                    {canAddProducts && (
-                      <div className="flex flex-col gap-1.5 shrink-0">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-11 sm:size-9"
-                          onClick={() => openEditDialog(product)}
-                          title={t('common.edit') || 'تعديل'}
-                          aria-label={t('common.edit') || 'تعديل'}
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-11 sm:size-9 text-destructive hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => openDeleteDialog(product)}
-                          title={t('common.delete') || 'حذف'}
-                          aria-label={t('common.delete') || 'حذف'}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-
-                </div>
+                  </>}
+                />
               );
             })}
 

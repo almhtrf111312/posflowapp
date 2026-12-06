@@ -286,7 +286,9 @@ export async function processPosSaleAtomic(
 
     // audit F1 (2026-11-24): a cash sale with an open shift posts the invoice and its drawer movement in one transaction.
     // Every sale now uses the wrapper (it also takes the sale time, migration 20261124080600); without a shift it only posts the invoice.
-    const useDrawerRpc = paymentType === 'cash' && bundle.paymentMethod !== 'digital' && Boolean(bundle.drawerShiftId);
+    // Review 2026-12-06 (migration 20261206170000): the cash down payment of a credit sale is posted the same way.
+    const hasDownPayment = paymentType === 'debt' && Number(bundle.downPayment || 0) > 0;
+    const useDrawerRpc = (paymentType === 'cash' || hasDownPayment) && bundle.paymentMethod !== 'digital' && Boolean(bundle.drawerShiftId);
     const { data, error } = await sb.rpc('process_pos_sale_with_drawer_atomic', {
 
       _operation_id: operationId,
@@ -327,7 +329,7 @@ export async function processPosSaleAtomic(
 
       _tax_mode: bundle.taxMode || 'exclusive',
       _shift_id: useDrawerRpc ? (bundle.drawerShiftId ?? null) : null,
-      _currency_amount: useDrawerRpc ? (bundle.drawerCurrencyAmount ?? null) : null,
+      _currency_amount: useDrawerRpc && paymentType === 'cash' ? (bundle.drawerCurrencyAmount ?? null) : null,
       _sale_at: saleAtForPosting(bundle.saleAt),
     });
 

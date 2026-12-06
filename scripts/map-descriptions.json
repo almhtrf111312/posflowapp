@@ -234,12 +234,12 @@
   "src/lib/cloud/invoices-cloud.ts": "Invoices: load/add/update, full and partial refunds (atomic RPCs).",
   "src/lib/cloud/library-cloud.ts": "Library store members and book loans.",
   "src/lib/cloud/partners-cloud.ts": "Partners: CRUD, capital deposit/withdrawal and profit distribution (atomic RPCs).",
-  "src/lib/cloud/pos-sale-atomic.ts": "POS sale through the atomic RPC bundle.",
+  "src/lib/cloud/pos-sale-atomic.ts": "POS sale through the atomic RPC bundle; a cash sale or a credit sale's cash down payment posts its drawer movement in the same transaction.",
   "src/lib/cloud/products-cloud.ts": "Products local-first/cloud CRUD, cashier sanitizing, caches.",
   "src/lib/cloud/profit-ledger-cloud.ts": "Dated debt payments and write-offs feeding the profit engine.",
   "src/lib/cloud/profits-cloud.ts": "Gross profit record sync and reversal.",
-  "src/lib/cloud/purchase-invoices-cloud.ts": "Purchase invoices: CRUD, edit and cancel via RPC.",
-  "src/lib/cloud/purchase-queue-processor.ts": "Replays queued quick-purchase and purchase-invoice operations.",
+  "src/lib/cloud/purchase-invoices-cloud.ts": "Purchase invoices: CRUD, edit and cancel via RPC; finalizePurchaseInvoiceCloud(id, replaceItems?) finalizes, with items in one transaction for the queue replay.",
+  "src/lib/cloud/purchase-queue-processor.ts": "Replays queued quick-purchase and purchase-invoice operations (purchase invoice: items + finalize in one server transaction).",
   "src/lib/cloud/recurring-expenses-cloud.ts": "Recurring expenses local-first/cloud CRUD.",
   "src/lib/cloud/stock-counts-cloud.ts": "Stock counts: list, save, delete.",
   "src/lib/cloud/stock-damages-cloud.ts": "Stock damage records.",
@@ -434,5 +434,6 @@
   "supabase/migrations/20261204140000_zero_general_drawer.sql": "zero_general_drawer_atomic: empty the general drawer to zero by pushing the whole balance out as a movement (no history deleted); owner-only, idempotent, period-open guarded.",
   "src/components/layout/UpdateReadyCard.tsx": "Sync-menu card for Live Update: download progress bar, then an «apply update» button that restarts on the new version (auto update still applies on leaving the app)",
   "src/components/products/ProductLargeCard.tsx": "Products large view card (display only): full-width row, contained image on the left third with ⋯ menu and stock badge, sale/cost/profit lines",
-  "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted"
+  "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted",
+  "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app."
 }

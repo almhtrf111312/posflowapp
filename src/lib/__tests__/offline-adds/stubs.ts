@@ -44,7 +44,7 @@ export const recurringIntervals = [{ value: 7, interval: 'weekly' }, { value: 30
 export const writeShiftTransactionRow = async () => true;
 export const invalidateProductsCache = () => {};
 export const invalidatePurchaseInvoicesCache = () => {};
-export const finalizePurchaseInvoiceCloud = async (id: string) => { g.__server.push({ kind: 'finalize', table: 'purchase_invoices', payload: { id } }); return true; };
+export const finalizePurchaseInvoiceCloud = async (id: string, items?: unknown[]) => { g.__server.push({ kind: 'finalize', table: 'purchase_invoices', payload: { id, items } }); return true; };
 export const addWithdrawalFromShift = () => {};
 export const getActiveShift = () => null;
 export const extractErrorMessage = (e: unknown) => String((e as { message?: string } | null)?.message || e || '');

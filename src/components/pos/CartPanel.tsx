@@ -1302,6 +1302,7 @@ export function CartPanel({
       }));
 
       const debtSnap = createCurrencySnapshot(selectedCurrency.code, selectedCurrency.rate || activeRate || 1);
+      const debtDrawerShiftId = downPaymentSnapshot > 0 && payMethod !== 'digital' ? getCashDrawerId() : null;
       const exactDebtTotalInCurr = roundForCurr(fromUsd(totalSnapshot, debtSnap.currency_code, debtSnap.exchange_rate), debtSnap.currency_code);
 
       // ✅ إضافة فاتورة الدين للطابور فوراً (محلياً - 0ms)
@@ -1333,6 +1334,8 @@ export function CartPanel({
         warehouseId: stockWarehouseId,
         downPayment: downPaymentSnapshot,
         paymentMethod: payMethod,
+        // Review 2026-12-06: a cash down payment is posted to this drawer by the server in the sale's own transaction.
+        drawerShiftId: debtDrawerShiftId,
         taxMode: (taxMode === 'gross' ? 'inclusive' : 'exclusive') as 'inclusive' | 'exclusive',
       };
 
@@ -1453,7 +1456,9 @@ export function CartPanel({
             downPaymentCOGS,
             receivedCurrencyCode || 'USD',
             downPaymentInCurr,
-            operationId
+            operationId,
+            // the server posts this movement with the invoice (migration 20261206170000), so no separate movement is queued
+            debtDrawerShiftId != null,
           );
         }
       }

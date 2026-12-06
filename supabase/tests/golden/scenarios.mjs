@@ -414,6 +414,102 @@ export async function runLawFixes(k, newWorldFn) {
     check('F1 refused sale wrote no invoice', Number((await w.one(`select count(*)::int c from public.invoices`)).c), before);
   }
 
+  // DP (review 2026-12-06, migration 20261206170000): the cash down payment of a credit sale is posted with the invoice,
+  // the debt and its :down ledger row in ONE transaction (D-11 extended); a refused sale leaves no movement behind.
+  {
+    const w = await newWorldFn();
+    const prod = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'DownPay',10,6,20) returning id`, [OWNER])).id;
+    const items = (q) => JSON.stringify([{ product_id: prod, product_name: 'DownPay', quantity: q, unit_price: 10, amount_usd: 10 * q, amount_original: 10 * q, cost_price: 6 }]);
+    const sh = await w.newShift(100);
+    const credit = (op, qty, down, shiftId) => w.one(
+      `select * from public.process_pos_sale_with_drawer_atomic($1,'debt','DP','',$2,0,0,0,0,$2,0,'USD',null::uuid,$3::jsonb,$4,1,null,$5::uuid,null,null)`,
+      [op, qty * 10, items(qty), down, shiftId]);
+    const moves = (shiftId, ref) => w.one(`select count(*)::int c, coalesce(sum(amount),0)::float8 a, max(notes) n from public.shift_transactions where shift_id=$1 and type='sale' and reference_id=$2`, [shiftId, ref]);
+    const r = await credit('downpay-A-000001', 10, 30, sh);
+    check('DP credit sale 100 with down payment 30 succeeded', r.success, true);
+    check('DP debt remaining 70', Number(r.debt_remaining), 70);
+    const pay = await w.one(`select count(*)::int c, coalesce(sum(settled_amount),0)::float8 s from public.debt_payments where operation_id = 'downpay-A-000001:down'`);
+    check('DP one down-payment ledger row of 30', `${pay.c}/${pay.s}`, '1/30');
+    const m = await moves(sh, 'downpay-A-000001');
+    check('DP one drawer movement of 30, same transaction', `${m.c}/${m.a}`, '1/30');
+    check('DP movement is labelled as a down payment', m.n, 'دفعة أولى على بيع آجل');
+    check('DP expected balance = 100 + 30', await w.expected(sh), 130);
+    const rep = await credit('downpay-A-000001', 10, 30, sh);
+    check('DP replay is already processed', rep.already_processed, true);
+    check('DP replay posts no second movement', (await moves(sh, 'downpay-A-000001')).c, 1);
+    check('DP replay leaves expected balance at 130', await w.expected(sh), 130);
+    // no down payment: no movement
+    await credit('downpay-B-000001', 1, 0, sh);
+    check('DP credit sale without down payment posts no movement', (await moves(sh, 'downpay-B-000001')).c, 0);
+    // the reverse case from the review: the server refuses the sale (stock) -> no invoice and no movement
+    const invBefore = Number((await w.one(`select count(*)::int c from public.invoices`)).c);
+    truthy('DP sale refused for stock is refused', (await w.fails(credit('downpay-C-000001', 50, 30, sh))) !== null);
+    check('DP refused sale wrote no invoice', Number((await w.one(`select count(*)::int c from public.invoices`)).c), invBefore);
+    check('DP refused sale wrote no drawer movement', (await moves(sh, 'downpay-C-000001')).c, 0);
+    check('DP refused sale left expected balance at 130', await w.expected(sh), 130);
+    // closed shift: the whole credit sale is refused with (F-20) (parked for manual reconciliation), nothing written
+    const closed = await w.newShift(10);
+    await w.db.exec(`update public.cash_shifts set closed_at = now() where id='${closed}'`);
+    const err = await w.fails(credit('downpay-D-000001', 1, 5, closed));
+    truthy('DP closed shift refuses the credit sale with (F-20)', String(err).includes('(F-20)'));
+    check('DP closed-shift refusal wrote no invoice', Number((await w.one(`select count(*)::int c from public.invoices where operation_id='downpay-D-000001'`)).c), 0);
+    // the cash sale refusal now carries (F-20) too, so the app parks it instead of retrying
+    const cashErr = await w.fails(w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','DP','',10,0,0,0,0,10,4,'USD',null::uuid,$2::jsonb,0,1,null,$3::uuid,null,null)`, ['downpay-E-000001', items(1), closed]));
+    truthy('DP closed shift refuses a cash sale with (F-20)', String(cashErr).includes('(F-20)'));
+    // a replay of a sale already posted is accepted even after its shift closed (nothing is written again)
+    await w.db.exec(`update public.cash_shifts set closed_at = now() where id='${sh}'`);
+    const late = await credit('downpay-A-000001', 10, 30, sh);
+    check('DP replay after the shift closed returns already processed', late.already_processed, true);
+  }
+
+  // PRX (review 2026-12-06, migration 20261206170000): the offline purchase replay replaces the items and finalizes in
+  // ONE transaction; a bad item rolls the whole call back; items of a finalized invoice are read-only for the app.
+  {
+    const w = await newWorldFn();
+    const prod = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'PRX item',20,10,0) returning id`, [OWNER])).id;
+    const qty = async () => Number((await w.one(`select quantity::float8 q from public.products where id=$1`, [prod])).q);
+    const draft = async (n) => (await w.one(`insert into public.purchase_invoices(id,user_id,invoice_number,supplier_name,status,payment_method,amount_paid,invoice_date,actual_items_count,actual_total_quantity,actual_grand_total,expected_items_count,expected_total_quantity,expected_grand_total) values (gen_random_uuid(),$1,$2,'PRX supplier','draft','credit',0,'2026-12-06',0,0,0,0,0,0) returning id`, [OWNER, n])).id;
+    const lines = JSON.stringify([{ product_id: prod, product_name: 'PRX item', quantity: 3, cost_price: 10, sale_price: 20 }, { product_id: prod, product_name: 'PRX item', quantity: 2, cost_price: 10 }]);
+    const replay = (inv, its) => w.one(`select public.finalize_purchase_invoice_with_items_atomic($1, $2::jsonb) r`, [inv, its]);
+    const itemsOf = async (inv) => w.one(`select count(*)::int c, coalesce(sum(quantity),0)::float8 q from public.purchase_invoice_items where invoice_id=$1`, [inv]);
+    const inv = await draft('PI-PRX-1');
+    // a previous attempt left one stale item behind
+    await w.q(`insert into public.purchase_invoice_items(invoice_id,product_id,product_name,quantity,cost_price,total_cost) values ($1,$2,'PRX item',9,10,90)`, [inv, prod]);
+    const r1 = (await replay(inv, lines)).r;
+    check('PRX replay finalized the invoice', (await w.one(`select status from public.purchase_invoices where id=$1`, [inv])).status, 'finalized');
+    const it1 = await itemsOf(inv);
+    check('PRX items are exactly the queued ones (2 rows, qty 5), the stale row is gone', `${it1.c}/${it1.q}`, '2/5');
+    check('PRX stock +5 once', await qty(), 5);
+    check('PRX first call is not already_finalized', r1.already_finalized ?? false, false);
+    const r2 = (await replay(inv, lines)).r;
+    check('PRX second replay is already_finalized', r2.already_finalized, true);
+    check('PRX second replay leaves stock at 5', await qty(), 5);
+    check('PRX second replay leaves the items unchanged', (await itemsOf(inv)).c, 2);
+    // atomic: a bad item rolls back the delete too; the draft keeps its items and the stock does not move
+    const inv2 = await draft('PI-PRX-2');
+    await w.q(`insert into public.purchase_invoice_items(invoice_id,product_id,product_name,quantity,cost_price,total_cost) values ($1,$2,'PRX item',1,10,10)`, [inv2, prod]);
+    truthy('PRX a bad item refuses the whole replay', (await w.fails(replay(inv2, JSON.stringify([{ product_id: prod, product_name: 'PRX item', quantity: 1, cost_price: 10 }, { product_name: '', quantity: 0, cost_price: 10 }])))) !== null);
+    check('PRX refused replay kept the draft items (delete rolled back)', (await itemsOf(inv2)).c, 1);
+    check('PRX refused replay kept the draft status', (await w.one(`select status from public.purchase_invoices where id=$1`, [inv2])).status, 'draft');
+    check('PRX refused replay did not move stock', await qty(), 5);
+    // guard: the app (role authenticated) cannot touch the items of a finalized invoice, but can of a draft
+    const asApp = async (sql, params = []) => {
+      await w.db.exec('begin');
+      try {
+        await w.db.exec('grant usage on schema auth to authenticated; grant execute on all functions in schema auth to authenticated; grant select, insert, update, delete on all tables in schema public to authenticated');
+        await w.db.exec('set local role authenticated');
+        return await w.fails(w.q(sql, params));
+      } finally { await w.db.exec('rollback'); }
+    };
+    truthy('PRX app cannot add an item to a finalized invoice', String(await asApp(`insert into public.purchase_invoice_items(invoice_id,product_id,product_name,quantity,cost_price,total_cost) values ($1,$2,'late',1,10,10)`, [inv, prod])).includes('معتمدة'));
+    truthy('PRX app cannot delete an item of a finalized invoice', String(await asApp(`delete from public.purchase_invoice_items where invoice_id=$1`, [inv])).includes('معتمدة'));
+    truthy('PRX app cannot change an item of a finalized invoice', String(await asApp(`update public.purchase_invoice_items set quantity=99 where invoice_id=$1`, [inv])).includes('معتمدة'));
+    check('PRX app can still add an item to a draft', await asApp(`insert into public.purchase_invoice_items(invoice_id,product_id,product_name,quantity,cost_price,total_cost) values ($1,$2,'draft line',1,10,10)`, [inv2, prod]), null);
+    check('PRX the replay RPC works for the app role (runs as owner)', await asApp(`select public.finalize_purchase_invoice_with_items_atomic($1, $2::jsonb)`, [inv2, lines]), null);
+    check('PRX edit of a finalized purchase still works for the app role (server function)',
+      await asApp(`select public.edit_purchase_invoice_atomic($1, $2::jsonb, $3, 'PRX edit')`, [inv, JSON.stringify([{ product_id: prod, product_name: 'PRX item', quantity: 4, cost_price: 10 }]), w.op('prxedit')]), null);
+  }
+
   // F8 (audit): editing a paid purchase keeps the drawer reference and shows the supplier credit (migration 20261124080200).
   {
     const w = await newWorldFn();

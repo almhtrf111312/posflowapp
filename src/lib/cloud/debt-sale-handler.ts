@@ -68,6 +68,10 @@ export interface DebtSaleBundle {
 
   /** دفعة أولى مقبوضة نقداً عند البيع (بالدولار) — تُخصم من الدين */
   downPayment?: number;
+  /** 'digital' = the down payment did not enter the cash drawer. */
+  paymentMethod?: 'cash' | 'digital';
+  /** Open drawer (shift) the cash down payment is posted to, in the SAME transaction as the sale (review 2026-12-06). */
+  drawerShiftId?: string | null;
 
   
   // Metadata

@@ -370,19 +370,35 @@ export async function loadPurchaseInvoiceWithItems(invoiceId: string): Promise<{
  }
  
  // Finalize purchase invoice and update product stock
-export async function finalizePurchaseInvoiceCloud(invoiceId: string): Promise<boolean> {
+/**
+ * Finalizes a purchase invoice in one server transaction. With `replaceItems` (the offline queue's replay) the server first
+ * replaces the draft's items with these, in the SAME transaction (finalize_purchase_invoice_with_items_atomic, review
+ * 2026-12-06), so a cut never leaves an empty or partial draft.
+ */
+export async function finalizePurchaseInvoiceCloud(
+  invoiceId: string,
+  replaceItems?: Array<Pick<PurchaseInvoiceItem, 'product_name' | 'quantity' | 'cost_price'> & Partial<Pick<PurchaseInvoiceItem, 'product_id' | 'barcode' | 'category' | 'sale_price' | 'serials'>>>,
+): Promise<boolean> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return false;
 
   // Snapshot of the items, used only for the local cache update below (writes nothing)
-  const { invoice, items } = await loadPurchaseInvoiceWithItems(invoiceId);
-  if (!invoice || items.length === 0) return false;
+  let items: Array<Pick<PurchaseInvoiceItem, 'quantity' | 'cost_price'> & { product_id?: string | null }>;
+  if (replaceItems) {
+    if (replaceItems.length === 0) return false;
+    items = replaceItems;
+  } else {
+    const loaded = await loadPurchaseInvoiceWithItems(invoiceId);
+    if (!loaded.invoice || loaded.items.length === 0) return false;
+    items = loaded.items;
+  }
 
   // One atomic server transaction: product linking/creation, WAC, stock, history and status.
   // A thrown error means nothing was applied; a retry on a finalized invoice is a no-op.
-  const { data: rpcData, error: rpcError } = await supabase.rpc('finalize_purchase_invoice_atomic', {
-    _invoice_id: invoiceId,
-  });
+  const { data: rpcData, error: rpcError } = replaceItems
+    ? await (supabase.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>)(
+        'finalize_purchase_invoice_with_items_atomic', { _invoice_id: invoiceId, _items: replaceItems })
+    : await supabase.rpc('finalize_purchase_invoice_atomic', { _invoice_id: invoiceId });
   void import('../sync-history').then(m => m.logDirectSync(`direct-pinv-${invoiceId}`, 'purchase_invoice', 'فاتورة شراء', !rpcError, rpcError?.message, undefined, 'purchase'));
   if (rpcError) throw rpcError;
 

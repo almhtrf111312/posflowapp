@@ -15,8 +15,8 @@ const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 /** Finalize through the atomic server function; a false result must keep the operation in the queue. */
-async function finalizeOrThrow(invoiceId: string): Promise<void> {
-  const ok = await finalizePurchaseInvoiceCloud(invoiceId);
+async function finalizeOrThrow(invoiceId: string, replaceItems?: Parameters<typeof finalizePurchaseInvoiceCloud>[1]): Promise<void> {
+  const ok = await finalizePurchaseInvoiceCloud(invoiceId, replaceItems);
   if (!ok) throw new Error('فشل اعتماد فاتورة المشتريات على الخادم');
 }
 
@@ -129,14 +129,8 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
     }
     if (existing) {
       if (existing.status === 'finalized') return true;
-      // A previous attempt created the invoice but did not finish: rebuild its items
-      const { error: clearErr } = await supabase
-        .from('purchase_invoice_items')
-        .delete()
-        .eq('invoice_id', stableId);
-      if (clearErr) {
-        throw new Error(`تعذر تنظيف بنود الفاتورة: ${extractErrorMessage(clearErr)}`);
-      }
+      // A previous attempt created the invoice but did not finish: its items are replaced by the queued ones in the
+      // same server transaction as the finalize (below), never as a separate delete.
       invoiceId = stableId;
       // The payment chosen at finalize time must reach an invoice that already exists in the cloud too (before, only a
       // new invoice got amount_paid, so an online draft finalized offline lost its cash payment).
@@ -193,16 +187,14 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
     invoiceId = invoice.id;
   }
 
-  const itemRows = data.items.map(item => filterTablePayload('purchase_invoice_items', {
-    invoice_id: invoiceId,
+  const itemRows = data.items.map(item => ({
     product_name: item.product_name,
-    barcode: item.barcode || null,
-    category: item.category || null,
+    barcode: item.barcode || undefined,
+    category: item.category || undefined,
     quantity: item.quantity,
     cost_price: item.cost_price,
     sale_price: item.sale_price || 0,
-    total_cost: item.quantity * item.cost_price,
-    product_id: item.product_id || null,
+    product_id: item.product_id || undefined,
     serials: item.serials && item.serials.length ? item.serials : null,
   }));
 
@@ -210,14 +202,9 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
     throw new Error('Invalid item: purchase invoice has no items');
   }
 
-  const { error: itemsError } = await supabase
-    .from('purchase_invoice_items')
-    .insert(itemRows as never);
-  if (itemsError) {
-    throw new Error(`فشل إضافة بنود الفاتورة: ${extractErrorMessage(itemsError)}`);
-  }
-
-  await finalizeOrThrow(invoiceId as string);
+  // Review 2026-12-06 (migration 20261206170000): the queued items replace the draft's items and the invoice is finalized
+  // in ONE server transaction. A cut can no longer leave an empty or partial draft; a replay after a lost answer is a no-op.
+  await finalizeOrThrow(invoiceId as string, itemRows);
   return true;
 }
 

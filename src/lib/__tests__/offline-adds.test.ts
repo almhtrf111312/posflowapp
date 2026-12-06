@@ -6,7 +6,8 @@
 //     (F-23: capital deposits are online-only), the replay refuses it too; share totals are checked on the device.
 //  C. library member: queued 'library_member_create' (client id), listed from the device; the replay upserts by id.
 //  D. recurring expense: a hung insert falls back to the queue once, with the same id.
-//  F. purchase invoice with a supplier added offline: the replay finds/creates the supplier by name first and links it.
+//  F. purchase invoice with a supplier added offline: the replay finds/creates the supplier by name first and links it;
+//     the items go to the server WITH the finalize (one transaction, migration 20261206170000), never as separate writes.
 import { createServer } from 'vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,6 +138,10 @@ async function run() {
     ok('purchase replay: supplier created by name BEFORE the invoice', !!rpc && rpc.table === 'create_supplier_atomic' && rpc.payload._name === 'مورد بطيء' && st.__server.indexOf(rpc) < st.__server.indexOf(ins!));
     ok('purchase replay: invoice linked to that supplier, stable id = queue op id, then finalized',
       ins?.payload.supplier_id === 'srv-supplier-1' && ins?.payload.id === opId && st.__server.some(w => w.kind === 'finalize' && w.payload.id === opId));
+    const fin = st.__server.find(w => w.kind === 'finalize');
+    const sent = (fin?.payload.items || []) as { product_name: string; quantity: number; cost_price: number }[];
+    ok('purchase replay: the items are sent with the finalize (one transaction), no direct item writes',
+      sent.length === 1 && sent[0].product_name === 'سلعة' && sent[0].quantity === 2 && sent[0].cost_price === 5 && !st.__server.some(w => w.table === 'purchase_invoice_items'));
     reset();
     await pq.processPurchaseInvoiceFromQueue({ ...inv, supplierId: 'known-1' }, opId);
     ok('purchase replay: a known supplier is not created again', !st.__server.some(w => w.kind === 'rpc')

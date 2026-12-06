@@ -1760,6 +1760,49 @@ export async function runQaFixes(k, newWorldFn) {
     check('DLY an OLD invoice distributed later by a separate call is still skipped (stale guard kept)', `${late.skipped}/${(await pBal()).b - b0}`, 'stale_invoice/2');
     truthy('DLY sale invoice exists', !!s.invoice_id);
   }
+
+  // W42F (migration 20261207050000, external audit of w42): due date from the invoice date, credit limit against the real
+  // open debts, no direct delete of a partner with money, money CHECK constraints (W-7).
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100);
+    const cu = (await w.one(`insert into public.customers(user_id,name,credit_limit) values ($1,'Limit Client',50) returning id`, [OWNER])).id;
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W42',20,5,50) returning id`, [OWNER])).id;
+    const it = (n) => JSON.stringify([{ product_id: pr, product_name: 'W42', quantity: n, unit_price: 20, amount_usd: 20 * n, amount_original: 20 * n }]);
+    const at = new Date(Date.now() - 5 * 86400e3).toISOString();
+    const day = (iso, plus) => { const d = new Date(iso); d.setUTCDate(d.getUTCDate() + plus); return d.toISOString().slice(0, 10); };
+    const s1 = await w.one(`select * from public.process_pos_sale_atomic($1,'debt','Limit Client','',40,0,0,0,0,40,30,'USD',null::uuid,$2::jsonb,0,1,null,$3::timestamptz)`, [w.op('w42a'), it(2), at]);
+    const due1 = (await w.one(`select due_date::text d from public.debts where invoice_id=$1`, [s1.invoice_number])).d;
+    check('W42F POS credit sale posted 5 days late: due date = sale date + 30 (was sync day + 30)', due1, day(at, 30));
+    const m1 = (await w.one(`select public.process_maintenance_invoice_atomic($1,'debt','Limit Client','',5,0,'x','USD',null,null::uuid,null,$2::timestamptz) r`, ['w42-mnt-0001', at])).r;
+    check('W42F maintenance credit posted 5 days late: due date = invoice date + 30', (await w.one(`select due_date::text d from public.debts where invoice_id=$1`, [m1.invoice_number])).d, day(at, 30));
+    // open debt is now 45 of a 50 limit; a stale stored total (0) must not let a 20 sale through
+    await w.db.query(`update public.customers set total_debt=0 where id=$1`, [cu]);
+    const over = await w.fails(w.one(`select * from public.process_pos_sale_atomic($1,'debt','Limit Client','',20,0,0,0,0,20,15,'USD',null::uuid,$2::jsonb,0,1,null)`, [w.op('w42b'), it(1)]));
+    truthy('W42F credit limit uses the real open debts (45 + 20 > 50 refused although the stored total says 0)', String(over).includes('حد الائتمان'));
+    const overM = await w.fails(w.one(`select public.process_maintenance_invoice_atomic($1,'debt','Limit Client','',20,0,'x') r`, ['w42-mnt-0002']));
+    truthy('W42F maintenance credit limit uses the real open debts too', String(overM).includes('حد الائتمان'));
+    check('W42F ...a sale within the real limit still passes (45 + 5 = 50)', (await w.fails(w.one(`select public.process_maintenance_invoice_atomic($1,'debt','Limit Client','',5,0,'x') r`, ['w42-mnt-0003']))), null);
+
+    const pMoney = (await w.one(`insert into public.partners(user_id,name,share_percentage,current_capital) values ($1,'Has capital',10,100) returning id`, [OWNER])).id;
+    const pZero = (await w.one(`insert into public.partners(user_id,name,share_percentage) values ($1,'Settled',10) returning id`, [OWNER])).id;
+    const asApp = async (sql, params = []) => {
+      await w.db.exec('begin');
+      try {
+        await w.db.exec('grant select, delete on public.partners to authenticated');
+        await w.db.exec('set local role authenticated');
+        return await w.fails(w.q(sql, params));
+      } finally { await w.db.exec('rollback'); }
+    };
+    truthy('W42F the app cannot delete a partner who still has capital', String(await asApp(`delete from public.partners where id=$1`, [pMoney])).includes('لا يمكن حذف شريك'));
+    check('W42F the app can delete a settled partner', await asApp(`delete from public.partners where id=$1`, [pZero]), null);
+    check('W42F a server-side delete (store reset path) is not blocked', await w.fails(w.q(`delete from public.partners where id=$1`, [pMoney])), null);
+
+    truthy('W42F CHECK: an expense of -1 is refused', String(await w.fails(w.q(`insert into public.expenses(user_id,amount,expense_type,description,date) values ($1,-1,'other','x',current_date)`, [OWNER]))).includes('expenses_amount_positive'));
+    // normalize_debt_row already clamps paid/remaining; a negative total debt was the hole
+    truthy('W42F CHECK: a debt with a negative total is refused', String(await w.fails(w.q(`insert into public.debts(user_id,customer_name,total_debt,total_paid,remaining_debt,status) values ($1,'x',-5,0,0,'due')`, [OWNER]))).includes('debts_amounts_non_negative'));
+    truthy('W42F CHECK: an invoice with a negative total is refused', String(await w.fails(w.q(`insert into public.invoices(user_id,invoice_number,total,subtotal,payment_type,status,currency,exchange_rate,invoice_type) values ($1,'W42-NEG',-5,-5,'cash','paid','USD',1,'sale')`, [OWNER]))).includes('invoices_amounts_non_negative'));
+  }
 }
 
 

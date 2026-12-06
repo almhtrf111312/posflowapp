@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { addWithdrawalFromShift, getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
 import { getEnabledCurrencies, round8, roundForCurrency } from '@/lib/money-engine';
-import { loadSuppliersCloud, createSupplierCloud, SupplierBalance } from '@/lib/cloud/suppliers-cloud';
+import { loadSuppliersCloud, createSupplierCloud, SupplierBalance, isPendingSupplierId } from '@/lib/cloud/suppliers-cloud';
 import { addActivityLog } from '@/lib/activity-log';
 import { formatMoney } from '@/lib/utils';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -50,7 +50,7 @@ import { useImageUpload } from '@/hooks/use-image-upload';
 import { supabase } from '@/integrations/supabase/client';
 import { addToQueue, extractErrorMessage, isNetworkSyncError } from '@/lib/sync-queue';
 import { emitEvent, EVENTS } from '@/lib/events';
-import { checkRealInternetAccess } from '@/hooks/use-network-status';
+import { checkRealInternetAccess, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { addProductCloud } from '@/lib/cloud/products-cloud';
 import { loadCapitalState, withdrawCapital } from '@/lib/capital-store';
 
@@ -98,6 +98,11 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
 
   // Invoice state
   const [currentInvoice, setCurrentInvoice] = useState<PurchaseInvoice | null>(null);
+  // Weak/fake network (owner 2026-12-06): an invoice whose server calls stopped answering continues on the device
+  // ("detached") and is finalized through the queue with existingInvoiceId; the queue rebuilds its items from the device.
+  const [detached, setDetached] = useState(false);
+  // The supplier is new and not created on the server yet: the queued invoice creates it by name (idempotent).
+  const [supplierByName, setSupplierByName] = useState(false);
   const [invoiceItems, setInvoiceItems] = useState<PurchaseInvoiceItem[]>([]);
   const [showItemForm, setShowItemForm] = useState(false);
 
@@ -116,6 +121,8 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     if (!open) {
       setSupplierId('');
       setNewSupplier(false);
+      setDetached(false);
+      setSupplierByName(false);
       setStep('header');
       setInvoiceNumber('');
       setSupplierName('');
@@ -137,26 +144,36 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     }
 
     // فحص الاتصال الفعلي بالإنترنت (وليس فقط الشبكة)
-    const hasInternet = await checkRealInternetAccess(2500);
+    let hasInternet = await checkRealInternetAccess(2500);
     let resolvedSupplierId = supplierId;
     let resolvedSupplierName = supplierName;
+    let byName = false;
     if (supplierId) {
       const sp = suppliers.find(x => x.id === supplierId);
       resolvedSupplierName = sp?.name || supplierName;
+      // A supplier added offline (still in the queue): the invoice carries its name and the replay creates/finds it.
+      if (isPendingSupplierId(supplierId)) { resolvedSupplierId = ''; byName = true; }
     } else if (hasInternet) {
       try {
         resolvedSupplierId = await createSupplierCloud({ name: supplierName, company: supplierCompany });
-        setSupplierId(resolvedSupplierId);
-        setSuppliers(await loadSuppliersCloud());
-        setNewSupplier(false);
+        if (isPendingSupplierId(resolvedSupplierId)) {
+          // The server did not answer: continue offline; the supplier is created by name when the invoice syncs.
+          resolvedSupplierId = ''; byName = true; hasInternet = false;
+        } else {
+          setSupplierId(resolvedSupplierId);
+          setSuppliers(await loadSuppliersCloud());
+          setNewSupplier(false);
+        }
       } catch (e) {
         toast.error(extractErrorMessage(e) || t('common.error'));
         return;
       }
     } else {
-      toast.error('إنشاء مورد جديد يتطلب اتصالاً بالإنترنت؛ اختر مورداً موجوداً أو اتصل بالشبكة');
-      return;
+      // Offline: the new supplier is created by name when the invoice syncs (create_supplier_atomic, idempotent by name).
+      resolvedSupplierId = ''; byName = true;
     }
+    setSupplierByName(byName);
+    if (byName && hasInternet) hasInternet = false; // a queued supplier has no server id yet: keep the whole invoice local
     if (!hasInternet) {
       const localInvoice: PurchaseInvoice = {
         id: `local_${Date.now()}`,
@@ -185,7 +202,11 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     }
 
     setLoading(true);
-    const invoice = await addPurchaseInvoiceCloud({
+    // Client id: when the server does not answer in 8 s the invoice continues on the device under the SAME id, and the
+    // queue finds it (late insert) or creates it, so no empty draft is left behind.
+    const clientInvoiceId = crypto.randomUUID();
+    const invoiceOrTimeout = await raceNetwork(addPurchaseInvoiceCloud({
+      id: clientInvoiceId,
       invoice_number: invoiceNumber,
       supplier_name: resolvedSupplierName,
       supplier_company: supplierCompany,
@@ -196,8 +217,24 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
       expected_grand_total: 0,
       payment_method: paymentMethod,
       notes: notes || undefined
-    });
+    }), 8000);
     setLoading(false);
+
+    if (invoiceOrTimeout === NETWORK_TIMED_OUT) {
+      setCurrentInvoice({
+        id: clientInvoiceId, user_id: 'offline', invoice_number: invoiceNumber, supplier_name: resolvedSupplierName,
+        supplier_company: supplierCompany, supplier_id: resolvedSupplierId, invoice_date: invoiceDate,
+        expected_items_count: 0, expected_total_quantity: 0, expected_grand_total: 0,
+        actual_items_count: 0, actual_total_quantity: 0, actual_grand_total: 0, status: 'draft',
+        notes: notes || undefined, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      });
+      setDetached(true);
+      setStep('items');
+      setShowItemForm(true);
+      toast.success(t('purchaseInvoice.invoiceCreated') + ' (offline)', { icon: '📴' });
+      return;
+    }
+    const invoice = invoiceOrTimeout;
 
     if (invoice) {
       setCurrentInvoice(invoice);
@@ -210,6 +247,8 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   };
 
   const isOfflineInvoice = currentInvoice?.id?.startsWith('local_');
+  // Items and finalize stay on the device (queue) for an offline invoice or one whose server calls stopped answering.
+  const workLocal = !!isOfflineInvoice || detached;
 
   const handleAddItem = async (item: {
     product_name: string;
@@ -248,8 +287,10 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
 
     let resolvedProductId = item.product_id;
 
+    let goLocal = workLocal;
     // If not linked to an existing product, resolve or pre-create in products catalog
-    if (!resolvedProductId && !isOfflineInvoice) {
+    if (!resolvedProductId && !goLocal) {
+      const resolveProduct = async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
@@ -308,10 +349,17 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
       } catch (err) {
         console.warn('Could not pre-create product catalog item:', err);
       }
+      };
+      if ((await raceNetwork(resolveProduct(), 8000)) === NETWORK_TIMED_OUT) {
+        // The server stopped answering: keep this invoice on the device from now on (finalized through the queue).
+        resolvedProductId = item.product_id;
+        goLocal = true;
+        setDetached(true);
+      }
     }
 
     // If offline invoice, store items locally
-    if (isOfflineInvoice) {
+    if (goLocal) {
       const localItem: PurchaseInvoiceItem = {
         id: `local_item_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
         invoice_id: currentInvoice.id,
@@ -343,7 +391,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     }
 
     setLoading(true);
-    const newItem = await addPurchaseInvoiceItemCloud({
+    const newItemOrTimeout = await raceNetwork(addPurchaseInvoiceItemCloud({
       invoice_id: currentInvoice.id,
       product_name: item.product_name,
       barcode: item.barcode,
@@ -353,8 +401,24 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
       sale_price: item.sale_price,
       product_id: resolvedProductId,
       serials: item.serials,
-    });
+    }), 8000);
     setLoading(false);
+
+    if (newItemOrTimeout === NETWORK_TIMED_OUT) {
+      // Keep the item on the device and continue offline; the queue rebuilds the server's items from this list.
+      setDetached(true);
+      const localItem: PurchaseInvoiceItem = {
+        id: `local_item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        invoice_id: currentInvoice.id, product_name: item.product_name, barcode: item.barcode, category: item.category,
+        quantity: item.quantity, cost_price: item.cost_price, sale_price: item.sale_price,
+        total_cost: item.quantity * item.cost_price, created_at: new Date().toISOString(),
+        product_id: resolvedProductId, serials: item.serials,
+      };
+      setInvoiceItems(prev => [...prev, localItem]);
+      toast.success(t('purchaseInvoice.itemAdded') + ' (offline)', { icon: '📴' });
+      return;
+    }
+    const newItem = newItemOrTimeout;
 
     if (newItem) {
       setInvoiceItems(prev => [...prev, newItem]);
@@ -370,7 +434,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     if (!currentInvoice) return;
 
     // If offline, just remove locally
-    if (isOfflineInvoice || itemId.startsWith('local_item_')) {
+    if (workLocal || itemId.startsWith('local_item_')) {
       setInvoiceItems(prev => {
         const filtered = prev.filter(i => i.id !== itemId);
         setCurrentInvoice(inv => {
@@ -452,13 +516,14 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     };
 
     // If offline or local invoice, queue the entire invoice for later sync
-    const hasInternetForFinalize = isOfflineInvoice ? false : await checkRealInternetAccess(2500);
-    if (isOfflineInvoice || !hasInternetForFinalize) {
+    const hasInternetForFinalize = workLocal ? false : await checkRealInternetAccess(2500);
+    if (workLocal || !hasInternetForFinalize) {
       addToQueue('purchase_invoice', {
         invoiceNumber: currentInvoice.invoice_number,
         supplierName: currentInvoice.supplier_name,
         supplierCompany: currentInvoice.supplier_company || undefined,
         supplierId: currentInvoice.supplier_id || undefined,
+        createSupplierByName: supplierByName || undefined,
         amountPaid: paymentMethod === 'cash' ? totalCost : 0,
         paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
         paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
@@ -491,96 +556,106 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
       return;
     }
 
-    try {
-      // سجّل بيانات السداد على الفاتورة قبل الاعتماد (يُنشئ الخادم قيد المورد وحركة الصندوق ذرّياً)
-      const payingCash = paymentMethod === 'cash' && totalCost > 0;
-      if (payingCash && !(payRate > 0)) {
-        setLoading(false);
-        toast.error('لا يوجد سعر صرف لعملة الدفع المختارة');
-        return;
-      }
-      if (payingCash && paidFrom === 'drawer' && !getCashDrawerId()) {
-        setLoading(false);
-        toast.error('لا توجد وردية مفتوحة للدفع من الصندوق، اختر «مصدر خارجي» أو افتح وردية');
-        return;
-      }
-      const { error: payErr } = await supabase
-        .from('purchase_invoices')
-        .update({
-          amount_paid: payingCash ? totalCost : 0,
-          paid_from: payingCash ? paidFrom : null,
-          paid_shift_id: payingCash && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : null,
-          payment_method: paymentMethod,
-          paid_currency: payingCash ? payCurrency : null,
-          paid_currency_amount: payingCash ? roundForCurrency(round8(totalCost * payRate), payCurrency) : null,
-          paid_rate: payingCash ? payRate : null,
-        } as never)
-        .eq('id', currentInvoice.id);
-      if (payErr) throw payErr;
-
-      // Save image URL if present
-      if (invoiceImageUrl) {
-        await supabase
+    // Weak network: the online finalize may stop answering. After 15 s the dialog closes and the call keeps running in
+    // the background (single flight: never a second finalize); a network failure there still queues the invoice.
+    const finalizeOnline = async () => {
+      try {
+        // سجّل بيانات السداد على الفاتورة قبل الاعتماد (يُنشئ الخادم قيد المورد وحركة الصندوق ذرّياً)
+        const payingCash = paymentMethod === 'cash' && totalCost > 0;
+        if (payingCash && !(payRate > 0)) {
+          setLoading(false);
+          toast.error('لا يوجد سعر صرف لعملة الدفع المختارة');
+          return;
+        }
+        if (payingCash && paidFrom === 'drawer' && !getCashDrawerId()) {
+          setLoading(false);
+          toast.error('لا توجد وردية مفتوحة للدفع من الصندوق، اختر «مصدر خارجي» أو افتح وردية');
+          return;
+        }
+        const { error: payErr } = await supabase
           .from('purchase_invoices')
-          .update({ image_url: invoiceImageUrl })
+          .update({
+            amount_paid: payingCash ? totalCost : 0,
+            paid_from: payingCash ? paidFrom : null,
+            paid_shift_id: payingCash && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : null,
+            payment_method: paymentMethod,
+            paid_currency: payingCash ? payCurrency : null,
+            paid_currency_amount: payingCash ? roundForCurrency(round8(totalCost * payRate), payCurrency) : null,
+            paid_rate: payingCash ? payRate : null,
+          } as never)
           .eq('id', currentInvoice.id);
-      }
+        if (payErr) throw payErr;
 
-      const success = await finalizePurchaseInvoiceCloud(currentInvoice.id);
-      setLoading(false);
+        // Save image URL if present
+        if (invoiceImageUrl) {
+          await supabase
+            .from('purchase_invoices')
+            .update({ image_url: invoiceImageUrl })
+            .eq('id', currentInvoice.id);
+        }
 
-      if (success) {
+        const success = await finalizePurchaseInvoiceCloud(currentInvoice.id);
+        setLoading(false);
+
+        if (success) {
+          deductFromCapital();
+          await recordShiftCashWithdrawal();
+          toast.success(t('purchaseInvoice.finalized'));
+          emitEvent(EVENTS.PURCHASES_UPDATED);
+          emitEvent(EVENTS.PRODUCTS_UPDATED);
+          onSuccess?.();
+          onOpenChange(false);
+        } else {
+          toast.error(t('common.error'));
+        }
+      } catch (error) {
+        setLoading(false);
+        const message = extractErrorMessage(error);
+        if (!isNetworkSyncError(message)) {
+          console.error('Finalize error:', message);
+          toast.error(message || t('common.error'));
+          return;
+        }
+        console.warn('Finalize failed on network, queueing');
+        addToQueue('purchase_invoice', {
+          invoiceNumber: currentInvoice.invoice_number,
+          supplierName: currentInvoice.supplier_name,
+          supplierCompany: currentInvoice.supplier_company || undefined,
+          supplierId: currentInvoice.supplier_id || undefined,
+          createSupplierByName: supplierByName || undefined,
+          amountPaid: paymentMethod === 'cash' ? totalCost : 0,
+          paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
+          paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
+          paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
+          paidCurrencyAmount: paymentMethod === 'cash' ? roundForCurrency(round8(totalCost * payRate), payCurrency) : undefined,
+          paidRate: paymentMethod === 'cash' ? payRate : undefined,
+          invoiceDate: currentInvoice.invoice_date,
+          notes: currentInvoice.notes || undefined,
+          imageUrl: invoiceImageUrl || undefined,
+          items: invoiceItems.map(item => ({
+            product_name: item.product_name,
+            barcode: item.barcode,
+            category: item.category,
+            quantity: item.quantity,
+            cost_price: item.cost_price,
+            sale_price: item.sale_price,
+            product_id: item.product_id,
+            serials: item.serials || undefined,
+          })),
+          existingInvoiceId: currentInvoice.id,
+        });
         deductFromCapital();
         await recordShiftCashWithdrawal();
-        toast.success(t('purchaseInvoice.finalized'));
+        toast.success(t('purchaseInvoice.finalized') + ' (queued)', { icon: '📴' });
         emitEvent(EVENTS.PURCHASES_UPDATED);
         emitEvent(EVENTS.PRODUCTS_UPDATED);
         onSuccess?.();
         onOpenChange(false);
-      } else {
-        toast.error(t('common.error'));
       }
-    } catch (error) {
+    };
+    if ((await raceNetwork(finalizeOnline(), 15000)) === NETWORK_TIMED_OUT) {
       setLoading(false);
-      const message = extractErrorMessage(error);
-      if (!isNetworkSyncError(message)) {
-        console.error('Finalize error:', message);
-        toast.error(message || t('common.error'));
-        return;
-      }
-      console.warn('Finalize failed on network, queueing');
-      addToQueue('purchase_invoice', {
-        invoiceNumber: currentInvoice.invoice_number,
-        supplierName: currentInvoice.supplier_name,
-        supplierCompany: currentInvoice.supplier_company || undefined,
-        supplierId: currentInvoice.supplier_id || undefined,
-        amountPaid: paymentMethod === 'cash' ? totalCost : 0,
-        paidFrom: paymentMethod === 'cash' ? paidFrom : undefined,
-        paidShiftId: paymentMethod === 'cash' && paidFrom === 'drawer' ? (getCashDrawerId() ?? undefined) : undefined,
-        paidCurrency: paymentMethod === 'cash' ? payCurrency : undefined,
-        paidCurrencyAmount: paymentMethod === 'cash' ? roundForCurrency(round8(totalCost * payRate), payCurrency) : undefined,
-        paidRate: paymentMethod === 'cash' ? payRate : undefined,
-        invoiceDate: currentInvoice.invoice_date,
-        notes: currentInvoice.notes || undefined,
-        imageUrl: invoiceImageUrl || undefined,
-        items: invoiceItems.map(item => ({
-          product_name: item.product_name,
-          barcode: item.barcode,
-          category: item.category,
-          quantity: item.quantity,
-          cost_price: item.cost_price,
-          sale_price: item.sale_price,
-          product_id: item.product_id,
-          serials: item.serials || undefined,
-        })),
-        existingInvoiceId: currentInvoice.id,
-      });
-      deductFromCapital();
-      await recordShiftCashWithdrawal();
-      toast.success(t('purchaseInvoice.finalized') + ' (queued)', { icon: '📴' });
-      emitEvent(EVENTS.PURCHASES_UPDATED);
-      emitEvent(EVENTS.PRODUCTS_UPDATED);
-      onSuccess?.();
+      toast.info('الخادم بطيء: يُكمل اعتماد الفاتورة في الخلفية وتظهر في المشتريات عند انتهائه');
       onOpenChange(false);
     }
   };

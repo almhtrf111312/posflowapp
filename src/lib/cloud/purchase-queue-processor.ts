@@ -58,6 +58,8 @@ interface PurchaseInvoiceData {
   }>;
   /** The invoice already exists in the cloud (created online as a draft): finalize it instead of creating a new one. */
   existingInvoiceId?: string;
+  /** The supplier was added without a connection: find or create it by name first (create_supplier_atomic is idempotent by name). */
+  createSupplierByName?: boolean;
 }
 
 export async function processQuickPurchaseFromQueue(data: QuickPurchaseData): Promise<boolean> {
@@ -100,6 +102,14 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
 
   // استخدام owner_id لضمان عزل الصلاحيات
   const ownerId = await getOwnerIdForInsert() || user.id;
+
+  if (!data.supplierId && data.createSupplierByName && data.supplierName?.trim()) {
+    const { data: sid, error: supErr } = await supabase.rpc('create_supplier_atomic', {
+      _name: data.supplierName.trim(), _company: data.supplierCompany?.trim() || null, _phone: null, _notes: null,
+    });
+    if (supErr || !sid) throw new Error(`تعذر إنشاء المورد: ${extractErrorMessage(supErr)}`);
+    data = { ...data, supplierId: String(sid) };
+  }
 
   // Stable invoice id: the existing cloud invoice when there is one, otherwise the queue operation id.
   // Either way a retry never creates a second invoice, and the queued items are the source of truth.

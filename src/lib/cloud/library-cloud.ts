@@ -2,6 +2,30 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 const sb = supabase;
 import { getCurrentUserId } from '../supabase-store';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
+import { addToQueue, getPendingOperations } from '../sync-queue';
+
+// ---- Offline / weak network (owner 2026-12-06): the last members list is kept on the device, and members added without
+// a connection wait in the queue ('library_member_create', client id, replay upserts by id).
+const MEMBERS_CACHE_KEY = 'posflow_library_members_cache_v1';
+const readMembersCache = (): LibraryMember[] => {
+  try { const r = localStorage.getItem(MEMBERS_CACHE_KEY); return r ? (JSON.parse(r) as LibraryMember[]) : []; } catch { return []; }
+};
+const writeMembersCache = (list: LibraryMember[]) => { try { localStorage.setItem(MEMBERS_CACHE_KEY, JSON.stringify(list)); } catch { /* ignore */ } };
+function withPendingMembers(list: LibraryMember[]): LibraryMember[] {
+  try {
+    const ids = new Set(list.map(m => m.id));
+    const extra: LibraryMember[] = [];
+    for (const op of getPendingOperations()) {
+      if (op.type !== 'library_member_create' || !op.data?.id || ids.has(String(op.data.id))) continue;
+      ids.add(String(op.data.id));
+      const d = op.data as Record<string, string | null>;
+      extra.push({ id: String(d.id), name: String(d.name || ''), phone: d.phone || '', email: d.email || '', registrationDate: '',
+        membershipStatus: (d.membership_status as LibraryMember['membershipStatus']) || 'active', lateFees: 0, notes: d.notes || '', createdAt: op.timestamp });
+    }
+    return extra.length ? [...extra, ...list] : list;
+  } catch { return list; }
+}
 
 export interface LibraryMember {
   id: string;
@@ -38,16 +62,19 @@ export interface BookLoan {
 export const loadMembersCloud = async (): Promise<LibraryMember[]> => {
   const userId = getCurrentUserId();
   if (!userId) return [];
+  if (isLocalDataMode()) return withPendingMembers(readMembersCache());
 
-  const { data, error } = await sb
+  const res = await raceNetwork(sb
     .from('library_members')
     .select('*')
     .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false }), 6000);
+  if (res === NETWORK_TIMED_OUT) return withPendingMembers(readMembersCache());
+  const { data, error } = res;
 
   if (error) {
     console.error('Failed to load members:', error);
-    return [];
+    return withPendingMembers(readMembersCache());
   }
 
   type MemberRow = {
@@ -61,7 +88,7 @@ export const loadMembersCloud = async (): Promise<LibraryMember[]> => {
     notes?: string | null;
     created_at: string;
   };
-  return ((data as MemberRow[]) || []).map(m => ({
+  const list: LibraryMember[] = ((data as MemberRow[]) || []).map(m => ({
     id: m.id,
     name: m.name,
     phone: m.phone || '',
@@ -72,25 +99,38 @@ export const loadMembersCloud = async (): Promise<LibraryMember[]> => {
     notes: m.notes || '',
     createdAt: m.created_at,
   }));
-
+  writeMembersCache(list);
+  return withPendingMembers(list);
 };
 
 export const addMemberCloud = async (member: Partial<LibraryMember>): Promise<LibraryMember | null> => {
   const userId = getCurrentUserId();
   if (!userId) return null;
 
-  const { data, error } = await sb
+  // Client id: the online insert and the queued replay use the same id, so a late insert never makes two members.
+  const row = {
+    id: crypto.randomUUID(),
+    user_id: userId,
+    name: member.name || '',
+    phone: member.phone || null,
+    email: member.email || null,
+    membership_status: member.membershipStatus || 'active',
+    notes: member.notes || null,
+  };
+  const saveOnDevice = (): LibraryMember => {
+    addToQueue('library_member_create', row as unknown as Record<string, unknown>, 10);
+    return { id: row.id, name: row.name, phone: row.phone || '', email: row.email || '', registrationDate: '',
+      membershipStatus: row.membership_status as LibraryMember['membershipStatus'], lateFees: 0, notes: row.notes || '', createdAt: new Date().toISOString() };
+  };
+  if (isLocalDataMode()) return saveOnDevice();
+
+  const res = await raceNetwork(sb
     .from('library_members')
-    .insert({
-      user_id: userId,
-      name: member.name,
-      phone: member.phone || null,
-      email: member.email || null,
-      membership_status: member.membershipStatus || 'active',
-      notes: member.notes || null,
-    })
+    .insert(row as never)
     .select()
-    .single();
+    .single(), 8000);
+  if (res === NETWORK_TIMED_OUT) return saveOnDevice();
+  const { data, error } = res;
 
   if (error) {
     console.error('Failed to add member:', error);

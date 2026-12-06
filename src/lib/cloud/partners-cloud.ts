@@ -1,4 +1,4 @@
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { assertCurrencyUsable } from '../money-engine';
 import { capitalOriginalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '../partner-fx';
 import { round8 } from '../utils';
@@ -12,7 +12,8 @@ import {
   isCashierUser
 } from '../supabase-store';
 import { emitEvent, EVENTS } from '../events';
-import { addToQueueIfNotExists } from '../sync-queue';
+import { addToQueueIfNotExists, addToQueue, getPendingOperations } from '../sync-queue';
+import { toast } from '@/lib/sonner-bridge';
 import { supabase } from '@/integrations/supabase/client';
 const sb = supabase;
 
@@ -224,7 +225,7 @@ const refreshPartnersInBackground = async () => {
 };
 
 // Load partners — local-first
-export const loadPartnersCloud = async (): Promise<Partner[]> => {
+const loadPartnersCloudBase = async (): Promise<Partner[]> => {
   if (await isCashierUser()) return [];
   const userId = getCurrentUserId();
   if (!userId) {
@@ -264,16 +265,67 @@ export const loadPartnersCloud = async (): Promise<Partner[]> => {
  */
 export const refreshPartnersFromCloud = async (): Promise<Partner[]> => {
   if (await isCashierUser()) return [];
-  if (isLocalDataMode()) return loadPartnersLocally() || [];
-  const cloudPartners = await fetchFromSupabase<CloudPartner>('partners', {
+  if (isLocalDataMode()) return withPendingPartners(loadPartnersLocally() || []);
+  // Weak network: give up after 6 s (the caller keeps showing its current data, as on any failure).
+  const cloudPartners = await raceNetwork(fetchFromSupabase<CloudPartner>('partners', {
     column: 'created_at',
     ascending: true,
-  });
+  }), 6000);
+  if (cloudPartners === NETWORK_TIMED_OUT) throw new Error('الخادم لا يستجيب');
   partnersCache = cloudPartners.map(toPartner);
   cacheTimestamp = Date.now();
   savePartnersLocally(partnersCache);
-  return partnersCache;
+  return withPendingPartners(partnersCache);
 };
+
+// ---- Partners added without a connection (owner 2026-12-06) ----
+// Queued as 'partner_create' with a client id (replay upserts by id). They show in the list until the server has them.
+function withPendingPartners(list: Partner[]): Partner[] {
+  try {
+    const ids = new Set(list.map(p => p.id));
+    const extra: Partner[] = [];
+    for (const op of getPendingOperations()) {
+      if (op.type !== 'partner_create' || !op.data?.id || ids.has(String(op.data.id))) continue;
+      ids.add(String(op.data.id));
+      extra.push(toPartner({ ...(op.data as unknown as CloudPartner), created_at: op.timestamp, updated_at: op.timestamp }));
+    }
+    return extra.length ? [...list, ...extra] : list;
+  } catch { return list; }
+}
+
+export const loadPartnersCloud = async (): Promise<Partner[]> => withPendingPartners(await loadPartnersCloudBase());
+
+type ShareCandidate = Pick<Partner, 'accessAll' | 'sharePercentage' | 'expenseSharePercentage' | 'categoryShares'>;
+/**
+ * The server's share rules (validate_partner_shares, D-07/D-09) repeated on the device for a partner added offline, so a
+ * queued partner is not refused later: whole percentages; general partners' shares <= 100; expense shares <= 100 within
+ * the general pool and within the category pool; each category's partners <= 100. Returns the refusal, or null.
+ */
+export function checkPartnerSharesLocally(existing: ShareCandidate[], p: ShareCandidate): string | null {
+  const whole = (n: unknown) => Number.isInteger(Number(n || 0));
+  if (!whole(p.sharePercentage) || !whole(p.expenseSharePercentage) || (p.categoryShares || []).some(c => !whole(c.percentage))) {
+    return 'نسب الشركاء يجب أن تكون أعداداً صحيحة بدون فواصل';
+  }
+  if (Number(p.expenseSharePercentage || 0) < 0) return 'نسبة مشاركة المصاريف للشريك لا يمكن أن تكون سالبة';
+  const pool = existing.filter(e => !!e.accessAll === !!p.accessAll);
+  const expTotal = pool.reduce((s, e) => s + Number(e.expenseSharePercentage || 0), 0) + Number(p.expenseSharePercentage || 0);
+  if (expTotal > 100) return p.accessAll ? `إجمالي مصاريف الشركاء العامين يتجاوز 100% (الإجمالي: ${expTotal}%)` : `إجمالي مصاريف شركاء الصنف يتجاوز 100% (الإجمالي: ${expTotal}%)`;
+  if (p.accessAll) {
+    if (Number(p.sharePercentage || 0) < 0) return 'نسبة الشريك لا يمكن أن تكون سالبة';
+    const total = pool.reduce((s, e) => s + Number(e.sharePercentage || 0), 0) + Number(p.sharePercentage || 0);
+    if (total > 100) return `إجمالي نسب الشركاء العامين يتجاوز 100% (الإجمالي: ${total}%)`;
+    return null;
+  }
+  const enabled = (list: CategoryShare[] = []) => list.filter(c => c.enabled && String(c.categoryName || '').trim() && Number(c.percentage || 0) > 0);
+  if ((p.categoryShares || []).some(c => c.enabled && Number(c.percentage || 0) < 0)) return 'نسبة الشريك في الفئة لا يمكن أن تكون سالبة';
+  const mine = new Map<string, number>();
+  for (const c of enabled(p.categoryShares)) mine.set(c.categoryName.trim(), (mine.get(c.categoryName.trim()) || 0) + Number(c.percentage));
+  for (const [cat, pct] of mine) {
+    const other = pool.reduce((s, e) => s + enabled(e.categoryShares).filter(c => c.categoryName.trim() === cat).reduce((a, c) => a + Number(c.percentage), 0), 0);
+    if (other + pct > 100) return `إجمالي نسب الشركاء للفئة "${cat}" يتجاوز 100% (الإجمالي: ${other + pct}%)`;
+  }
+  return null;
+}
 
 export const invalidatePartnersCache = () => {
   partnersCache = null;
@@ -303,7 +355,9 @@ export const addPartnerCloud = async (
   if (!cleanName) return null;
 
   // 🔒 التحقق السحابي لمنع تكرار اسم الشريك
-  const existingPartners = await loadPartnersCloud();
+  // Weak network: the device list (with partners still in the queue) answers; the cloud list is awaited at most 3 s.
+  const listed = await raceNetwork(loadPartnersCloud(), 3000);
+  const existingPartners = listed === NETWORK_TIMED_OUT ? withPendingPartners(loadPartnersLocally() || partnersCache || []) : listed;
   const isDuplicate = existingPartners.some(
     p => p.name.trim().toLowerCase() === cleanName.toLowerCase()
   );
@@ -312,7 +366,10 @@ export const addPartnerCloud = async (
     return null;
   }
 
-  const inserted = await insertToSupabase<CloudPartner>('partners', {
+  // One client id for the online insert and the queued replay: a late insert and its replay never make two partners.
+  const id = crypto.randomUUID();
+  const row = {
+    id,
     name: partnerData.name,
     phone: partnerData.phone || null,
     email: partnerData.email || null,
@@ -333,8 +390,32 @@ export const addPartnerCloud = async (
     capital_history: [],
     withdrawal_history: [],
     joined_date: partnerData.joinedDate || new Date().toISOString().split('T')[0],
-  });
-  
+  };
+
+  // Offline / server not answering: only a partner WITHOUT starting capital (capital deposits are online-only, F-23),
+  // and only when the share rules pass on the device (the server repeats them on replay).
+  const saveOnDevice = (): Partner | null => {
+    if (Number(row.initial_capital) > 0 || Number(row.current_capital) > 0) {
+      toast.error('إضافة شريك برأس مال تحتاج اتصالاً بالإنترنت');
+      return null;
+    }
+    const refusal = checkPartnerSharesLocally(existingPartners, partnerData);
+    if (refusal) { toast.error(refusal); return null; }
+    addToQueue('partner_create', row as unknown as Record<string, unknown>, 10);
+    const nowIso = new Date().toISOString();
+    const partner = toPartner({ ...(row as unknown as CloudPartner), user_id: '', created_at: nowIso, updated_at: nowIso });
+    partnersCache = [...(loadPartnersLocally() || partnersCache || []).filter(x => x.id !== id), partner];
+    cacheTimestamp = Date.now();
+    savePartnersLocally(partnersCache);
+    emitEvent(EVENTS.PARTNERS_UPDATED, null);
+    return partner;
+  };
+  if (isLocalDataMode()) return saveOnDevice();
+
+  const insertedOrTimeout = await raceNetwork(insertToSupabase<CloudPartner>('partners', row), 8000);
+  if (insertedOrTimeout === NETWORK_TIMED_OUT) return saveOnDevice();
+  const inserted = insertedOrTimeout;
+
   if (inserted) {
     invalidatePartnersCache();
     emitEvent(EVENTS.PARTNERS_UPDATED, null);

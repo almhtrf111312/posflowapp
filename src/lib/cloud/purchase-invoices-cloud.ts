@@ -56,6 +56,8 @@ import { isGuestDemoMode } from '@/lib/demo-data';
  }
  
  export interface CreatePurchaseInvoiceInput {
+   /** Optional client id (weak network: the queue reuses it so no second invoice is created). */
+   id?: string;
    invoice_number: string;
    supplier_name: string;
    supplier_company?: string;

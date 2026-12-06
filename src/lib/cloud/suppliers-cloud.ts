@@ -1,6 +1,8 @@
 import { supabase } from '@/integrations/supabase/client';
 import { assertCurrencyUsable } from '../money-engine';
 import { emitEvent, EVENTS } from '@/lib/events';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
+import { addToQueue, getPendingOperations } from '@/lib/sync-queue';
 
 export interface SupplierBalance {
   id: string;
@@ -22,28 +24,72 @@ export interface SupplierLedgerRow {
 
 export type SupplierMoneySource = 'drawer' | 'external';
 
+// ---- Offline / weak network (owner 2026-12-06): the last list is kept on the device and suppliers added without a
+// connection wait in the queue ('supplier_create'); they show with this id prefix until the server creates them.
+export const PENDING_SUPPLIER_PREFIX = 'pending-supplier:';
+export const isPendingSupplierId = (id?: string | null) => !!id && id.startsWith(PENDING_SUPPLIER_PREFIX);
+const SUPPLIERS_CACHE_KEY = 'posflow_suppliers_cache_v1';
+const SUPPLIERS_TIMEOUT_MS = 5000;
+const readSuppliersCache = (): SupplierBalance[] => {
+  try { const r = localStorage.getItem(SUPPLIERS_CACHE_KEY); return r ? (JSON.parse(r) as SupplierBalance[]) : []; } catch { return []; }
+};
+const writeSuppliersCache = (list: SupplierBalance[]) => { try { localStorage.setItem(SUPPLIERS_CACHE_KEY, JSON.stringify(list)); } catch { /* ignore */ } };
+function withPendingSuppliers(list: SupplierBalance[]): SupplierBalance[] {
+  const names = new Set(list.map(s => s.name.trim().toLowerCase()));
+  const pending: SupplierBalance[] = [];
+  try {
+    for (const op of getPendingOperations()) {
+      if (op.type !== 'supplier_create') continue;
+      const name = String(op.data?.name || '').trim();
+      if (!name || names.has(name.toLowerCase())) continue;
+      names.add(name.toLowerCase());
+      pending.push({ id: PENDING_SUPPLIER_PREFIX + op.id, name, company: (op.data?.company as string) || null, phone: (op.data?.phone as string) || null, balance_due: 0 });
+    }
+  } catch { /* ignore */ }
+  return [...list, ...pending];
+}
+
 export async function loadSuppliersCloud(): Promise<SupplierBalance[]> {
-  const { data, error } = await supabase.from('supplier_balances').select('*').order('name');
+  if (isLocalDataMode()) return withPendingSuppliers(readSuppliersCache());
+  const res = await raceNetwork(supabase.from('supplier_balances').select('*').order('name'), SUPPLIERS_TIMEOUT_MS);
+  if (res === NETWORK_TIMED_OUT) return withPendingSuppliers(readSuppliersCache());
+  const { data, error } = res;
   if (error) {
     console.error('loadSuppliersCloud', error);
-    return [];
+    return withPendingSuppliers(readSuppliersCache());
   }
-  return (data || []).map((r) => ({
+  const list: SupplierBalance[] = (data || []).map((r) => ({
     id: (r as { supplier_id?: string }).supplier_id ?? r.id,
     name: r.name,
     company: r.company,
     phone: r.phone,
     balance_due: Number(r.balance_due) || 0,
   }));
+  writeSuppliersCache(list);
+  return withPendingSuppliers(list);
 }
 
+/**
+ * Creates a supplier (create_supplier_atomic, idempotent by name). Without a connection, or when the server does not
+ * answer in 6 s, it is queued ('supplier_create') and a pending id is returned; the replay finds or creates it by name,
+ * so a late online call and its replay never make two suppliers.
+ */
 export async function createSupplierCloud(input: { name: string; company?: string; phone?: string; notes?: string }): Promise<string> {
-  const { data, error } = await supabase.rpc('create_supplier_atomic', {
+  const args = {
     _name: input.name.trim(),
     _company: input.company?.trim() || null,
     _phone: input.phone?.trim() || null,
     _notes: input.notes?.trim() || null,
-  });
+  };
+  const queue = () => {
+    const opId = addToQueue('supplier_create', { name: args._name, company: args._company, phone: args._phone, notes: args._notes }, 10).id;
+    emitEvent(EVENTS.PURCHASES_UPDATED);
+    return PENDING_SUPPLIER_PREFIX + opId;
+  };
+  if (isLocalDataMode()) return queue();
+  const res = await raceNetwork(supabase.rpc('create_supplier_atomic', args), 6000);
+  if (res === NETWORK_TIMED_OUT) return queue();
+  const { data, error } = res;
   if (error) throw error;
   emitEvent(EVENTS.PURCHASES_UPDATED);
   return data as string;

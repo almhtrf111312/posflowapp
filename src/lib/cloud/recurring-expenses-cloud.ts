@@ -1,4 +1,4 @@
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 // Cloud Recurring Expenses Store - Supabase-backed recurring expenses management
 import { 
   fetchFromSupabase, 
@@ -315,9 +315,14 @@ export const addRecurringExpenseCloud = async (data: {
     return newExpense;
   }
 
-  // 3. Cloud insert
+  // 3. Cloud insert (weak network: at most 6 s, then the queue; the replay upserts by this id, so never twice)
   try {
-    const { error } = await sb.from('recurring_expenses').insert(payload);
+    const res = await raceNetwork(sb.from('recurring_expenses').insert(payload), 6000);
+    if (res === NETWORK_TIMED_OUT) {
+      addToQueue('recurring_expense_create', payload, 10);
+      return newExpense;
+    }
+    const { error } = res;
     if (error) {
       console.warn('[addRecurringExpenseCloud] Supabase insert failed, queueing offline:', error);
       addToQueue('recurring_expense_create', payload, 10);

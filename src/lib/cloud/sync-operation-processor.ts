@@ -333,6 +333,33 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       if (!data.id) throw new Error('Missing maintenance service id');
       return assertSuccess(sb.from('maintenance_services').delete().eq('id', String(data.id)));
     }
+    case 'supplier_create': {
+      // create_supplier_atomic returns the existing supplier when the name is already there: a replay never duplicates.
+      if (!String(data.name || '').trim()) throw new Error('Missing supplier name');
+      const { error } = await (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>)(
+        'create_supplier_atomic', { _name: String(data.name).trim(), _company: data.company || null, _phone: data.phone || null, _notes: data.notes || null });
+      if (error) throw new Error(error.message || 'فشل إنشاء المورد');
+      return true;
+    }
+    case 'library_member_create': {
+      if (!data.id) throw new Error('Missing member id');
+      const ownerId = await getOwnerIdForInsert();
+      if (!ownerId) throw new Error('No owner id');
+      const row = { id: data.id, user_id: data.user_id || ownerId, name: data.name, phone: data.phone ?? null, email: data.email ?? null,
+        membership_status: data.membership_status || 'active', notes: data.notes ?? null };
+      return assertSuccess(sb.from('library_members').upsert(row as never, { onConflict: 'id', ignoreDuplicates: true }));
+    }
+    case 'partner_create': {
+      if (!data.id) throw new Error('Missing partner id');
+      if (Number(data.initial_capital) > 0 || Number(data.current_capital) > 0) {
+        // F-23: capital deposits are online-only. Never replay one.
+        throw new Error('شريك برأس مال لا يُضاف دون اتصال (F-23)');
+      }
+      const ownerId = await getOwnerIdForInsert();
+      if (!ownerId) throw new Error('No owner id');
+      const cleanData = filterTablePayload('partners', data);
+      return assertSuccess(sb.from('partners').upsert(asInsert<'partners'>({ ...cleanData, user_id: ownerId }), { onConflict: 'id', ignoreDuplicates: true }));
+    }
     default:
       throw new Error(`Unsupported sync operation: ${operation.type}`);
   }

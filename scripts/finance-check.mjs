@@ -40,6 +40,7 @@ const REGISTERED = [
   { file: 'live-update-logic.test.ts', kind: 'production', covers: 'Live Update flow on the real module: throttle/jitter, offline, no-session, channels, bad signature, staged bundle, apply-now, post-rollback, periodic/login checks; rollback-timeout config (W-8)' },
   { file: 'serials-weak-network.test.ts', kind: 'production', covers: 'POS sale buttons on a weak/fake network: the serial lookups they await are capped and fall back to the device cache (never block checkout, invariant 4)' },
   { file: 'weak-network-adds.test.ts', kind: 'production', covers: 'weak/fake network: online means the app server answers; adding a customer never freezes and queues with the same client id (invariant 4)' },
+  { file: 'offline-adds.test.ts', kind: 'production', covers: 'offline/weak network adds: supplier, partner (no capital, F-23; shares checked on device), library member, recurring expense queue with client ids; purchase replay creates an offline supplier by name; replays idempotent' },
   { file: 'comprehensive-accounting-audit.test.ts', kind: 'model', covers: 'accounting spec model (self-contained; see KD-02)' },
 ];
 // Not financial: allowed to exist outside the gate. Anything else unlisted fails the gate.

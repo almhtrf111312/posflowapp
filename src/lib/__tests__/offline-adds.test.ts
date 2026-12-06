@@ -1,0 +1,150 @@
+// Offline / weak network for the remaining "add" actions (owner 2026-12-06): supplier, partner, library member,
+// recurring expense, and their queue replay. Runs the REAL modules under a throw-away Vite SSR server; the server
+// either never answers ('hang') or answers at once ('ok').
+//  A. supplier: queued 'supplier_create' with a pending id, listed from the device; the replay calls create_supplier_atomic.
+//  B. partner: without starting capital it is queued 'partner_create' (client id); WITH capital it is refused offline
+//     (F-23: capital deposits are online-only), the replay refuses it too; share totals are checked on the device.
+//  C. library member: queued 'library_member_create' (client id), listed from the device; the replay upserts by id.
+//  D. recurring expense: a hung insert falls back to the queue once, with the same id.
+//  F. purchase invoice with a supplier added offline: the replay finds/creates the supplier by name first and links it.
+import { createServer } from 'vite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../../..');
+const STUBS = path.join(HERE, 'offline-adds/stubs.ts');
+let passed = 0, failed = 0;
+const ok = (n: string, c: boolean, extra = '') => { if (c) { passed++; console.log(`PASS ${n}`); } else { failed++; console.log(`FAIL ${n} ${extra}`); } };
+type Op = { id: string; type: string; data: Record<string, unknown> };
+type St = { __net: 'hang' | 'ok'; __server: { kind: string; table: string; payload: Record<string, unknown> }[]; __queue: Op[]; __toasts: string[] };
+
+async function run() {
+  const store = new Map<string, string>();
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); }, key: () => null, length: 0 };
+  const nav = { onLine: true, userAgent: 'node' };
+  Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true });
+  if (!g.window) g.window = globalThis;
+
+  const server = await createServer({
+    root: ROOT, configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    resolve: { alias: [
+      { find: /^\.\.\/(supabase-store|sync-queue|events|money-engine|utils|partner-fx|recurring-expenses-store)$/, replacement: STUBS },
+      { find: /^\.\/(cashbox-cloud|products-cloud|purchase-invoices-cloud)$/, replacement: STUBS },
+      { find: /^\.\.\/cashbox-store$/, replacement: STUBS },
+      { find: /^@\/lib\/(sync-queue|events|supabase-store|subscription-lock|sonner-bridge)$/, replacement: STUBS },
+      { find: '@/integrations/supabase/client', replacement: STUBS },
+      { find: '@', replacement: path.join(ROOT, 'src') },
+    ] },
+  });
+  const st = globalThis as unknown as St;
+  const reset = () => { st.__server.length = 0; st.__queue.length = 0; st.__toasts.length = 0; };
+  // The loaded modules are untyped (ssrLoadModule): a result is read as an item with an id, or a list of such items.
+  type Item = { id: string; name: string };
+  type Loaded = Item & { some: (f: (x: Item) => boolean) => boolean };
+  const timed = async (f: () => Promise<unknown>) => { const t = Date.now(); const v = (await f()) as Loaded; return { v, ms: Date.now() - t }; };
+  try {
+    // ---- A. supplier ----
+    const sup = await server.ssrLoadModule('/src/lib/cloud/suppliers-cloud.ts');
+    st.__net = 'ok';
+    ok('good server: supplier created online with the server id', (await sup.createSupplierCloud({ name: 'مورد متصل' })) === 'srv-supplier-1' && st.__queue.length === 0);
+    reset();
+    st.__net = 'hang';
+    const s1 = await timed(() => sup.createSupplierCloud({ name: '  مورد بطيء ', phone: '0999' }));
+    ok('hung server: add supplier returns within 6.5 s', s1.ms < 6500, `${s1.ms}ms`);
+    ok('hung server: returns a pending id, queued once as supplier_create', sup.isPendingSupplierId(s1.v) && st.__queue.length === 1 && st.__queue[0].type === 'supplier_create' && st.__queue[0].data.name === 'مورد بطيء');
+    const l1 = await timed(() => sup.loadSuppliersCloud());
+    ok('hung server: supplier list answers from the device (<= 5.5 s) and shows the pending supplier', l1.ms < 5500 && l1.v.some((s) => s.id === String(s1.v) && s.name === 'مورد بطيء'), `${l1.ms}ms`);
+    nav.onLine = false;
+    const s2 = await timed(() => sup.createSupplierCloud({ name: 'مورد بلا شبكة' }));
+    ok('no network: supplier queued at once (no waiting)', s2.ms < 200 && sup.isPendingSupplierId(s2.v) && st.__queue.length === 2);
+    nav.onLine = true;
+
+    // ---- B. partner ----
+    const par = await server.ssrLoadModule('/src/lib/cloud/partners-cloud.ts');
+    const base = { phone: '', email: '', accessAll: true, sharePercentage: 30, expenseSharePercentage: 30, categoryShares: [], initialCapital: 0, currentCapital: 0,
+      confirmedProfit: 0, pendingProfit: 0, currentBalance: 0, totalWithdrawn: 0, totalProfitEarned: 0, joinedDate: '2026-12-06' };
+    ok('share check: 60 + 50 general shares refused', !!par.checkPartnerSharesLocally([{ ...base, sharePercentage: 60, expenseSharePercentage: 0 }], { ...base, sharePercentage: 50, expenseSharePercentage: 0 }));
+    ok('share check: 60 + 40 general shares accepted', par.checkPartnerSharesLocally([{ ...base, sharePercentage: 60, expenseSharePercentage: 0 }], { ...base, sharePercentage: 40, expenseSharePercentage: 0 }) === null);
+    ok('share check: fractional share refused', !!par.checkPartnerSharesLocally([], { ...base, sharePercentage: 12.5 }));
+    const cat = (n: string, p: number) => ({ categoryName: n, percentage: p, enabled: true });
+    ok('share check: category over 100 refused, other category accepted',
+      !!par.checkPartnerSharesLocally([{ ...base, accessAll: false, expenseSharePercentage: 0, categoryShares: [cat('هواتف', 70)] }], { ...base, accessAll: false, expenseSharePercentage: 0, categoryShares: [cat('هواتف', 40)] })
+      && par.checkPartnerSharesLocally([{ ...base, accessAll: false, expenseSharePercentage: 0, categoryShares: [cat('هواتف', 70)] }], { ...base, accessAll: false, expenseSharePercentage: 0, categoryShares: [cat('اكسسوارات', 40)] }) === null);
+    reset();
+    st.__net = 'hang';
+    const p1 = await timed(() => par.addPartnerCloud({ ...base, name: 'شريك بطيء' }));
+    ok('hung server: add partner (no capital) returns within 11.5 s', p1.ms < 11500, `${p1.ms}ms`);
+    ok('hung server: partner queued once as partner_create with the returned client id',
+      !!p1.v && st.__queue.length === 1 && st.__queue[0].type === 'partner_create' && st.__queue[0].data.id === p1.v.id && /^[0-9a-f-]{36}$/i.test(String(p1.v.id)));
+    const withCap = await par.addPartnerCloud({ ...base, name: 'شريك برأس مال', initialCapital: 500, currentCapital: 500, sharePercentage: 10, expenseSharePercentage: 0 });
+    ok('hung server: partner WITH capital refused, nothing queued (F-23)', withCap === null && st.__queue.length === 1 && st.__toasts.some(m => m.includes('رأس مال')));
+    nav.onLine = false;
+    const over = await par.addPartnerCloud({ ...base, name: 'شريك زائد', sharePercentage: 80, expenseSharePercentage: 0 });
+    ok('no network: shares over 100 with the queued partner refused, nothing queued', over === null && st.__queue.length === 1);
+    const dup = await par.addPartnerCloud({ ...base, name: 'شريك بطيء', sharePercentage: 1, expenseSharePercentage: 0 });
+    ok('no network: same name as the queued partner refused', dup === null && st.__queue.length === 1);
+    const listed = await par.loadPartnersCloud();
+    ok('no network: queued partner is in the partners list', listed.filter((p: { id: string }) => p.id === p1.v.id).length === 1);
+    nav.onLine = true;
+
+    // ---- C. library member ----
+    const lib = await server.ssrLoadModule('/src/lib/cloud/library-cloud.ts');
+    reset();
+    st.__net = 'hang';
+    const m1 = await timed(() => lib.addMemberCloud({ name: 'عضو بطيء', phone: '0777' }));
+    ok('hung server: add member returns within 8.5 s, queued with the returned client id',
+      m1.ms < 8500 && !!m1.v && st.__queue.length === 1 && st.__queue[0].type === 'library_member_create' && st.__queue[0].data.id === m1.v.id, `${m1.ms}ms`);
+    const ml = await timed(() => lib.loadMembersCloud());
+    ok('hung server: members list answers from the device and shows the queued member', ml.ms < 6500 && ml.v.some((m) => m.id === m1.v.id), `${ml.ms}ms`);
+
+    // ---- D. recurring expense ----
+    const rec = await server.ssrLoadModule('/src/lib/cloud/recurring-expenses-cloud.ts');
+    reset();
+    st.__net = 'hang';
+    const r1 = await timed(() => rec.addRecurringExpenseCloud({ name: 'إيجار', type: 'rent', amount: 100, intervalDays: 30, startDate: '2026-12-06' }));
+    ok('hung server: recurring expense returns within 6.5 s, queued once with the same id',
+      r1.ms < 6500 && st.__queue.length === 1 && st.__queue[0].type === 'recurring_expense_create' && st.__queue[0].data.id === r1.v.id, `${r1.ms}ms`);
+
+    // ---- E. replay ----
+    const proc = await server.ssrLoadModule('/src/lib/cloud/sync-operation-processor.ts');
+    st.__net = 'ok';
+    reset();
+    await proc.processGenericQueuedOperation({ id: 'x1', type: 'supplier_create', data: { name: 'مورد بطيء', company: null, phone: '0999', notes: null }, timestamp: '', retries: 0, maxRetries: 10 });
+    ok('replay supplier_create -> create_supplier_atomic (idempotent by name)', st.__server.length === 1 && st.__server[0].kind === 'rpc' && st.__server[0].table === 'create_supplier_atomic' && st.__server[0].payload._name === 'مورد بطيء');
+    reset();
+    await proc.processGenericQueuedOperation({ id: 'x2', type: 'library_member_create', data: { id: 'm-1', name: 'عضو' }, timestamp: '', retries: 0, maxRetries: 10 });
+    ok('replay library_member_create -> upsert by client id', st.__server.length === 1 && st.__server[0].kind === 'upsert' && st.__server[0].table === 'library_members' && st.__server[0].payload.id === 'm-1');
+    reset();
+    await proc.processGenericQueuedOperation({ id: 'x3', type: 'partner_create', data: { id: 'p-1', name: 'شريك', initial_capital: 0, current_capital: 0 }, timestamp: '', retries: 0, maxRetries: 10 });
+    ok('replay partner_create (no capital) -> upsert by client id', st.__server.length === 1 && st.__server[0].kind === 'upsert' && st.__server[0].table === 'partners' && st.__server[0].payload.id === 'p-1');
+    reset();
+    let refused = false;
+    try { await proc.processGenericQueuedOperation({ id: 'x4', type: 'partner_create', data: { id: 'p-2', name: 'شريك', initial_capital: 100, current_capital: 100 }, timestamp: '', retries: 0, maxRetries: 10 }); } catch { refused = true; }
+    ok('replay partner_create WITH capital is refused and writes nothing (F-23)', refused && st.__server.length === 0);
+
+    // ---- F. purchase invoice replay with a supplier added offline ----
+    const pq = await server.ssrLoadModule('/src/lib/cloud/purchase-queue-processor.ts');
+    const inv = { invoiceNumber: 'PI-1', supplierName: ' مورد بطيء ', invoiceDate: '2026-12-06', amountPaid: 0,
+      items: [{ product_name: 'سلعة', quantity: 2, cost_price: 5 }] };
+    const opId = '11111111-2222-4333-8444-555555555555';
+    reset();
+    await pq.processPurchaseInvoiceFromQueue({ ...inv, createSupplierByName: true }, opId);
+    const rpc = st.__server.find(w => w.kind === 'rpc');
+    const ins = st.__server.find(w => w.kind === 'insert' && w.table === 'purchase_invoices');
+    ok('purchase replay: supplier created by name BEFORE the invoice', !!rpc && rpc.table === 'create_supplier_atomic' && rpc.payload._name === 'مورد بطيء' && st.__server.indexOf(rpc) < st.__server.indexOf(ins!));
+    ok('purchase replay: invoice linked to that supplier, stable id = queue op id, then finalized',
+      ins?.payload.supplier_id === 'srv-supplier-1' && ins?.payload.id === opId && st.__server.some(w => w.kind === 'finalize' && w.payload.id === opId));
+    reset();
+    await pq.processPurchaseInvoiceFromQueue({ ...inv, supplierId: 'known-1' }, opId);
+    ok('purchase replay: a known supplier is not created again', !st.__server.some(w => w.kind === 'rpc')
+      && st.__server.find(w => w.kind === 'insert' && w.table === 'purchase_invoices')?.payload.supplier_id === 'known-1');
+  } finally {
+    await server.close();
+  }
+  console.log(`offline-adds: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+run().catch(e => { console.error('FAIL', e); process.exit(1); });

@@ -11,7 +11,7 @@ import { extractErrorMessage } from '@/lib/sync-queue';
 import { formatMoney } from '@/lib/utils';
 import { getEnabledCurrencies, toUsd, round8 } from '@/lib/money-engine';
 import {
-  loadSuppliersCloud, createSupplierCloud, loadSupplierLedgerCloud, paySupplierCloud, refundFromSupplierCloud,
+  loadSuppliersCloud, createSupplierCloud, loadSupplierLedgerCloud, paySupplierCloud, refundFromSupplierCloud, isPendingSupplierId,
   SupplierBalance, SupplierLedgerRow, SupplierMoneySource,
 } from '@/lib/cloud/suppliers-cloud';
 
@@ -61,8 +61,8 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
     }
     setBusy(true);
     try {
-      await createSupplierCloud({ name, company: newCompany, phone: newPhone });
-      toast.success('تمت إضافة المورد');
+      const createdId = await createSupplierCloud({ name, company: newCompany, phone: newPhone });
+      toast.success(isPendingSupplierId(createdId) ? 'حُفظ المورد على الجهاز، يُرفع تلقائياً عند الاتصال' : 'تمت إضافة المورد');
       setAdding(false); setNewName(''); setNewCompany(''); setNewPhone('');
       await refresh();
     } catch (err) {
@@ -89,6 +89,7 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
 
   const submit = async () => {
     if (!selected || !mode) return;
+    if (isPendingSupplierId(selected.id)) { toast.error('المورد بانتظار المزامنة؛ الدفع والاسترداد بعد رفعه للخادم'); return; }
     const val = Number(amount);
     if (!(val > 0)) { toast.error('أدخل مبلغاً صحيحاً'); return; }
     const drawerId = getCashDrawerId();

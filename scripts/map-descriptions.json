@@ -312,6 +312,7 @@
   "src/lib/profit-engine.ts": "Single definition of sales, realized/pending profit and bad debt (pure).",
   "src/lib/profits-store.ts": "Local profit and operating-expense records.",
   "src/lib/recurring-expenses-store.ts": "Recurring expenses: intervals, state, paying due items.",
+  "src/lib/refund-marks.ts": "Detects an invoice already partially refunded (server note marker, offline note, local meta) and its remaining refund quantities.",
   "src/lib/refund-permission.ts": "Cashier refund permission lookup.",
   "src/lib/remote-updates.ts": "Remote release config and broadcasts (forced-update rules).",
   "src/lib/report-links.ts": "Report to filtered-invoices-page link builders.",

@@ -142,19 +142,13 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { useDeferWhileHidden } from '@/contexts/page-activity-context';
 import { getLocalDateString, DateQuickFilter, isInvoiceToday, isInvoiceThisWeek, isInvoiceThisMonth, isInvoiceThisYear, isInvoiceCustomDate, isInvoiceInRange } from '@/lib/invoice-date-filters';
 
+import { isInvoicePartiallyRefunded as isPartiallyRefundedInvoice, remainingRefundQuantities as remainingItemQuantities } from '@/lib/refund-marks';
+
 // مفتاح موحّد لبنود الاسترداد (يُستخدم في الاختيار والإرسال معًا)
 const refundKey = (item: { productId?: string; name: string }): string =>
   item.productId || (item as unknown as { id?: string }).id || item.name;
 
-// Quantities still on the invoice (the server lowers invoice_items.quantity on each partial refund).
-const remainingRefundQuantities = (invoice: Invoice): Record<string, number> => {
-  const out: Record<string, number> = {};
-  (invoice.items || []).forEach(item => {
-    const qty = Number(item.quantity) || 0;
-    if (!item.refunded && qty > 0) out[refundKey(item)] = qty;
-  });
-  return out;
-};
+const remainingRefundQuantities = (invoice: Invoice): Record<string, number> => remainingItemQuantities(invoice.items, item => refundKey(item));
 
 const computePartialRefundStats = (invoiceToRefund: Invoice | null, partialRefundQuantities: Record<string, number>) => {
     if (!invoiceToRefund || !invoiceToRefund.items) {
@@ -939,12 +933,8 @@ export default function Invoices() {
 
   // An invoice already partially refunded: "full refund" returns only what is left on it (partial RPC with all
   // remaining quantities), because the full RPC refuses a second cash refund on the same invoice.
-  const isInvoicePartiallyRefunded = (invoice: Invoice | null): boolean => {
-    if (!invoice || invoice.status === 'refunded') return false;
-    return refundMeta[invoice.id]?.mode === 'partial' ||
-      Boolean(invoice.items && invoice.items.length > 0 && invoice.items.some(it => it.refunded || it.quantity <= 0)) ||
-      Boolean((invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).is_partially_refunded || (invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).partially_refunded);
-  };
+  const isInvoicePartiallyRefunded = (invoice: Invoice | null): boolean =>
+    isPartiallyRefundedInvoice(invoice, invoice ? refundMeta[invoice.id]?.mode : undefined);
   const refundRemainingOnly = isInvoicePartiallyRefunded(invoiceToRefund) &&
     Object.keys(invoiceToRefund ? remainingRefundQuantities(invoiceToRefund) : {}).length > 0;
 
@@ -2184,11 +2174,7 @@ export default function Invoices() {
                 const invUpper = (invoice.currency || 'USD').toUpperCase();
                 const itemCount = invoice.items?.filter(it => !it.refunded && it.quantity > 0).length || 0;
                 const isFullyRefunded = invoice.status === 'refunded';
-                const isPartiallyRefunded = !isFullyRefunded && (
-                  refundMeta[invoice.id]?.mode === 'partial' ||
-                  Boolean(invoice.items && invoice.items.length > 0 && invoice.items.some(it => it.refunded || it.quantity <= 0)) ||
-                  Boolean((invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).is_partially_refunded || (invoice as typeof invoice & { is_partially_refunded?: boolean; partially_refunded?: boolean }).partially_refunded)
-                );
+                const isPartiallyRefunded = !isFullyRefunded && isInvoicePartiallyRefunded(invoice);
 
                 return (
                   <div

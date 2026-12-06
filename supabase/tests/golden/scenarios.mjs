@@ -1634,6 +1634,8 @@ export async function runQaFixes(k, newWorldFn) {
       const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'AUDR',10,6,10) returning id`, [OWNER])).id;
       const sr = await sale(`aud-rem-${type}`, type, 100, its(pr, 10, 6), 0, sh2);
       await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [sr.invoice_number, JSON.stringify([{ product_id: pr, quantity: 6 }]), `aud-rem-p1-${type}`, sh2]);
+      // the marker src/lib/refund-marks.ts reads on every device (same regex)
+      check(`AUD ${type} partial refund leaves the server note marker`, (await w.one(`select (notes ~ '(^|\n)Partial refund -?[0-9]+(\\.[0-9]+)? at ') m from public.invoices where invoice_number=$1`, [sr.invoice_number])).m, true);
       if (type === 'cash') {
         check('AUD full RPC after a cash partial refund is refused', await w.fails(w.q(`select * from public.refund_invoice_atomic($1,'drawer',$2::uuid,'USD',null,1,'drawer')`, [sr.invoice_number, sh2])) !== null, true);
       }

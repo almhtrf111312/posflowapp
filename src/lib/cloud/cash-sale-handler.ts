@@ -13,6 +13,7 @@ import { processPosSaleAtomic } from './pos-sale-atomic';
 import { confirmPendingStockDeduction } from './products-cloud';
 import { invalidateProductsCache } from './products-cloud';
 import { emitEvent, EVENTS } from '@/lib/events';
+import { round8 } from '@/lib/money-engine';
 
 // ============= Types =============
 
@@ -71,7 +72,7 @@ export async function processCashSaleBundleFromQueue(
 
     // 3. Record profit & background bookkeeping (must not block instant sale response)
     if (!sale.alreadyProcessed) {
-      const revenue = Math.round((sale.total - sale.taxAmount) * 100) / 100;
+      const revenue = round8(sale.total - sale.taxAmount);
       addGrossProfit(sale.invoiceNumber, sale.profit, sale.cogs, revenue, operationId);
       addGrossProfitCloud({ invoiceId: sale.invoiceNumber, grossProfit: sale.profit, cogs: sale.cogs, revenue, currency: 'USD' }).catch(() => {});
 

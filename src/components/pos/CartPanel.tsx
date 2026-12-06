@@ -28,7 +28,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { cn, formatNumber, formatCurrency, formatMoney, roundCurrency, addCurrency, clampNumber } from '@/lib/utils';
+import { cn, formatNumber, formatCurrency, formatMoney, addCurrency, clampNumber } from '@/lib/utils';
 import {
   Dialog,
   DialogBody,
@@ -80,6 +80,7 @@ import { recordSaleInNativeSQLite } from '@/lib/db/sales-storage-bridge';
 import { canSellOffline, incrementOfflineInvoiceCounter } from '@/lib/offline-lease';
 import { getCurrencySymbolByCode, resolveInvoiceCurrencySymbol } from '@/lib/currencies';
 import { createCurrencySnapshot, getCurrencyDef, toUsd, fromUsd, round8, roundForCurrency as roundForCurr } from '@/lib/money-engine';
+import { discountTaxFactor, lineProfitAfterDiscount } from '@/lib/sale-discount';
 
 import { Calculator } from '@/components/ui/Calculator';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
@@ -834,8 +835,11 @@ export function CartPanel({
       clearSelectedSerials(localItems.map((i: { id: string }) => i.id));
 
       const discountRatio = subtotal > 0 ? Math.min(1, effectiveDiscountAmount / subtotal) : 0;
+      // F-07/F-08: in a tax-inclusive sale the discount carries tax; only its net part lowers the profit (invoice and lines alike)
+      const saleTaxFactor = discountTaxFactor(taxMode, effectiveTaxRate);
+      const lineDiscountedProfit = (i: { profit: number; total: number }) => lineProfitAfterDiscount(i, discountRatio, saleTaxFactor);
       // الربح = المجموع − الخصم − التكلفة بدقة 8 منازل
-      const discountedProfit = round8(totalProfit - effectiveDiscountAmount * (taxMode === 'gross' && effectiveTaxRate > 0 ? 1 / (1 + effectiveTaxRate / 100) : 1));
+      const discountedProfit = round8(totalProfit - effectiveDiscountAmount * saleTaxFactor);
 
       const stockItemsLocal = cartSnapshot.map(item => ({
         productId: item.id,
@@ -878,14 +882,15 @@ export function CartPanel({
           quantity: i.quantity,
           total: i.total,
           costPrice: i.costPrice,
-          profit: round8(i.profit - i.total * discountRatio),
+          profit: lineDiscountedProfit(i),
           category: i.category,
           unit: i.unit,
           conversionFactor: i.conversionFactor,
         })),
         taxMode: (taxMode === 'gross' ? 'inclusive' : 'exclusive') as 'inclusive' | 'exclusive',
         subtotal,
-        subtotalInCurrency: exactCashTotalInCurr,
+        // F-04: the subtotal in the sale currency (before discount and tax), not the final total
+        subtotalInCurrency: roundForCurr(fromUsd(subtotal, cashSnap.currency_code, cashSnap.exchange_rate), cashSnap.currency_code),
         discount: effectiveDiscountAmount,
         discountPercentage: discountType === 'percent' ? discount : 0,
         taxRate: effectiveTaxRate,
@@ -962,7 +967,7 @@ export function CartPanel({
           paymentMethod: payMethod,
           drawerShiftId,
           saleAt: new Date().toISOString(),
-          items: localItems.map(i => ({ ...i, profit: round8(i.profit - i.total * discountRatio) })),
+          items: localItems.map(i => ({ ...i, profit: lineDiscountedProfit(i) })),
           subtotal,
           discount: effectiveDiscountAmount,
           discountPercentage: discountType === 'percent' ? discount : 0,
@@ -982,7 +987,7 @@ export function CartPanel({
           profit: discountedProfit,
           cogs: totalCOGS,
           profitsByCategory: Object.fromEntries(
-            Object.entries(profitsByCategory).map(([k, v]) => [k, round8(localItems.filter(i => i.category === k).reduce((s, i) => s + (i.profit - i.total * discountRatio), 0))])
+            Object.entries(profitsByCategory).map(([k, v]) => [k, round8(localItems.filter(i => i.category === k).reduce((s, i) => s + lineDiscountedProfit(i), 0))])
           ),
           stockItems: stockItemsLocal,
           warehouseId: stockWarehouseId,
@@ -1180,10 +1185,11 @@ export function CartPanel({
 
     // Snapshot cart data before any changes
     const cartSnapshot = [...cart];
-    const totalSnapshot = roundCurrency(total);
+    // F-02: USD keeps 8 decimals, like the cash sale (2 decimals lost value in large-unit currencies)
+    const totalSnapshot = round8(total);
     // 💵 الدفعة الأولى المقبوضة عند البيع المؤجل أو المركب (محوّلة للدولار) — تُخصم من الدين وتدخل الصندوق
-    const downPaymentSnapshot = roundCurrency(Math.max(0, Math.min(receivedUSD, totalSnapshot)));
-    const debtRemainingSnapshot = roundCurrency(totalSnapshot - downPaymentSnapshot);
+    const downPaymentSnapshot = round8(Math.max(0, Math.min(receivedUSD, totalSnapshot)));
+    const debtRemainingSnapshot = round8(totalSnapshot - downPaymentSnapshot);
     const customerPhoneSnapshot = customerPhone;
 
     const operationId = typeof crypto !== 'undefined' && 'randomUUID' in crypto

@@ -2,6 +2,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 import type { QueuedOperation } from '@/lib/sync-queue';
 import { filterTablePayload, getOwnerIdForInsert } from '@/lib/supabase-store';
+import { isClosedShiftRefusal, tagClosedShiftRefusal } from '@/lib/closed-shift-refusal';
 import { invalidatePartnersCache } from './partners-cloud';
 import { writeShiftTransactionRow } from './cashbox-cloud';
 
@@ -42,9 +43,7 @@ async function dropRejectedShiftOpen(shiftId: string, error: unknown): Promise<b
 }
 
 // A refusal because the operation's shift is closed (text of the server messages in add_expense_atomic and friends).
-export function isClosedShiftRefusal(message: string | undefined | null): boolean {
-  return /الوردية[^\n]*مغلقة/.test(String(message || ''));
-}
+export { isClosedShiftRefusal };
 
 function notifyClosedShiftPending(what: string): void {
   import('@/hooks/use-smart-toast').then(({ showSmartToast }) => showSmartToast({
@@ -54,13 +53,28 @@ function notifyClosedShiftPending(what: string): void {
   } as never)).catch(() => {});
 }
 
+/**
+ * F-20 / D-29 for every drawer operation of the queue (not only expenses): a refusal because the operation's shift closed
+ * before it synced is parked for the owner's manual reconciliation instead of being retried. The queue recognises "(F-20)".
+ */
+export function closedShiftError(message: string, what: string): Error {
+  if (isClosedShiftRefusal(message)) notifyClosedShiftPending(what);
+  return new Error(tagClosedShiftRefusal(message));
+}
+
 export async function processGenericQueuedOperation(operation: QueuedOperation): Promise<boolean> {
   const data = operation.data;
 
   switch (operation.type) {
     case 'profit_record': {
-      const cleanData = filterTablePayload('profit_records', data);
-      return assertSuccess(sb.from('profit_records').insert(asInsert<'profit_records'>(cleanData)));
+      // Legacy queued item. Direct inserts into profit_records are refused since S-2 (F-25): the server writes the sale's
+      // profit snapshot itself from the invoice (idempotent), so the old item is replayed through that RPC.
+      const legacyInvoice = String(data.invoice_id || data.invoiceId || '');
+      if (!legacyInvoice) throw new Error('سجل ربح قديم بلا رقم فاتورة. يلزم مطابقته يدويًا.');
+      const { error } = await (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>)(
+        'record_sale_profit_snapshot', { _invoice_number: legacyInvoice });
+      if (error) throw new Error(error.message || 'فشل تسجيل ربح الفاتورة');
+      return true;
     }
     case 'profit_snapshot': {
       if (!data.invoiceId) throw new Error('Missing invoice for profit snapshot');
@@ -70,9 +84,10 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       return true;
     }
     case 'profit_reverse':
+      // The reversal keeps the time it happened on the device (D-12 dates the profit reduction), not the sync time
       return assertSuccess(sb.from('profit_records').update({
         is_reversed: true,
-        reversed_at: new Date().toISOString(),
+        reversed_at: typeof data.reversedAt === 'string' && data.reversedAt ? data.reversedAt : new Date().toISOString(),
       }).eq('invoice_id', String(data.invoiceId || '')).eq('is_reversed', false));
     case 'shift_open':
     case 'cash_shift_upsert': {
@@ -175,7 +190,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         _exchange_rate: data.exchangeRate != null ? Number(data.exchangeRate) : null,
         _payment_method: paymentMethod,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw closedShiftError(error.message, 'تسديد دين');
       return true;
     }
     case 'store_credit_op': {
@@ -200,9 +215,9 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         _exchange_rate: data.exchangeRate != null ? Number(data.exchangeRate) : null,
         _operation_id: String(data.operationId),
       });
-      if (error) throw new Error(error.message);
+      if (error) throw closedShiftError(error.message, 'سحب شريك');
       const wr = (wRes || {}) as { success?: boolean; error?: string; message?: string };
-      if (!wr.success) throw new Error(wr.error || wr.message || 'رفض الخادم عملية السحب');
+      if (!wr.success) throw closedShiftError(wr.error || wr.message || 'رفض الخادم عملية السحب', 'سحب شريك');
       invalidatePartnersCache();
       return true;
     }
@@ -313,10 +328,10 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         _reason: String(data.reason || 'تراجع بواسطة المستخدم'),
         _shift_id: typeof data.shiftId === 'string' && data.shiftId.trim().length > 0 ? data.shiftId.trim() : null,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw closedShiftError(error.message, 'تراجع عن مصروف');
       const serverResult = (revResult || {}) as { success?: boolean; error?: string };
       if (!serverResult.success) {
-        throw new Error(serverResult.error || 'رفض الخادم التراجع عن المصروف');
+        throw closedShiftError(serverResult.error || 'رفض الخادم التراجع عن المصروف', 'تراجع عن مصروف');
       }
       invalidatePartnersCache();
       return true;

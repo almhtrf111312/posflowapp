@@ -623,16 +623,16 @@ function ReportsContent() {
     const totalProfit = profitSummary.realizedProfit;
     let totalDiscount = 0;
 
-    const dailySalesMap: Record<string, { sales: number; profit: number; orders: number; discount: number }> = {};
+    const dailySalesMap: Record<string, { sales: number; profit: number; orders: number; discount: number; badDebtLoss: number }> = {};
     profitSummary.days.forEach(day => {
       if (day.sales === 0 && day.realizedProfit === 0 && day.orders === 0) return;
-      dailySalesMap[day.date] = { sales: day.salesWithTax, profit: day.realizedProfit, orders: day.orders, discount: 0 };
+      dailySalesMap[day.date] = { sales: day.salesWithTax, profit: day.realizedProfit, orders: day.orders, discount: 0, badDebtLoss: day.badDebtLoss };
     });
     filteredInvoices.forEach(inv => {
       const discount = Number(inv.discount || (inv as typeof inv & { discountAmount?: number }).discountAmount || 0);
       totalDiscount += discount;
       const date = toLocalDateString(inv.createdAt);
-      if (!dailySalesMap[date]) dailySalesMap[date] = { sales: 0, profit: 0, orders: 0, discount: 0 };
+      if (!dailySalesMap[date]) dailySalesMap[date] = { sales: 0, profit: 0, orders: 0, discount: 0, badDebtLoss: 0 };
       dailySalesMap[date].discount += discount;
     });
 
@@ -809,14 +809,21 @@ function ReportsContent() {
       const d = toLocalDateString(exp.date);
       expByDay.set(d, round8((expByDay.get(d) || 0) + Number(exp.amount || 0)));
     });
-    const days = new Set<string>([...reportData.allDailySales.map(r => r.date), ...expByDay.keys()]);
+    // D-06 / F-27: each day's net matches the net-profit card (bad-debt loss out, FX difference in at the bottom)
+    const fxByDay = new Map<string, number>();
+    (profitLedger.fxDifferences || []).forEach(f => {
+      const d = toLocalDateString(f.date);
+      if (isDateInRange(d, dateRange.from, dateRange.to)) fxByDay.set(d, round8((fxByDay.get(d) || 0) + f.amountUsd));
+    });
+    const days = new Set<string>([...reportData.allDailySales.map(r => r.date), ...expByDay.keys(), ...fxByDay.keys()]);
     return [...days].sort().map(date => {
       const row = reportData.allDailySales.find(r => r.date === date);
       const grossProfit = row?.profit || 0;
       const expenses = expByDay.get(date) || 0;
-      return { date, sales: row?.sales || 0, grossProfit, expenses, netProfit: round8(grossProfit - expenses) };
+      const netProfit = round8(grossProfit - expenses - (row?.badDebtLoss || 0) + (fxByDay.get(date) || 0));
+      return { date, sales: row?.sales || 0, grossProfit, expenses, netProfit };
     });
-  }, [reportData.allDailySales, expenseReportData.expenses]);
+  }, [reportData.allDailySales, expenseReportData.expenses, profitLedger.fxDifferences, dateRange.from, dateRange.to]);
 
   // Profit Margin & Sales Trend Calculations
   const profitMargin = useMemo(() => {

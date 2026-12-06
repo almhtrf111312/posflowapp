@@ -267,7 +267,8 @@ export function CashierShiftsManager({ ownerId, ownerName, isEn, onChanged }: Pr
                     const next = { ...ccyCounted, [code]: e.target.value };
                     setCcyCounted(next);
                     // keep the USD total used for the difference preview
-                    const total = Object.keys(ccyExpected).reduce((sum, c) => sum + (parseFloat(next[c] ?? '') || 0) / (rateOf(c) || 1), 0);
+                    // F-05: a currency without a rate is never valued at 1 (closing refuses it anyway)
+                    const total = Object.keys(ccyExpected).reduce((sum, c) => sum + (rateOf(c) > 0 ? (parseFloat(next[c] ?? '') || 0) / rateOf(c) : 0), 0);
                     setCounted(String(round8(total)));
                   }} />
               </div>

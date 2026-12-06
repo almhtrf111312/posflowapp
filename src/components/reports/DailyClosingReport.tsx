@@ -1,11 +1,11 @@
 import { useMemo, useState, useEffect } from 'react';
-import { computeProfitSummary, expenseIsCounted } from '@/lib/profit-engine';
+import { computeProfitSummary, expenseIsCounted, isCountedInvoice } from '@/lib/profit-engine';
 import { withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import { FileText, Download, Calendar, DollarSign, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatReportAmount } from '@/lib/utils';
 import { ReportCurrencyBanner } from './ReportCurrencyBanner';
-import { Invoice, isValidActiveInvoice } from '@/lib/cloud/invoices-cloud';
+import { Invoice } from '@/lib/cloud/invoices-cloud';
 import { Expense } from '@/lib/cloud/expenses-cloud';
 import { Debt, loadDebtPaymentsForDate } from '@/lib/cloud/debts-cloud';
 import { exportToExcel } from '@/lib/excel-export';
@@ -63,8 +63,9 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
 
   const data = useMemo(() => {
     const dayInvoices = invoices.filter(inv => {
-      // ✅ استبعاد الفواتير المستردة والملغاة والمشطوبة محاسبياً لمنع تضخيم الإقفال اليومي
-      if (!isValidActiveInvoice(inv)) return false;
+      // ✅ استبعاد الفواتير المستردة والملغاة. الفاتورة المشطوب دينها تبقى مبيعاً في يوم بيعها (خسارتها في يوم الشطب)،
+      // مثل محرك الربح ولوحة التحكم والتقارير
+      if (!isCountedInvoice(inv)) return false;
       const d = toLocalDateString(inv.createdAt);
       return d === selectedDate;
     });
@@ -121,6 +122,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       newDebts,
       debtPayments,
       netProfit,
+      fxDifference: selectedDate ? dayFxDifference : 0,
       invoiceCount: dayInvoices.length,
       expenseCount: dayExpenses.length,
     };
@@ -136,6 +138,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       { item: t('reports.debtSales') || 'المبيعات الآجلة', amount: data.debtSales },
       { item: t('reports.totalProfit') || 'إجمالي الأرباح', amount: data.totalProfit },
       { item: t('reports.totalExpenses') || 'إجمالي المصاريف', amount: data.totalExpenses },
+      ...(data.fxDifference !== 0 ? [{ item: t('reports.fxDifference') || 'فرق سعر الصرف', amount: data.fxDifference }] : []),
       { item: t('reports.netProfit') || 'صافي الربح', amount: data.netProfit },
       { item: t('reports.newDebts') || 'ديون جديدة', amount: data.newDebts },
       { item: t('reports.debtPayments') || 'تسديدات ديون', amount: data.debtPayments },
@@ -172,6 +175,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       { item: t('reports.debtSales') || 'المبيعات الآجلة', amount: data.debtSales },
       { item: t('reports.totalProfit') || 'إجمالي الأرباح', amount: data.totalProfit },
       { item: t('reports.totalExpenses') || 'إجمالي المصاريف', amount: data.totalExpenses },
+      ...(data.fxDifference !== 0 ? [{ item: t('reports.fxDifference') || 'فرق سعر الصرف', amount: data.fxDifference }] : []),
       { item: t('reports.netProfit') || 'صافي الربح', amount: data.netProfit },
       { item: t('reports.newDebts') || 'ديون جديدة', amount: data.newDebts },
       { item: t('reports.debtPayments') || 'تسديدات ديون مستلمة', amount: data.debtPayments },
@@ -243,6 +247,12 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
             <span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(data.netProfit)}</span>
           </p>
           <p className="text-xs text-muted-foreground">{t('reports.netProfit') || 'صافي الربح'}</p>
+          {/* D-06: the FX difference is its own line, added at the bottom of the net result */}
+          {data.fxDifference !== 0 && (
+            <p className="text-[11px] text-muted-foreground mt-1">
+              {t('reports.fxDifference') || 'فرق سعر الصرف'}: <span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(data.fxDifference)}</span>
+            </p>
+          )}
         </div>
       </div>
 

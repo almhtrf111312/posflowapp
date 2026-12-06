@@ -22,6 +22,10 @@ export interface MetricInvoice {
   taxAmount?: number;
   taxRate?: number;
   taxMode?: 'inclusive' | 'exclusive' | string;
+  /** Lines total before the invoice discount (to share the discount between lines). */
+  subtotal?: number;
+  /** Invoice-level discount (USD). */
+  discount?: number;
 }
 
 export interface MetricItem {
@@ -71,11 +75,23 @@ export function itemUnitCost(item: MetricItem, catalogCost?: number | null): num
   return num(catalogCost);
 }
 
-/** ربح البند: المحفوظ مع البند إن وُجد (بما فيه السالب)، وإلا الإيراد الصافي − التكلفة */
+/** حصة البند من خصم الفاتورة بدون الضريبة (F-07/F-08: الخصم يُوزَّع نسبياً، وجزؤه الضريبي ليس ربحاً) */
+export function itemDiscountShare(item: MetricItem, inv: MetricInvoice): number {
+  const discount = num(inv.discount);
+  const sub = num(inv.subtotal);
+  if (discount <= 0 || sub <= 0) return 0;
+  const qty = num(item.quantity ?? 1);
+  const gross = item.total !== undefined && item.total !== null ? num(item.total) : num(item.price) * qty;
+  const share = discount * Math.min(1, Math.max(0, gross / sub));
+  const rate = num(inv.taxRate);
+  return isInclusive(inv) && rate > 0 ? share / (1 + rate / 100) : share;
+}
+
+/** ربح البند: المحفوظ مع البند إن وُجد (بما فيه السالب)، وإلا الإيراد الصافي − حصة الخصم − التكلفة */
 export function itemProfit(item: MetricItem, inv: MetricInvoice, catalogCost?: number | null): number {
   const stored = item.profit;
   if (stored !== undefined && stored !== null && Number.isFinite(Number(stored)) && Number(stored) !== 0) {
     return Number(stored);
   }
-  return itemNetRevenue(item, inv) - itemUnitCost(item, catalogCost) * num(item.quantity ?? 1);
+  return itemNetRevenue(item, inv) - itemDiscountShare(item, inv) - itemUnitCost(item, catalogCost) * num(item.quantity ?? 1);
 }

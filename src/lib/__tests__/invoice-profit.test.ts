@@ -93,4 +93,15 @@ test('missing item costs fall back to net revenue minus saved profit', () => {
   assertEqual(result.totalCostUsd, 40, 'Fallback cost');
 });
 
+test('a written-off invoice has no pending profit (the uncollected part is a loss, not pending)', () => {
+  const result = calculateInvoiceProfitMetrics(invoice({
+    paymentType: 'debt',
+    status: 'written_off',
+    total: 100,
+    debtPaid: 40,
+  }), 30);
+  assertEqual(result.collectedProfitUsd, 12, 'Collected share of profit');
+  assertEqual(result.pendingProfitUsd, 0, 'Written-off pending profit');
+});
+
 console.log('Invoice profit tests completed');

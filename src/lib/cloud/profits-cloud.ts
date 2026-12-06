@@ -41,11 +41,12 @@ export const addGrossProfitCloud = async (input: CloudProfitInput): Promise<bool
 export const reverseProfitCloud = async (invoiceId: string): Promise<boolean> => {
   const ownerId = await getOwnerIdForInsert();
   if (!ownerId) return false;
+  const reversedAt = new Date().toISOString();
 
   try {
     const { error } = await sb
       .from('profit_records')
-      .update({ is_reversed: true, reversed_at: new Date().toISOString() })
+      .update({ is_reversed: true, reversed_at: reversedAt })
       .eq('user_id', ownerId) // ✅ ضمان فك ربحية سجل المالك
       .eq('invoice_id', invoiceId)
       .eq('is_reversed', false);
@@ -53,7 +54,7 @@ export const reverseProfitCloud = async (invoiceId: string): Promise<boolean> =>
     return true;
   } catch (e) {
     console.warn('[profits-cloud] reverse failed, queued:', e);
-    try { addToQueue('profit_reverse', { invoiceId, userId: ownerId }); } catch { /* noop */ }
+    try { addToQueue('profit_reverse', { invoiceId, userId: ownerId, reversedAt }); } catch { /* noop */ }
     return false;
   }
 };

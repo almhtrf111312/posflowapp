@@ -2007,6 +2007,7 @@ const fa: TranslationDict = {
   'reports.totalSales': 'مجموع فروش',
   'reports.totalProfit': 'مجموع سود',
   'reports.netProfit': 'سود خالص',
+  'reports.fxDifference': 'تفاوت نرخ ارز',
   'reports.totalExpenses': 'مجموع هزینه‌ها',
   'reports.period': 'دوره',
   'reports.today': 'امروز',

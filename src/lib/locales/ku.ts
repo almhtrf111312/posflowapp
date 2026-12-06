@@ -1213,6 +1213,7 @@ const ku: TranslationDict = {
   'reports.totalSales': 'کۆی فرۆشتن',
   'reports.totalProfit': 'کۆی قازانج',
   'reports.netProfit': 'قازانجی تەواو',
+  'reports.fxDifference': 'جیاوازی نرخی دراو',
   'reports.totalExpenses': 'کۆی خەرجییەکان',
   'reports.period': 'ماوە',
   'reports.today': 'ئەمڕۆ',

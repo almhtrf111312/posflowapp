@@ -6,26 +6,8 @@
 const ENCRYPTION_KEY = 'PosFlow2024SecureBackup';
 const BACKUP_PREFIX = 'HPBK_';
 
-/**
- * Encrypt backup data using XOR cipher + Base64 encoding
- */
-export const encryptBackup = (data: object): string => {
-  try {
-    const jsonString = JSON.stringify(data);
-    let encrypted = '';
-    
-    for (let i = 0; i < jsonString.length; i++) {
-      const charCode = jsonString.charCodeAt(i) ^ ENCRYPTION_KEY.charCodeAt(i % ENCRYPTION_KEY.length);
-      encrypted += String.fromCharCode(charCode);
-    }
-    
-    // Convert to Base64 and add prefix for identification
-    return BACKUP_PREFIX + btoa(unescape(encodeURIComponent(encrypted)));
-  } catch (error) {
-    console.error('Encryption error:', error);
-    throw new Error('فشل في تشفير البيانات');
-  }
-};
+// The legacy XOR writer (encryptBackup) was removed: new backups use encryptBackupV2 (AES-GCM). The XOR reader stays so
+// old backup files still open.
 
 /**
  * Decrypt backup data from XOR cipher + Base64 encoding

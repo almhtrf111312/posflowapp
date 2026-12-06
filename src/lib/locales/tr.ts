@@ -1030,6 +1030,7 @@ const tr: TranslationDict = {
   'reports.totalSales': 'Toplam Satış',
   'reports.totalProfit': 'Toplam Kâr',
   'reports.netProfit': 'Net Kâr',
+  'reports.fxDifference': 'Kur farkı',
   'reports.totalExpenses': 'Toplam Giderler',
   'reports.period': 'Dönem',
   'reports.today': 'Bugün',

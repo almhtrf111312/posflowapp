@@ -392,7 +392,7 @@ export default function Partners() {
   const capitalInWithdrawCurrency = (partner: NonNullable<typeof selectedPartner>): number =>
     withdrawCurrency === 'USD'
       ? (partner.currentCapital || 0)
-      : capitalMaxInForeign(partner.currentCapital || 0, capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[]));
+      : capitalMaxInForeign(partner.currentCapital || 0, capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency));
 
   const handleWithdraw = async () => {
     if (isSubmitting || withdrawing.current) return;
@@ -412,7 +412,7 @@ export default function Partners() {
       // D-10: capital in a foreign currency is valued at the ORIGINAL deposit rate; profit at today's rate
       const isForeignCapital = withdrawType === 'capital' && withdrawCurrency !== 'USD';
       const capitalRate = isForeignCapital
-        ? capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[])
+        ? capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency)
         : 0;
       const rate = withdrawCurrency === 'USD' ? 1 : isForeignCapital ? capitalRate : getCurrencyDef(withdrawCurrency).rate;
       // F-02: USD keeps 8 decimals (the foreign amount below stays at its own 2 decimals)
@@ -1584,7 +1584,7 @@ export default function Partners() {
               {withdrawType === 'capital' && withdrawCurrency !== 'USD' && (
                 <p className="text-xs text-muted-foreground">
                   {t('partners.originalDepositRate')}: <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
-                    {formatNumber(capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[]))} {withdrawCurrency}
+                    {formatNumber(capitalOriginalRate(selectedPartner.capitalHistory as unknown as CapitalHistoryLike[], withdrawCurrency))} {withdrawCurrency}
                   </span> / 1 USD
                 </p>
               )}

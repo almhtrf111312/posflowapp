@@ -1647,6 +1647,42 @@ export async function runQaFixes(k, newWorldFn) {
       check(`AUD ${type} remaining-items refund: drawer out ${type === 'cash' ? 40 : 0}`, before2 - (await w.expected(sh2)), type === 'cash' ? 40 : 0);
     }
   }
+
+  // GEM (external audit 2026-12-06, migration 20261207010000): ACC-01 a foreign capital withdrawal uses the rate of the capital
+  // deposits in THAT currency; ACC-02 zeroing the general drawer clears an opening balance that has no USD movement.
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100000);
+    const partner = async (name, history) => (await w.one(`insert into public.partners(user_id,name,share_percentage,initial_capital,current_capital,capital_history) values ($1,$2,10,$3,$3,$4::jsonb) returning id`,
+      [OWNER, name, history.filter(h => (h.target || 'capital') === 'capital').reduce((s, h) => s + h.amount, 0), JSON.stringify(history)])).id;
+    const cap = async (id) => Number((await w.one(`select current_capital::float8 c from public.partners where id=$1`, [id])).c);
+    const pMix = await partner('GEM mix', [
+      { type: 'deposit', amount: 1000, originalAmount: 1000, currency: 'USD', target: 'capital' },
+      { type: 'deposit', amount: 1000, originalAmount: 34000, currency: 'TRY', target: 'capital' },
+      { type: 'deposit', amount: 500, originalAmount: 20000, currency: 'TRY', target: 'balance' }]);
+    await w.one(`select public.partner_withdrawal_atomic($1,1000,'capital','t',$2::uuid,'TRY',34000,34,'gem-acc01-1') r`, [pMix, sh]);
+    check('GEM ACC-01 34,000 TRY take 1,000 USD of capital (was 1,942.86)', await cap(pMix), 1000);
+    const pUsd = await partner('GEM usd', [{ type: 'deposit', amount: 1000, originalAmount: 1000, currency: 'USD', target: 'capital' }]);
+    truthy('GEM ACC-01 TRY withdrawal with only USD capital is refused (was valued at 1)',
+      (await w.fails(w.one(`select public.partner_withdrawal_atomic($1,10,'capital','t',$2::uuid,'TRY',340,34,'gem-acc01-2') r`, [pUsd, sh]))) !== null);
+    check('GEM ACC-01 ...capital unchanged', await cap(pUsd), 1000);
+    const pOld = await partner('GEM legacy', [{ type: 'deposit', amount: 1000, originalAmount: 15000000 }]);
+    await w.one(`select public.partner_withdrawal_atomic($1,500,'capital','t',$2::uuid,'SYP',7500000,15000,'gem-acc01-3') r`, [pOld, sh]);
+    check('GEM ACC-01 an old deposit without currency still serves its foreign currency (7.5M SYP = 500)', await cap(pOld), 500);
+
+    const w2 = await newWorldFn();
+    await w2.q(`update public.cash_shifts set closed_at=now() where closed_at is null`);
+    const gen = (await w2.one(`select public.ensure_general_drawer_atomic(500) r`)).r.id;
+    await w2.one(`select public.record_shift_movement_atomic($1::uuid,$2::uuid,'sale',100,'gem-g1','t','TRY',1000,10) r`, ['88888888-8888-4888-8888-0000000000c1', gen]);
+    await w2.one(`select public.zero_general_drawer_atomic('z','gem-zero-1') r`);
+    const b2 = await (async () => Number((await w2.one(`select round(coalesce((select opening_balance from public.cash_shifts where id=$1),0)
+      + coalesce((select sum(case when type in ('sale','deposit','debt_payment','surplus','fx_in','transfer_in') then amount
+                                  when type in ('expense','refund','withdrawal','supplier_payment','shortage','fx_out','transfer_out') then -amount else 0 end)
+                 from public.shift_transactions where shift_id=$1),0), 8)::float8 b`, [gen])).b))();
+    check('GEM ACC-02 opening 500 with only a TRY movement: zeroed for real (opening + movements = 0)', b2, 0);
+    check('GEM ACC-02 ...the cache agrees', await w2.expected(gen), 0);
+    check('GEM ACC-02 ...one USD withdrawal of the opening 500', Number((await w2.one(`select coalesce(sum(amount),0)::float8 a from public.shift_transactions where shift_id=$1 and reference_id like 'zero:gem-zero-1:USD%'`, [gen])).a), 500);
+  }
 }
 
 

@@ -2527,6 +2527,7 @@ const ar = {
   'products.loadingImage': 'جارٍ تحميل الصورة...',
   'products.imageLoadError': 'تعذّر تحميل الصورة',
   'reports.netProfit': 'صافي الأرباح',
+  'reports.fxDifference': 'فرق سعر الصرف',
   'reports.totalNetProfit': 'إجمالي صافي الأرباح',
   'reports.profitMarginRate': 'نسبة هامش الربح',
   'reports.profitGeneratingSales': 'المبيعات المولدة للربح',

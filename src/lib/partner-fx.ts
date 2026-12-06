@@ -13,16 +13,34 @@ export interface CapitalHistoryLike {
   type?: string;
   amount?: number;
   originalAmount?: number;
+  /** Deposit currency (recorded by partner_deposit_atomic since 2026-11-05). */
+  currency?: string;
+  /** 'capital' or 'balance' (a deposit to the partner's balance is not capital). */
+  target?: string;
 }
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
-/** Weighted original rate of the capital deposits (foreign units per USD). 0 when there is no usable deposit. */
-export function capitalOriginalRate(history: CapitalHistoryLike[] | null | undefined): number {
+/** Currency of a capital deposit. Old rows without it: USD when original = USD amount, else the requested currency. */
+const depositCurrency = (h: CapitalHistoryLike, requested: string): string => {
+  const c = (h.currency || '').trim().toUpperCase();
+  if (c) return c;
+  return Number(h.originalAmount) === Number(h.amount) ? 'USD' : requested;
+};
+
+/**
+ * Weighted original rate of the partner's CAPITAL deposits made in `currency` (foreign units per USD); 0 when there is none.
+ * Gemini audit ACC-01 (2026-12-06): deposits of other currencies and deposits to the balance are not mixed in (mixing a USD
+ * and a TRY deposit gave 17.5 instead of 34). The server (partner_withdrawal_atomic) applies the same rule.
+ */
+export function capitalOriginalRate(history: CapitalHistoryLike[] | null | undefined, currency?: string): number {
+  const requested = (currency || '').trim().toUpperCase();
   let usd = 0;
   let original = 0;
   for (const h of history ?? []) {
     if (h.type !== 'deposit') continue;
+    if ((h.target || 'capital') !== 'capital') continue;
+    if (requested && depositCurrency(h, requested) !== requested) continue;
     const a = Number(h.amount) || 0;
     const o = Number(h.originalAmount) || 0;
     if (a > 0 && o > 0) {

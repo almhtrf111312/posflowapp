@@ -2449,6 +2449,7 @@ const en: TranslationDict = {
   'products.loadingImage': 'Loading image...',
   'products.imageLoadError': 'Failed to load image',
   'reports.netProfit': 'Net Profit',
+  'reports.fxDifference': 'FX difference',
   'reports.totalNetProfit': 'Total Net Profit',
   'reports.profitMarginRate': 'Profit Margin Rate',
   'reports.profitGeneratingSales': 'Profit-Generating Sales',

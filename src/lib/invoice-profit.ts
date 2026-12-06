@@ -45,6 +45,8 @@ export function calculateInvoiceProfitMetrics(
       ? Math.min(1, Math.max(0, paidUsd / invoiceTotalUsd))
       : 0;
   const collectedProfitUsd = profit * collectionRatio;
+  // A written-off invoice has nothing left to collect: its uncollected profit is a loss on the write-off day, not pending.
+  const pendingProfitUsd = invoice.status === 'written_off' ? 0 : profit - collectedProfitUsd;
 
   return {
     netRevenueUsd,
@@ -53,6 +55,6 @@ export function calculateInvoiceProfitMetrics(
     profitMarginPercent,
     collectionRatio,
     collectedProfitUsd,
-    pendingProfitUsd: profit - collectedProfitUsd,
+    pendingProfitUsd,
   };
 }

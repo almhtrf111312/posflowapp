@@ -313,6 +313,8 @@
   "src/lib/profits-store.ts": "Local profit and operating-expense records.",
   "src/lib/recurring-expenses-store.ts": "Recurring expenses: intervals, state, paying due items.",
   "src/lib/refund-marks.ts": "Detects an invoice already partially refunded (server note marker, offline note, local meta) and its remaining refund quantities.",
+  "src/lib/closed-shift-refusal.ts": "Recognises a closed-shift refusal and tags it (F-20) so the queue parks it for manual reconciliation.",
+  "src/lib/sale-discount.ts": "Tax-inclusive discount factor and a line's profit after its share of the invoice discount (F-07/F-08).",
   "src/lib/refund-permission.ts": "Cashier refund permission lookup.",
   "src/lib/remote-updates.ts": "Remote release config and broadcasts (forced-update rules).",
   "src/lib/report-links.ts": "Report to filtered-invoices-page link builders.",
@@ -438,5 +440,6 @@
   "src/components/cashbox/currency-columns.ts": "Pure column order for cashbox currency matrices: USD, then enabled currencies in settings order, then data-only ones sorted",
   "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
   "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
+  "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
   "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads)."
 }

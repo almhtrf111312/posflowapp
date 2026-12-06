@@ -793,7 +793,7 @@ const executePartnerWithdrawal = async (
   let effectiveAmount = amount;
   let effectiveRate = exchangeRate;
   if (withdrawalType === 'capital' && currency !== 'USD' && originalAmount !== undefined) {
-    const capitalRate = capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[]);
+    const capitalRate = capitalOriginalRate(partner.capitalHistory as unknown as CapitalHistoryLike[], currency);
     if (capitalRate <= 0) throw new Error('لا يمكن حساب سعر الإيداع الأصلي لرأس مال الشريك');
     effectiveRate = capitalRate;
     effectiveAmount = capitalUsdFromForeign(originalAmount, capitalRate);

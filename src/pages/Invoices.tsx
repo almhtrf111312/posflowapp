@@ -305,13 +305,15 @@ export default function Invoices() {
   const paymentBusyRef = useRef(false);
   const paymentOpIdRef = useRef(`debtpay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
 
-  const currentRate = paymentCurrency === 'USD' ? 1 : (exchangeRates[paymentCurrency] || 1);
+  // F-05: a currency without a rate is never converted at 1 (the payment is refused below)
+  const currentRate = paymentCurrency === 'USD' ? 1 : (Number(exchangeRates[paymentCurrency]) > 0 ? Number(exchangeRates[paymentCurrency]) : 0);
 
+  // F-02: USD keeps 8 decimals (2 decimals lost value in large-unit currencies)
   const amountUSD = useMemo(() => {
     const val = parseFloat(paymentAmountInput) || 0;
     if (val <= 0) return 0;
-    if (paymentCurrency === 'USD') return Math.round(val * 100) / 100;
-    return Math.round((val / currentRate) * 100) / 100;
+    if (paymentCurrency === 'USD') return round8(val);
+    return currentRate > 0 ? round8(val / currentRate) : 0;
   }, [paymentAmountInput, paymentCurrency, currentRate]);
 
   // F-27: policy for crediting a foreign-currency payment at the invoice's original rate (null = legacy)
@@ -1364,6 +1366,10 @@ export default function Invoices() {
 
   const handleConfirmDebtPayment = async () => {
     if (paymentBusyRef.current || isSubmittingPayment) return;
+    if (paymentCurrency !== 'USD' && !(currentRate > 0)) {
+      toast.error(`لا يوجد سعر صرف مضبوط لعملة ${paymentCurrency}. اضبطه من الإعدادات أولاً.`);
+      return;
+    }
     if (!selectedDebtForPayment || amountUSD <= 0) {
       toast.error('يرجى إدخال مبلغ صحيح للدفعة');
       return;

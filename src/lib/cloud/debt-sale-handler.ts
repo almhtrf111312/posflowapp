@@ -15,6 +15,7 @@ import { processPosSaleAtomic } from './pos-sale-atomic';
 import { confirmPendingStockDeduction } from './products-cloud';
 import { invalidateProductsCache } from './products-cloud';
 import { emitEvent, EVENTS } from '@/lib/events';
+import { round8 } from '@/lib/money-engine';
 
 // ============= Types =============
 
@@ -188,9 +189,9 @@ export async function processDebtSaleWithOfflineSupport(
       // إذا وُجدت دفعة أولى، نثبت الربح بنسبتها فقط، وإذا كان الدين 100% يظل الربح معلقاً حتى التحصيل
       if (downPayment > 0 && totalSale > 0) {
         const paymentRatio = Math.min(1.0, downPayment / totalSale);
-        const realizedProfit = Math.round(sale.profit * paymentRatio * 100) / 100;
-        const realizedCogs = Math.round(sale.cogs * paymentRatio * 100) / 100;
-        const realizedRevenue = Math.round((downPayment - (sale.taxAmount * paymentRatio)) * 100) / 100;
+        const realizedProfit = round8(sale.profit * paymentRatio);
+        const realizedCogs = round8(sale.cogs * paymentRatio);
+        const realizedRevenue = round8(downPayment - (sale.taxAmount * paymentRatio));
 
         addGrossProfit(sale.invoiceNumber, realizedProfit, realizedCogs, realizedRevenue, localId);
         addGrossProfitCloud({ 

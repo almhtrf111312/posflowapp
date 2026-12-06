@@ -25,3 +25,9 @@ eq(itemUnitCost({}, 80), 80, 'catalog cost used when sale-time cost missing');
 // البيع بخسارة يظهر سالباً
 eq(itemProfit({ price: 50, quantity: 2, total: 100, costPrice: 70 }, {}), -40, 'loss shown as negative');
 eq(itemProfit({ price: 50, quantity: 1, total: 50, profit: 12 }, {}), 12, 'stored item profit used');
+// Gemini audit ACC-09 (2026-12-06): a line whose stored profit is 0 (the discount ate it) is recomputed WITH its share of
+// the invoice discount, never as a phantom profit. Inclusive tax: only the net part of the discount lowers the profit.
+eq(itemProfit({ price: 100, quantity: 1, total: 100, costPrice: 80, profit: 0 }, { subtotal: 100, discount: 20 }), 0, 'stored 0 after discount stays 0 (no phantom 20)');
+eq(itemProfit({ price: 115, quantity: 1, total: 115, costPrice: 70, profit: 0 }, { subtotal: 115, discount: 23, taxMode: 'inclusive', taxRate: 15 }), 10, 'inclusive: 100 net - 20 net discount - 70 cost = 10');
+eq(itemProfit({ price: 50, quantity: 2, total: 100, costPrice: 30 }, { subtotal: 200, discount: 20 }), 30, 'half the lines take half the discount: 100 - 10 - 60');
+eq(itemProfit({ price: 50, quantity: 2, total: 100, costPrice: 30 }, {}), 40, 'no discount: unchanged');

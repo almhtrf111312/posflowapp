@@ -448,44 +448,33 @@ export const updateCustomerStatsCloud = async (
     inv => inv.status !== 'refunded' && inv.status !== 'cancelled'
   );
 
-  const round2 = (n: number) => Math.round(n * 100) / 100;
-  const totalPurchases = round2(active.reduce((s, inv) => s + (Number(inv.total) || 0), 0));
-  
-  // حساب ديون الفواتير مع فحص دقيق للمتبقي
-  const invoiceDebt = active
-    .filter(inv => inv.payment_type === 'debt' && inv.status !== 'paid')
-    .reduce((s, inv) => {
-      const remaining = typeof inv.debt_remaining === 'number' ? inv.debt_remaining : (Number(inv.total) || 0);
-      return s + Math.max(0, remaining);
-    }, 0);
+  // F-02: 8 decimals. The open debt is the SAME formula as the server's recalc_customer_open_debt — the remaining
+  // amount of the customer's debts that are not paid, written off or cancelled, matched by customer id (or, for an old
+  // debt without an id, by the exact name). The previous client formula counted written-off debts and matched names with
+  // ilike, then overwrote the server's correct figure.
+  // lazy: money-engine registers window listeners at load; this module is also loaded where they are not wanted
+  const { round8 } = await import('../money-engine');
+  const totalPurchases = round8(active.reduce((s, inv) => s + (Number(inv.total) || 0), 0));
 
-  // دمج رصيد الديون المباشرة/النقدية اليدوية من جدول debts
-  let directDebtTotal = 0;
+  let openDebt: number | null = null;
   try {
     const customers = await loadCustomersCloud();
-    const currentCust = customers.find(c => c.id === resolvedId);
-    const cname = currentCust?.name?.trim();
-    if (cname) {
-      const { data: directDebts } = await supabase
-        .from('debts')
-        .select('remaining_debt, status, invoice_id')
-        .ilike('customer_name', cname)
-        .neq('status', 'fully_paid');
-
-      if (directDebts) {
-        directDebts.forEach(d => {
-          const isManual = !d.invoice_id || d.invoice_id.startsWith('DBT-') || d.invoice_id.startsWith('manual_');
-          if (isManual) {
-            directDebtTotal += Number(d.remaining_debt) || 0;
-          }
-        });
-      }
-    }
+    const cname = customers.find(c => c.id === resolvedId)?.name ?? null;
+    const closed = '("fully_paid","written_off","cancelled")';
+    const [byId, byName] = await Promise.all([
+      supabase.from('debts').select('remaining_debt').eq('customer_id', resolvedId).not('status', 'in', closed),
+      cname
+        ? supabase.from('debts').select('remaining_debt').is('customer_id', null).eq('customer_name', cname).not('status', 'in', closed)
+        : Promise.resolve({ data: [] as { remaining_debt: number | null }[], error: null }),
+    ]);
+    if (byId.error || byName.error) throw byId.error || byName.error;
+    openDebt = [...(byId.data || []), ...(byName.data || [])]
+      .reduce((s, d) => s + Math.max(0, Number(d.remaining_debt) || 0), 0);
   } catch (err) {
-    console.warn('[updateCustomerStatsCloud] direct debts query failed:', err);
+    // Without the server figure, keep the stored total untouched rather than writing a wrong one.
+    console.warn('[updateCustomerStatsCloud] debts query failed; total debt left unchanged:', err);
   }
 
-  const totalDebt = round2(invoiceDebt + directDebtTotal);
   const lastPurchase = active
     .map(inv => inv.created_at)
     .filter(Boolean)
@@ -494,7 +483,7 @@ export const updateCustomerStatsCloud = async (
 
   await updateCustomerCloud(resolvedId, {
     totalPurchases,
-    totalDebt,
+    ...(openDebt !== null ? { totalDebt: round8(openDebt) } : {}),
     invoiceCount: active.length,
     ...(lastPurchase ? { lastPurchase } : {}),
   });

@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
 import { DashboardSkeleton } from '@/components/ui/page-skeleton';
-import { formatNumber, formatCurrency } from '@/lib/utils';
+import { formatNumber, formatCurrency, round8 } from '@/lib/utils';
 import {
   DollarSign,
   TrendingUp,
@@ -37,7 +37,7 @@ import { EVENTS } from '@/lib/events';
 import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
-import { loadProfitLedgerCloud } from '@/lib/cloud/profit-ledger-cloud';
+import { loadProfitLedgerCloud, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
 
@@ -174,15 +174,17 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
       // المبيعات شاملة الضريبة، والربح (بدون الضريبة) المحقق بحسب المبالغ المحصّلة فعلياً في يوم تحصيلها.
       // المبيعات المعروضة شاملة الضريبة (قرار المالك 2026-11-26)، مثل الإغلاق اليومي والتقارير
       const grossSales = (inv: { total: number }) => Number(inv.total) || 0;
+      // D-12: a sale refunded on a later day keeps its profit on the sale day (same as Reports and Daily Closing)
       const profitInputs = {
-        invoices,
+        invoices: withProfitSnapshots(invoices, profitLedger),
         payments: profitLedger.payments,
         writeoffs: profitLedger.writeoffs,
         dayOf: dayOfInvoice,
       };
       const expenseInputs = expenses
         .filter(exp => !!exp.date)
-        .map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date) }));
+        // audit U6: a reversed expense stops counting from its reversal day (same as Reports and Daily Closing)
+        .map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date), isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null }));
       const todaySummary = computeProfitSummary({
         ...profitInputs,
         expenses: expenseInputs,
@@ -191,7 +193,9 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
 
       const todaySales = todaySummary.salesWithTax; // شاملة الضريبة مثل كل التقارير (قرار المالك)
       const todayFullProfit = todayInvoices.reduce((sum, inv) => sum + (inv.profit || 0), 0);
-      const todayCOGS = todaySales - todayFullProfit;
+      // F-07/F-10: cost of goods = sales WITHOUT tax − profit (the tax is not a cost)
+      const todayNetSales = todayInvoices.reduce((sum, inv) => sum + (Number(inv.total) || 0) - (Number(inv.taxAmount) || 0), 0);
+      const todayCOGS = round8(todayNetSales - todayFullProfit);
       const todayExpenses = todaySummary.expenses;
 
       // الربح المحقق اليوم (نقدي + ما حُصّل اليوم من الآجل)، والصافي بعد المصاريف وخسارة الديون المعدومة

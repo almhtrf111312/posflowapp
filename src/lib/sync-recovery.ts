@@ -16,6 +16,7 @@ import { isLocalOnlyMode } from '@/lib/subscription-lock';
 
 import { loadQueue, removeFromQueue, resetOperationForRetry, QueuedOperation } from './sync-queue';
 import { emitEvent, EVENTS } from './events';
+import { round8 } from './money-engine';
 import { updateHistoryStatus } from './sync-history';
 import {
   CancelledOpStatus,
@@ -387,8 +388,8 @@ export const discardStuckOperation = async (operationQueueId: string): Promise<D
           if (downPayment > 0) {
             cashToReverse = downPayment;
             const ratio = (bundle.total || 0) > 0 ? downPayment / (bundle.total || 1) : 1;
-            profitToReverse = Math.round((Number(bundle.profit) || 0) * ratio * 100) / 100;
-            cogsToReverse = Math.round((Number(bundle.cogs) || 0) * ratio * 100) / 100;
+            profitToReverse = round8((Number(bundle.profit) || 0) * ratio);
+            cogsToReverse = round8((Number(bundle.cogs) || 0) * ratio);
             const rate = Number(bundle.exchangeRate) || 1;
             currencyAmountToReverse = Math.round(downPayment * rate * 100) / 100;
           }

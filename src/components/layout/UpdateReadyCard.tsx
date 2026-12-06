@@ -1,5 +1,5 @@
-// Update card shown at the top of Notifications: a progress bar while a new version downloads, then a
-// «restart and install» button. The automatic update still runs by itself (applied when the user leaves the app),
+// Update card shown at the top of the sync menu: a progress bar while a new version downloads, then an
+// «apply update» button that restarts the app on the new version. The automatic update still runs by itself (applied when the user leaves the app),
 // so this card is only a faster, visible way to install it. Display only — no business data is touched.
 import { useEffect, useState } from 'react';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
@@ -12,6 +12,7 @@ export function UpdateReadyCard({ isEn = false }: { isEn?: boolean }) {
   const [applying, setApplying] = useState(false);
   useEffect(() => subscribeLiveUpdate(setState), []);
   if (state.phase === 'idle') return null;
+
 
   const install = async () => {
     setApplying(true);
@@ -51,10 +52,10 @@ export function UpdateReadyCard({ isEn = false }: { isEn?: boolean }) {
         <>
           <Button className="w-full" onClick={() => void install()} disabled={applying}>
             {applying && <Loader2 className="h-4 w-4 animate-spin" />}
-            {isEn ? 'Restart and install' : 'إعادة التشغيل والتثبيت'}
+            {isEn ? 'Apply update' : 'تطبيق التحديث'}
           </Button>
           <p className="text-[11px] text-muted-foreground text-start">
-            {isEn ? 'If you do nothing, it installs automatically when you leave the app.' : 'إن لم تضغط، يُثبَّت تلقائياً عند خروجك من التطبيق.'}
+            {isEn ? 'The app restarts on the new version. If you do nothing, it installs when you leave the app.' : 'يُعاد تشغيل التطبيق على النسخة الأخيرة. إن لم تضغط، يُثبَّت تلقائياً عند خروجك من التطبيق.'}
           </p>
         </>
       )}

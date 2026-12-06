@@ -290,12 +290,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
     setUpdateState({ phase: 'ready', version: target.version, percent: 100 });
 
-    // Owner decision 2026-12-05: everyone is told a new version is ready (Notifications has «restart and install»).
-    // It is still applied automatically when the user leaves the app, so ignoring the notice is fine.
-    try {
-      const { showSmartToast } = await import('@/hooks/use-smart-toast');
-      showSmartToast({ type: 'info', title: 'يوجد تحديث جاهز', description: 'افتح الإشعارات واضغط «إعادة التشغيل والتثبيت»، أو يُطبَّق تلقائياً عند الخروج من التطبيق' });
-    } catch { /* toast is optional */ }
+    // Owner decision 2026-12-06: no notification. The download progress and the «apply» button live in the sync
+    // menu (SyncStatusMenu → UpdateReadyCard). It is still applied automatically when the user leaves the app.
     return 'downloaded';
   } catch (err) {
     console.warn('[LiveUpdate] check failed:', err);

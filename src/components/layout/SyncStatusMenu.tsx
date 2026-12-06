@@ -38,6 +38,8 @@ import { EVENTS } from '@/lib/events';
 import { isLocalOnlyMode } from '@/lib/subscription-lock';
 import { toast } from '@/lib/sonner-bridge';
 import { StuckOperationsList } from './StuckOperationsList';
+import { UpdateReadyCard } from './UpdateReadyCard';
+import { getLiveUpdateState, subscribeLiveUpdate, type LiveUpdateState } from '@/lib/live-update';
 
 // Helper to format date and time as: 25 تشرين الأول | 03:15 م
 function formatLastSyncTime(timestamp: string | null | undefined, isRTL: boolean): string {
@@ -90,6 +92,9 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
   const [history, setHistory] = useState<SyncHistoryItem[]>(loadHistory());
   const [isOpen, setIsOpen] = useState(false);
   const [dueExpenses, setDueExpenses] = useState<RecurringExpense[]>(() => getDueExpenses());
+  // Live Update: download progress and «apply» live here (no notification, owner decision 2026-12-06).
+  const [liveUpdate, setLiveUpdate] = useState<LiveUpdateState>(getLiveUpdateState());
+  useEffect(() => subscribeLiveUpdate(setLiveUpdate), []);
 
   useEffect(() => {
     const handleQueueUpdate = () => setQueueStatus(getQueueStatus());
@@ -283,6 +288,14 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
           title={config.label}
         >
           <StatusIcon className={cn("h-4.5 w-4.5", config.animate)} />
+          {liveUpdate.phase === 'downloading' && (
+            <span className="absolute inset-x-1.5 bottom-0.5 h-1 rounded-full bg-muted overflow-hidden" aria-hidden="true" data-testid="sync-update-progress">
+              <span className="block h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${Math.max(liveUpdate.percent, 6)}%` }} />
+            </span>
+          )}
+          {liveUpdate.phase === 'ready' && !(pendingCount > 0 || hasIssues || dueExpenses.length > 0) && (
+            <span className="absolute -top-0.5 -end-0.5 w-3 h-3 rounded-full bg-primary ring-2 ring-background animate-pulse" aria-hidden="true" data-testid="sync-update-ready" />
+          )}
           {(pendingCount > 0 || hasIssues || dueExpenses.length > 0) && (
             <span className={cn(
               "absolute -top-0.5 -end-0.5 w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center shadow-xs",
@@ -354,6 +367,12 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
             </div>
           </div>
         </SheetHeader>
+
+        {liveUpdate.phase !== 'idle' && (
+          <div className="px-4 pt-3 shrink-0">
+            <UpdateReadyCard isEn={!isRTL} />
+          </div>
+        )}
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto">

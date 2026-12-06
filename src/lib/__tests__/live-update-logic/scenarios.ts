@@ -24,7 +24,7 @@ ok('back online: check runs and downloads', (await lu.checkForWebUpdate()) === '
 
 reset(); g.__rows = [row('1.5.297-w9')];
 ok('first check downloads + stages', (await lu.checkForWebUpdate()) === 'downloaded' && g.__calls.join(',') === 'download:1.5.297-w9,next:id1', g.__calls.join(','));
-ok('stable (customer) device: told once that an update is ready (owner decision 2026-12-05)', g.__toasts.length === 1 && g.__toasts[0].title === 'يوجد تحديث جاهز');
+ok('stable device: no notification when an update is staged (owner decision 2026-12-06: shown in the sync menu)', g.__toasts.length === 0);
 ok('update state is "ready" with the staged version', lu.getLiveUpdateState().phase === 'ready' && lu.getLiveUpdateState().version === '1.5.297-w9');
 ok('immediate re-check throttled', (await lu.checkForWebUpdate()) === 'skipped');
 const jit = Number(store.get('posflow_web_check_jitter_ms'));
@@ -36,7 +36,7 @@ ok('2min+jitter since last check: runs again', (await lu.checkForWebUpdate()) !=
 
 reset(); lu.setUpdateChannel('beta'); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
 ok('beta first check downloads beta bundle', (await lu.checkForWebUpdate()) === 'downloaded');
-ok('beta (owner test) device: told the bundle is waiting', g.__toasts.length === 1 && g.__toasts[0].title === 'يوجد تحديث جاهز');
+ok('beta device: no notification either (sync menu shows it)', g.__toasts.length === 0 && lu.getLiveUpdateState().phase === 'ready');
 store.set('posflow_web_last_check', String(Date.now() - 30_000));
 ok('beta: 30 s -> throttled', (await lu.checkForWebUpdate()) === 'skipped');
 store.set('posflow_web_last_check', String(Date.now() - 90_000));

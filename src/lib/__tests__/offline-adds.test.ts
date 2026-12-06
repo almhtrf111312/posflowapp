@@ -8,6 +8,8 @@
 //  D. recurring expense: a hung insert falls back to the queue once, with the same id.
 //  F. purchase invoice with a supplier added offline: the replay finds/creates the supplier by name first and links it;
 //     the items go to the server WITH the finalize (one transaction, migration 20261206170000), never as separate writes.
+//  G. maintenance invoice (ACC-03): the replay calls process_maintenance_invoice_atomic ONCE with the queued operation id
+//     (one transaction, migration 20261207030000); a closed-shift refusal is tagged (F-20) for manual reconciliation.
 import { createServer } from 'vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +35,7 @@ async function run() {
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: [
       { find: /^\.\.\/(supabase-store|sync-queue|events|money-engine|utils|partner-fx|recurring-expenses-store)$/, replacement: STUBS },
-      { find: /^\.\/(cashbox-cloud|products-cloud|purchase-invoices-cloud)$/, replacement: STUBS },
+      { find: /^\.\/(cashbox-cloud|products-cloud|purchase-invoices-cloud|pos-sale-atomic)$/, replacement: STUBS },
       { find: /^\.\.\/cashbox-store$/, replacement: STUBS },
       { find: /^@\/lib\/(sync-queue|events|supabase-store|subscription-lock|sonner-bridge)$/, replacement: STUBS },
       { find: '@/integrations/supabase/client', replacement: STUBS },
@@ -146,6 +148,25 @@ async function run() {
     await pq.processPurchaseInvoiceFromQueue({ ...inv, supplierId: 'known-1' }, opId);
     ok('purchase replay: a known supplier is not created again', !st.__server.some(w => w.kind === 'rpc')
       && st.__server.find(w => w.kind === 'insert' && w.table === 'purchase_invoices')?.payload.supplier_id === 'known-1');
+
+    // ---- G. maintenance invoice replay (ACC-03) ----
+    const mod = await server.ssrLoadModule('/src/lib/cloud/maintenance-invoice-atomic.ts');
+    const mop = mod.buildMaintenanceOperation({ paymentType: 'cash', customerName: '', servicePrice: 50, partsCost: 20, description: 'شاشة',
+      currency: 'TRY', exchangeRate: 34, drawerShiftId: 'shift-1' }, 'mnt-op-000001', new Date().toISOString());
+    reset();
+    await proc.processGenericQueuedOperation({ id: 'm1', type: 'maintenance_invoice', data: mop, timestamp: '', retries: 0, maxRetries: 10 });
+    const mr = st.__server.filter(w => w.kind === 'rpc');
+    ok('replay maintenance_invoice -> ONE call of process_maintenance_invoice_atomic, no direct table writes',
+      mr.length === 1 && mr[0].table === 'process_maintenance_invoice_atomic' && st.__server.length === 1);
+    ok('...with the queued operation id, the drawer shift, 50 USD = 1,700 TRY at 34',
+      mr[0]?.payload._operation_id === 'mnt-op-000001' && mr[0]?.payload._shift_id === 'shift-1' && mr[0]?.payload._service_price === 50
+      && mr[0]?.payload._currency_amount === 1700 && mr[0]?.payload._exchange_rate === 34);
+    reset();
+    (st as unknown as { __rpcError?: string }).__rpcError = 'الوردية مغلقة أو غير موجودة: فاتورة الصيانة تنتظر المطابقة اليدوية من المالك (F-20)';
+    let mErr = '';
+    try { await proc.processGenericQueuedOperation({ id: 'm2', type: 'maintenance_invoice', data: mop, timestamp: '', retries: 0, maxRetries: 10 }); } catch (e) { mErr = String((e as Error).message); }
+    (st as unknown as { __rpcError?: string }).__rpcError = undefined;
+    ok('replay on a closed shift: refused with (F-20), so the queue parks it for manual reconciliation', mErr.includes('(F-20)'));
   } finally {
     await server.close();
   }

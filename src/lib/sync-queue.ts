@@ -71,6 +71,7 @@ export type OperationType =
   | 'expense_reverse'
   | 'partner_withdrawal' // Offline partner withdrawal (idempotent via operationId)
   | 'store_credit_op' // Store credit issue / pay a debt from credit / cash payout (idempotent via operationId)
+  | 'maintenance_invoice' // Maintenance invoice: one atomic RPC (process_maintenance_invoice_atomic), idempotent via operationId
   | 'maintenance_upsert'
   | 'supplier_create' // create_supplier_atomic is idempotent by name
   | 'library_member_create' // client id, replay upserts by id

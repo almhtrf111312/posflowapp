@@ -38,6 +38,7 @@ export const assertCurrencyUsable = () => {};
 export const round8 = (n: number) => Math.round(n * 1e8) / 1e8;
 export const capitalOriginalRate = () => 1;
 export const capitalUsdFromForeign = (n: number) => n;
+export const capitalWithdrawalRate = () => ({ rate: 1, source: 'original' as const });
 // ../recurring-expenses-store
 export const recurringIntervals = [{ value: 7, interval: 'weekly' }, { value: 30, interval: 'monthly' }];
 // ./cashbox-cloud, ./products-cloud, ./purchase-invoices-cloud, ../cashbox-store (purchase replay)
@@ -47,6 +48,8 @@ export const invalidatePurchaseInvoicesCache = () => {};
 export const finalizePurchaseInvoiceCloud = async (id: string, items?: unknown[]) => { g.__server.push({ kind: 'finalize', table: 'purchase_invoices', payload: { id, items } }); return true; };
 export const addWithdrawalFromShift = () => {};
 export const getActiveShift = () => null;
+// ./pos-sale-atomic (the processor only needs the posting-time rule)
+export const saleAtForPosting = (s: string | null | undefined, now: number = Date.now()) => { if (!s) return null; const t = Date.parse(s); return Number.isFinite(t) && now - t > 120000 ? new Date(t).toISOString() : null; };
 export const extractErrorMessage = (e: unknown) => String((e as { message?: string } | null)?.message || e || '');
 // @/integrations/supabase/client: a query builder that records the final write and answers per __net
 function builder(table: string) {
@@ -71,6 +74,8 @@ export const supabase = {
   rpc: (fn: string, args: unknown) => {
     if (g.__net === 'hang') return never();
     g.__server.push({ kind: 'rpc', table: fn, payload: args });
+    if (g.__rpcError) return Promise.resolve({ data: null, error: { message: String(g.__rpcError) } });
+    if (fn === 'process_maintenance_invoice_atomic') return Promise.resolve({ data: { success: true, invoice_number: 'srv-m-1' }, error: null });
     return Promise.resolve({ data: 'srv-supplier-1', error: null });
   },
 };

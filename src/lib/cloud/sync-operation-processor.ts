@@ -336,6 +336,28 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       invalidatePartnersCache();
       return true;
     }
+    case 'maintenance_invoice': {
+      // ACC-03 (migration 20261207030000): invoice + service line + partner profit + debt + drawer in ONE transaction.
+      // The client operation id makes a replay return the first result; a closed shift is parked with (F-20).
+      if (!data.operationId) throw new Error('Invalid maintenance invoice');
+      const [{ maintenanceRpcArgs }, { saleAtForPosting }] = await Promise.all([import('./maintenance-invoice-atomic'), import('./pos-sale-atomic')]);
+      const args = maintenanceRpcArgs(data as unknown as import('./maintenance-invoice-atomic').MaintenanceQueueData, saleAtForPosting);
+      const { data: mRes, error } = await (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>)(
+        'process_maintenance_invoice_atomic', args as unknown as Record<string, unknown>);
+      if (error) throw closedShiftError(error.message || 'فشل حفظ فاتورة الصيانة', 'فاتورة صيانة');
+      if (!(mRes as { success?: boolean } | null)?.success) throw new Error('رفض الخادم فاتورة الصيانة');
+      invalidatePartnersCache();
+      // Cache refresh only (best-effort): the invoice is already posted, so a failure here must not fail the replay.
+      try {
+        const [{ invalidateInvoicesCache }, { invalidateDebtsCache }, { invalidateCustomersCache }, { emitEvent, EVENTS }] = await Promise.all([
+          import('./invoices-cloud'), import('./debts-cloud'), import('./customers-cloud'), import('../events')]);
+        invalidateInvoicesCache(); invalidateDebtsCache(); invalidateCustomersCache();
+        emitEvent(EVENTS.INVOICES_UPDATED, null); emitEvent(EVENTS.DEBTS_UPDATED, null); emitEvent(EVENTS.PARTNERS_UPDATED, null);
+      } catch (e) {
+        console.warn('[sync] maintenance invoice posted; cache refresh failed:', e);
+      }
+      return true;
+    }
     case 'maintenance_upsert': {
       const ownerId = await getOwnerIdForInsert();
       if (!ownerId) throw new Error('No owner id');

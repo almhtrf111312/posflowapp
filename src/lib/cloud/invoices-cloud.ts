@@ -1368,7 +1368,8 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
     })();
     const queueInvoices: Invoice[] = [];
     for (const op of pending) {
-      if (op.type === 'invoice_create' || op.type === 'debt_sale_bundle') {
+      // ACC-03: a queued maintenance invoice (maintenance_invoice) shows on the device until the server's copy arrives
+      if (op.type === 'invoice_create' || op.type === 'debt_sale_bundle' || op.type === 'maintenance_invoice') {
         const opKey = String(op.data.operationId || op.data.localId || op.data.uniqueKey || op.id);
         const bInvoiceNum = (op.data?.bundle as { invoiceNumber?: string } | undefined)?.invoiceNumber || op.data?.invoiceNumber;
         if (isOperationCancelled(opKey) || (bInvoiceNum && isOperationCancelled(String(bInvoiceNum)))) {
@@ -1439,7 +1440,7 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
           cashierId: bundle.cashierId,
           cashierName: bundle.cashierName,
           debtPaid: Number(bundle.downPayment) || 0,
-          debtRemaining: (Number(bundle.total) || 0) - (Number(bundle.downPayment) || 0)
+          debtRemaining: op.type === 'maintenance_invoice' && bundle.paymentType !== 'debt' ? 0 : (Number(bundle.total) || 0) - (Number(bundle.downPayment) || 0)
         });
       }
     }

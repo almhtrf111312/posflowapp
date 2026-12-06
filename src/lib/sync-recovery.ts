@@ -99,6 +99,7 @@ const TYPE_LABELS: Record<string, string> = {
   expense_reverse: 'تراجع عن مصروف',
   partner_withdrawal: 'سحب شريك',
   store_credit_op: 'رصيد متجر',
+  maintenance_invoice: 'فاتورة صيانة',
   maintenance_upsert: 'فاتورة صيانة',
   maintenance_delete: 'حذف فاتورة صيانة',
   general_count: 'عدّ الصندوق العام',
@@ -120,6 +121,8 @@ type SaleBundle = {
   profit?: number;
   cogs?: number;
   downPayment?: number;
+  /** Maintenance invoice: 'cash' | 'debt'. */
+  paymentType?: string;
   warehouseId?: string;
   stockItems?: Array<{ productId: string; quantity: number }>;
   items?: Array<Record<string, unknown>>;
@@ -357,6 +360,8 @@ export const discardStuckOperation = async (operationQueueId: string): Promise<D
   };
 
   const isSaleOperation = operation.type === 'invoice_create' || operation.type === 'debt_sale_bundle';
+  // ACC-03: a cash maintenance invoice added its amount to the device's drawer at once (addSalesToShift)
+  const isCashMaintenance = operation.type === 'maintenance_invoice' && bundle?.paymentType === 'cash';
 
   try {
     // 1. عكس المخزون (إذا لم يُعكس مسبقاً)
@@ -371,14 +376,14 @@ export const discardStuckOperation = async (operationQueueId: string): Promise<D
     }
 
     // 2. عكس أثر البيع في الوردية وحركة الصندوق (إذا كان هناك نقد مقبوض ولم يُعكس مسبقاً)
-    if (isSaleOperation && !record.reversedEffects.shift) {
+    if ((isSaleOperation || isCashMaintenance) && !record.reversedEffects.shift) {
       if (bundle) {
         let cashToReverse = 0;
         let profitToReverse = 0;
         let cogsToReverse = 0;
         let currencyAmountToReverse = 0;
 
-        if (operation.type === 'invoice_create') {
+        if (operation.type === 'invoice_create' || isCashMaintenance) {
           cashToReverse = Number(bundle.total) || 0;
           profitToReverse = Number(bundle.profit) || 0;
           cogsToReverse = Number(bundle.cogs) || 0;

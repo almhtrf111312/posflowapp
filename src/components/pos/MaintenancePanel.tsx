@@ -40,9 +40,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from '@/lib/sonner-bridge';
-import { addInvoiceCloud } from '@/lib/cloud/invoices-cloud';
-import { distributeDetailedProfitCloud } from '@/lib/cloud/partners-cloud';
-import { addDebtFromInvoiceCloud } from '@/lib/cloud/debts-cloud';
+import { buildMaintenanceOperation } from '@/lib/cloud/maintenance-invoice-atomic';
+import { addToQueueIfNotExists } from '@/lib/sync-queue';
+import { emitEvent, EVENTS } from '@/lib/events';
+import { addSalesToShift, getCashDrawerId } from '@/lib/cashbox-store';
+import { assertCurrencyUsable } from '@/lib/money-engine';
 import { getCurrencySymbolByCode, resolveInvoiceCurrencySymbol } from '@/lib/currencies';
 import { loadCustomersCloud } from '@/lib/cloud/customers-cloud';
 import { addActivityLog } from '@/lib/activity-log';
@@ -201,77 +203,40 @@ export function MaintenancePanel({
         }
       }
 
-      // ✅ Add to invoices using Cloud API
-      const invoice = await addInvoiceCloud({
-        type: 'maintenance',
-        customerId: matchedCustomer?.id,
-        customerName: effectiveName,
+      // ACC-03 (migration 20261207030000): the invoice, its service line (cost = parts cost), the partners' profit, the debt
+      // and the drawer movement are written by ONE server transaction (process_maintenance_invoice_atomic). Queue-first
+      // like a POS sale: the client operation id makes a replay return the first result, offline or online.
+      assertCurrencyUsable(selectedCurrency.code); // F-05: a currency without its rate is refused, never converted at 1
+      const operationId = crypto.randomUUID();
+      const drawerShiftId = paymentType === 'cash' ? getCashDrawerId() : null;
+      const operation = buildMaintenanceOperation({
+        paymentType,
+        customerName: customerName.trim() ? effectiveName : '',
         customerPhone,
-        items: [],
-        subtotal: servicePrice,
-        discount: 0,
-        total: servicePrice,
-        totalInCurrency: servicePriceInCurrency,
+        customerId: matchedCustomer?.id,
+        servicePrice,
+        partsCost,
+        description: fullDescription,
+        serviceType: getServiceLabel(),
+        productType: getProductLabel(),
         currency: selectedCurrency.code,
         currencySymbol: effectiveCurrencySymbol,
         currencyName: selectedCurrency.name,
-        exchangeRate: selectedCurrency.rate || 1,
-        paymentType,
-        status: paymentType === 'cash' ? 'paid' : 'pending',
-        serviceDescription: fullDescription,
-        serviceType: getServiceLabel(),
-        productType: getProductLabel(),
-        partsCost,
-        profit,
-      });
-
-      if (!invoice) {
-        toast.error('فشل في حفظ الفاتورة');
-        return;
-      }
-
-      if (matchedCustomer?.id) {
-        import('@/lib/cloud/customers-cloud').then(({ updateCustomerStatsCloud }) => {
-          updateCustomerStatsCloud(matchedCustomer.id).catch(() => {});
-        });
-      }
+        exchangeRate: selectedCurrency.rate,
+        drawerShiftId,
+        cashierId: user?.id,
+        cashierName: profile?.full_name || user?.email || undefined,
+      }, operationId, new Date().toISOString());
+      addToQueueIfNotExists('maintenance_invoice', operation as unknown as Record<string, unknown>, operationId, 10);
+      const invoice = { id: String(operation.bundle.invoiceNumber) };
+      emitEvent(EVENTS.INVOICES_UPDATED, null);
 
       // ✅ تصحيح محاسبي: تكلفة القطع (partsCost) مخصومة مسبقاً من مجمل الربح (COGS)
       // ولا يتم تسجيلها كمصروف تشغيلي إضافي لمنع الخصم المزدوج وتجنب تزييف عجز/فائض الوردية النقدية
 
-      // ✅ Distribute profit to partners (category: صيانة) - Cloud API
-      if (profit > 0) {
-        await distributeDetailedProfitCloud(
-          [{ category: 'صيانة', profit }],
-          invoice.id,
-          customerName,
-          paymentType === 'debt'
-        );
-      }
-
-      // ✅ Create debt record if payment is debt - Cloud API
-      if (paymentType === 'debt') {
-        await addDebtFromInvoiceCloud(invoice.id, effectiveName, customerPhone, servicePrice);
-      }
-
-      // ✅ تسجيل النقد في الوردية والصندوق فوراً إذا كان الدفع نقداً
-      if (paymentType === 'cash' && servicePrice > 0) {
-        try {
-          const { updateCashboxBalance } = await import('@/lib/cashbox-store');
-          updateCashboxBalance(servicePrice, 'sale', selectedCurrency.code, servicePriceInCurrency);
-
-          const { syncActiveShiftTransactionCloud } = await import('@/lib/cloud/cashbox-cloud');
-          await syncActiveShiftTransactionCloud(
-            'sale',
-            servicePrice,
-            selectedCurrency.code,
-            servicePriceInCurrency,
-            invoice.id,
-            `خدمة صيانة - ${effectiveName} - ${invoice.id}`
-          );
-        } catch (err) {
-          console.warn('[MaintenancePanel] Failed to record cash in shift:', err);
-        }
+      // ✅ النقد يظهر في الوردية على الجهاز فوراً؛ الخادم يسجّل حركة الصندوق مع الفاتورة (لا حركة ثانية من الجهاز)
+      if (paymentType === 'cash') {
+        addSalesToShift(operation.servicePrice, profit, partsCost, selectedCurrency.code, operation.currencyAmount ?? undefined, operationId, drawerShiftId != null);
       }
 
       // Log activity with detailed information
@@ -322,7 +287,7 @@ export function MaintenancePanel({
       resetForm();
     } catch (error) {
       console.error('[MaintenancePanel] Error saving:', error);
-      toast.error('حدث خطأ أثناء الحفظ');
+      toast.error(error instanceof Error && error.message ? error.message : 'حدث خطأ أثناء الحفظ');
     } finally {
       savingRef.current = false;
       setIsSaving(false);

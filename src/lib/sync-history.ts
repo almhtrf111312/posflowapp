@@ -65,6 +65,7 @@ const TYPE_LABELS: Record<string, string> = {
   expense_reverse: 'تراجع عن مصروف',
   partner_withdrawal: 'سحب شريك',
   store_credit_op: 'رصيد متجر',
+  maintenance_invoice: 'فاتورة صيانة',
   maintenance_upsert: 'فاتورة صيانة',
   maintenance_delete: 'حذف فاتورة صيانة',
   shift_open: 'فتح وردية',

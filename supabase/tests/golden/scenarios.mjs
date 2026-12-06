@@ -1690,6 +1690,76 @@ export async function runQaFixes(k, newWorldFn) {
     check('GEM ACC-02 ...the cache agrees', await w2.expected(gen), 0);
     check('GEM ACC-02 ...one USD withdrawal of the opening 500', Number((await w2.one(`select coalesce(sum(amount),0)::float8 a from public.shift_transactions where shift_id=$1 and reference_id like 'zero:gem-zero-1:USD%'`, [gen])).a), 500);
   }
+
+  // MNT (ACC-03, migration 20261207030000): a maintenance invoice is ONE transaction — invoice + service line (cost = parts)
+  // + partner profit + debt + drawer movement; idempotent; a refusal leaves nothing behind.
+  // DLY (migration 20261207040000): an invoice posted later with its earlier sale time still pays the partners.
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100);
+    const gp = (await w.one(`insert into public.partners(user_id,name,share_percentage,access_all) values ($1,'MNT all',50,true) returning id`, [OWNER])).id;
+    const cu = (await w.one(`insert into public.customers(user_id,name) values ($1,'Repair Client') returning id`, [OWNER])).id;
+    const pBal = async () => w.one(`select current_balance::float8 b, pending_profit::float8 p from public.partners where id=$1`, [gp]);
+    const nInv = async () => Number((await w.one(`select count(*)::int n from public.invoices where invoice_type='maintenance'`)).n);
+    const mnt = (op, pay, name, price, parts, ccy = 'USD', rate = null, shift = sh, amt = null, at = null) =>
+      w.one(`select public.process_maintenance_invoice_atomic($1,$2,$3,'',$4,$5,'شاشة - هاتف',$6,$7,$8::uuid,$9,$10::timestamptz) r`, [op, pay, name, price, parts, ccy, rate, shift, amt, at]);
+    const e0 = await w.expected(sh);
+    const r1 = (await mnt('mnt-cash-0001', 'cash', '', 50, 20)).r;
+    const i1 = await w.one(`select invoice_type t, total::float8 total, profit::float8 profit, status, customer_name c, notes from public.invoices where id=$1`, [r1.invoice_id]);
+    check('MNT cash: invoice type maintenance, total 50, profit 50 - 20 parts = 30', `${i1.t}/${i1.total}/${i1.profit}/${i1.status}`, 'maintenance/50/30/paid');
+    check('MNT cash: default customer label and the description as notes', `${i1.c}|${i1.notes}`, 'فاتورة صيانة نقدي|شاشة - هاتف');
+    const l1 = await w.one(`select count(*)::int n, max(cost_price)::float8 c, max(category_snapshot) k, bool_and(product_id is null) np from public.invoice_items where invoice_id=$1`, [r1.invoice_id]);
+    check('MNT cash: one service line, no product, cost = parts 20, category صيانة', `${l1.n}/${l1.c}/${l1.k}/${l1.np}`, '1/20/صيانة/true');
+    check('MNT cash: drawer +50 in the same transaction (one sale row)', (await w.expected(sh)) - e0, 50);
+    check('MNT cash: ...the row is keyed by the operation id', Number((await w.one(`select count(*)::int n from public.shift_transactions where shift_id=$1 and type='sale' and reference_id='mnt-cash-0001'`, [sh])).n), 1);
+    check('MNT cash: general partner 50% of 30 = 15, confirmed', (await pBal()).b, 15);
+    const r1b = (await mnt('mnt-cash-0001', 'cash', '', 50, 20)).r;
+    check('MNT replay: same invoice, already processed, nothing doubled', `${r1b.already_processed}/${r1b.invoice_number === r1.invoice_number}/${(await w.expected(sh)) - e0}/${(await pBal()).b}/${await nInv()}`, 'true/true/50/15/1');
+
+    const r2 = (await mnt('mnt-debt-0001', 'debt', 'repair client', 40, 10)).r;
+    const d2 = await w.one(`select total_debt::float8 t, remaining_debt::float8 r, customer_id c from public.debts where invoice_id=$1`, [r2.invoice_number]);
+    check('MNT debt: debt 40 for the registered customer (case-insensitive name)', `${d2.t}/${d2.r}/${d2.c === cu}`, '40/40/true');
+    check('MNT debt: no drawer movement', (await w.expected(sh)) - e0, 50);
+    check('MNT debt: partner share 15 is PENDING until paid', `${(await pBal()).b}/${(await pBal()).p}`, '15/15');
+    check('MNT debt: customer open debt +40', Number((await w.one(`select total_debt::float8 d from public.customers where id=$1`, [cu])).d), 40);
+
+    truthy('MNT debt for an unregistered customer is refused', (await w.fails(mnt('mnt-debt-0002', 'debt', 'Nobody', 40, 10))) !== null);
+    const closed = await w.newShift(0);
+    await w.db.query(`update public.cash_shifts set closed_at=now() where id=$1`, [closed]);
+    const sh2 = await w.newShift(100);
+    const f20 = await w.fails(mnt('mnt-cash-0003', 'cash', '', 50, 20, 'USD', null, closed));
+    truthy('MNT cash on a closed shift is refused with (F-20)', String(f20).includes('(F-20)'));
+    truthy('MNT foreign currency without a rate is refused (F-05)', (await w.fails(mnt('mnt-try-0001', 'cash', '', 50, 20, 'TRY', null, sh2))) !== null);
+    check('MNT ...the refused calls wrote nothing (2 invoices, partner 15/15)', `${await nInv()}/${(await pBal()).b}/${(await pBal()).p}`, '2/15/15');
+
+    const e2 = await w.expected(sh2);
+    await mnt('mnt-try-0002', 'cash', '', 50, 20, 'TRY', 34, sh2, 1700);
+    const t2 = await w.one(`select amount::float8 a, currency_amount::float8 ca, exchange_rate::float8 x from public.shift_transactions where reference_id='mnt-try-0002'`);
+    check('MNT TRY: drawer 50 USD = 1,700 TRY at 34', `${t2.a}/${t2.ca}/${t2.x}/${(await w.expected(sh2)) - e2}`, '50/1700/34/50');
+    truthy('MNT TRY: a received amount that does not match the rate is refused', (await w.fails(mnt('mnt-try-0003', 'cash', '', 50, 20, 'TRY', 34, sh2, 1000))) !== null);
+
+    const before = (await pBal()).b;
+    const at = new Date(Date.now() - 3 * 3600e3).toISOString();
+    const r3 = (await mnt('mnt-late-0001', 'cash', '', 30, 10, 'USD', null, sh2, null, at)).r;
+    check('MNT/DLY offline invoice posted 3 h later keeps its time and still pays the partner (+10)', `${Math.round((Date.now() - Date.parse(r3.created_at)) / 3600e3)}/${(await pBal()).b - before}`, '3/10');
+
+    const rf = await w.fails(w.q(`select * from public.refund_invoice_atomic($1,'online',$2::uuid,'USD',null,1,'drawer')`, [r1.invoice_number, sh2]));
+    check('MNT full refund of a maintenance invoice succeeds (no stock to return)', rf, null);
+    check('MNT ...status refunded and the partner share reversed (-15)', `${(await w.one(`select status from public.invoices where id=$1`, [r1.invoice_id])).status}/${(await pBal()).b}`, `refunded/${before + 10 - 15}`);
+
+    // DLY on a POS sale: the same one-hour guard skipped every POS sale posted more than one hour late
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'DLY',10,6,10) returning id`, [OWNER])).id;
+    const items = JSON.stringify([{ product_id: pr, product_name: 'DLY', quantity: 1, unit_price: 10, amount_usd: 10, amount_original: 10 }]);
+    const b0 = (await pBal()).b;
+    const s = await w.one(`select * from public.process_pos_sale_atomic($1,'cash','C','',10,0,0,0,0,10,4,'USD',null::uuid,$2::jsonb,0,1,null,$3::timestamptz)`, [w.op('dly'), items, at]);
+    check('DLY POS cash sale posted 3 h late pays the partner 50% of 4 = 2 (was 0)', (await pBal()).b - b0, 2);
+    const old = await w.one(`insert into public.invoices(user_id,invoice_number,total,subtotal,profit,payment_type,status,currency,exchange_rate,invoice_type,created_at)
+      values ($1,'DLY-OLD',10,10,4,'cash','paid','USD',1,'sale',now()-interval '3 hours') returning id`, [OWNER]);
+    await w.db.query(`insert into public.invoice_items(invoice_id,product_name,quantity,unit_price,cost_price,amount_usd,profit) values ($1,'x',1,10,6,10,4)`, [old.id]);
+    const late = (await w.one(`select public.distribute_invoice_partner_profits_atomic($1) r`, [old.id])).r;
+    check('DLY an OLD invoice distributed later by a separate call is still skipped (stale guard kept)', `${late.skipped}/${(await pBal()).b - b0}`, 'stale_invoice/2');
+    truthy('DLY sale invoice exists', !!s.invoice_id);
+  }
 }
 
 

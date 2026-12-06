@@ -59,7 +59,7 @@ const LABEL_TONE: Partial<Record<LargeCardTone, string>> = {
 const AFTER = /^([+\-\u2212]?[\d.,\u00a0]+)\s+(\S.*)$/;
 function Amount({ text }: { text: string }) {
   const m = AFTER.exec(text);
-  const size = 'text-[clamp(13px,4.3vw,18px)]';
+  const size = 'text-[clamp(12.5px,3.7vw,15px)]';
   if (!m) return <span dir="ltr" className={cn('block whitespace-nowrap tabular-nums', size)}>{text}</span>;
   return (
     <span dir="rtl" className={cn('flex items-baseline justify-end gap-1 whitespace-nowrap', size)}>
@@ -76,22 +76,22 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
         {/* Right (RTL start): name, stock, divider, price lines */}
         <div className="min-w-0 flex-1 py-1 ps-1.5">
           <h3
-            className="cursor-pointer break-words text-[17px] font-bold leading-snug text-foreground transition-colors hover:text-primary sm:text-lg"
+            className="cursor-pointer break-words text-[15px] font-bold leading-snug text-foreground transition-colors hover:text-primary sm:text-base"
             title={p.name}
             onClick={p.onEdit}
           >
             {p.name}
           </h3>
-          <div className="mt-0.5 text-[13px] text-muted-foreground">{p.stockLine}</div>
+          <div className="mt-0.5 text-[12px] text-muted-foreground">{p.stockLine}</div>
           {p.extra}
-          <div className="my-2 h-px bg-border" />
-          <div className="space-y-1.5">
+          <div className="my-1.5 h-px bg-border" />
+          <div className="space-y-1">
             {p.rows.map(r => (
               <div key={r.key} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0">
-                <span className={cn('whitespace-nowrap text-[13px] font-semibold text-muted-foreground', LABEL_TONE[r.tone])}>{r.label}</span>
+                <span className={cn('whitespace-nowrap text-[12px] font-semibold text-muted-foreground', LABEL_TONE[r.tone])}>{r.label}</span>
                 <span className={cn('mr-auto text-left font-bold leading-tight', TONE[r.tone])}>
                   <Amount text={r.value} />
-                  {r.sub && <span dir="ltr" className="block whitespace-nowrap text-[11px] font-medium tabular-nums text-muted-foreground">{r.sub}</span>}
+                  {r.sub && <span dir="ltr" className="block whitespace-nowrap text-[10px] font-medium tabular-nums text-muted-foreground">{r.sub}</span>}
                 </span>
               </div>
             ))}
@@ -99,13 +99,13 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
         </div>
 
         {/* Left (RTL end): image third with ⋯ menu and stock badge */}
-        <div className="relative w-[34%] min-w-[96px] max-w-[180px] shrink-0 overflow-hidden rounded-xl bg-muted/50">
-          <div className="flex h-full min-h-[112px] items-center justify-center p-1.5 pb-9">
+        <div className="relative w-[30%] min-w-[84px] max-w-[150px] shrink-0 overflow-hidden rounded-xl bg-muted/50">
+          <div className="flex h-full min-h-[96px] items-center justify-center p-1.5 pb-7">
             <ProductImage
               imageUrl={p.image || undefined}
               alt={p.name}
-              className="h-full min-h-[96px] max-h-[140px] w-full bg-transparent object-contain"
-              iconClassName="h-12 w-12 text-muted-foreground/40"
+              className="h-full min-h-[80px] max-h-[112px] w-full bg-transparent object-contain"
+              iconClassName="h-10 w-10 text-muted-foreground/40"
             />
           </div>
           {p.canEdit && (
@@ -113,11 +113,11 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="absolute end-1 top-1 flex h-8 w-8 items-center justify-center rounded-full text-foreground/80 hover:bg-background/60"
+                  className="absolute end-0.5 top-0.5 flex h-8 w-8 items-center justify-center rounded-full text-foreground/80 hover:bg-background/60"
                   aria-label={p.moreLabel}
                   title={p.moreLabel}
                 >
-                  <MoreHorizontal className="h-5 w-5" />
+                  <MoreHorizontal className="h-4 w-4" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -129,7 +129,7 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
           {p.status && (
             <span
               className={cn(
-                'absolute inset-x-1.5 bottom-1.5 truncate rounded-full px-2 py-1 text-center text-[12px] font-bold',
+                'absolute inset-x-1.5 bottom-1.5 truncate rounded-full px-2 py-0.5 text-center text-[11px] font-bold',
                 p.status === 'out_of_stock' ? 'bg-destructive text-destructive-foreground'
                   : p.status === 'low_stock' ? 'bg-warning text-warning-foreground'
                   : 'bg-success text-success-foreground',

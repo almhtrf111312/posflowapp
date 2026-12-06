@@ -42,7 +42,7 @@
   "src/components/layout/tab-paths.ts": "Maps a pathname to its primary keep-alive tab path.",
   "src/components/pos/use-sync-state.ts": "Sync state hook used by the POS cart panel.",
   "src/components/settings/surplus-profit-sync.ts": "Surplus-profit setting sync from store settings, with local cache.",
-  "src/components/support/InlineSupportChatPanel.tsx": "Inline support chat panel.",
+  "src/components/support/InlineSupportChatPanel.tsx": "Support chat panel (loads the conversation when mounted); optional className sets its height, used full-view by Contact developer",
   "src/components/support/SupportChat.tsx": "Support chat UI (FAB, chat window, message parts).",
   "src/components/support/support-helpers.ts": "Support chat formatting and message parsing helpers.",
   "src/components/auth/AppLockOverlay.tsx": "App PIN lock overlay.",

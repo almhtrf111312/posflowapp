@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ChatMessages, InputBar } from './SupportChat';
 
-export function InlineSupportChatPanel({ onClose }: { onClose: () => void }) {
+export function InlineSupportChatPanel({ onClose, className }: { onClose: () => void; className?: string }) {
   const { user } = useAuth();
   const { language, direction } = useLanguage();
   const isEn = language === 'en';
@@ -49,7 +49,8 @@ export function InlineSupportChatPanel({ onClose }: { onClose: () => void }) {
       className={cn(
         'w-full min-w-0 max-w-none rounded-2xl shadow-sm border border-border bg-card flex flex-col',
         'animate-in zoom-in-95 fade-in duration-200',
-        'h-[35.7rem] overflow-hidden'
+        'h-[35.7rem] overflow-hidden',
+        className
       )}
       dir={direction}
     >

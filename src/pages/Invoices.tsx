@@ -98,7 +98,6 @@ import {
   loadInvoicesCloud,
   loadCachedInvoicesSync,
   invalidateInvoicesCache,
-  deleteInvoiceCloud,
   refundInvoiceCloud,
   refundInvoicePartialCloud,
   markInvoiceRefundedLocally,

@@ -29,7 +29,7 @@ type QueuedData = { operationId?: string; localId?: string; uniqueKey?: string; 
 const sb = supabase;
 import { emitEvent, EVENTS } from '../events';
 import { isGuestDemoMode } from '../demo-data';
-import { roundCurrency, addCurrency, subtractCurrency, formatMoney } from '../utils';
+import { roundCurrency, addCurrency, subtractCurrency } from '../utils';
 import { roundForCurrency, fromUsd, round8 } from '../money-engine';
 import { triggerAutoBackup } from '../local-auto-backup';
 import { logActivity, diffFields } from '../activity-log';
@@ -875,92 +875,8 @@ export const updateInvoiceCloud = async (
   return null;
 };
 
-// Delete invoice
-const buildInvoiceSnapshot = (invoice: Invoice) => ({
-  invoiceNumber: invoice.id,
-  customerName: invoice.customerName,
-  customerPhone: invoice.customerPhone || '',
-  paymentType: invoice.paymentType,
-  subtotal: invoice.subtotal,
-  discount: invoice.discount,
-  total: invoice.total,
-  cashierName: invoice.cashierName || '',
-  createdAt: invoice.createdAt,
-  items: invoice.items.map(it => ({
-    name: it.name,
-    quantity: it.quantity,
-    price: it.price,
-    costPrice: it.costPrice ?? 0,
-    total: it.total,
-  })),
-});
-
-const logInvoiceDeleted = (invoice: Invoice) => {
-  logActivity('invoice_deleted', `حذف فاتورة: ${invoice.id} بقيمة ${formatMoney(roundCurrency(invoice.total))}`, {
-    entityType: 'invoice',
-    entityId: invoice.id,
-    entityName: invoice.customerName,
-    snapshot: buildInvoiceSnapshot(invoice),
-  }).catch(() => undefined);
-};
-
-const findLoadedInvoice = async (id: string): Promise<Invoice | null> =>
-  (await loadInvoicesCloud()).find(inv => inv.id === id) || null;
-
-const refreshCustomerStatsAfterDelete = async (customerId: string | null) => {
-  if (!customerId) return;
-  try {
-    const { updateCustomerStatsCloud } = await import('./customers-cloud');
-    await updateCustomerStatsCloud(customerId);
-  } catch (e) {
-    console.warn('[deleteInvoiceCloud] failed to refresh customer stats:', e);
-  }
-};
-
-export const deleteInvoiceCloud = async (id: string): Promise<boolean> => {
-  if (isGuestDemoMode()) {
-    const currentList = (invoicesCache || loadInvoicesFromLocalCache() || []).map(i =>
-      i.id === id ? { ...i, status: 'cancelled' as InvoiceStatus, updatedAt: new Date().toISOString() } : i
-    );
-    invoicesCache = currentList;
-    saveInvoicesToLocalCache(currentList);
-    emitEvent(EVENTS.INVOICES_UPDATED, null);
-    return true;
-  }
-  // Find by invoice_number (scoped via RLS get_owner_id)
-  const { data: cloudInvoice } = await sb
-    .from('invoices')
-    .select('id, customer_id')
-    .eq('invoice_number', id)
-    .maybeSingle();
-
-  if (!cloudInvoice) return false;
-
-  const invoiceBeforeDelete = await findLoadedInvoice(id);
-
-  // ✅ التزام تدقيقي مالي: عدم الحذف الفيزيائي التدميري للفواتير لحماية السجل الضريبي والمحاسبي
-  // يتم استبدال الحذف بتحويل الحالة إلى 'cancelled' مع عكس الأرباح في جدول profit_records
-  const success = await updateInSupabase('invoices', cloudInvoice.id, {
-    status: 'cancelled',
-    updated_at: new Date().toISOString(),
-  });
-
-  if (success) {
-    // ✅ عكس الأرباح في السحابة
-    const { reverseProfitCloud } = await import('./profits-cloud');
-    await reverseProfitCloud(id).catch(err => {
-      console.warn('[deleteInvoiceCloud] Failed to reverse profit record:', err);
-    });
-
-    if (invoiceBeforeDelete) logInvoiceDeleted(invoiceBeforeDelete);
-    invalidateInvoicesCache();
-    emitEvent(EVENTS.INVOICES_UPDATED, null);
-    // ✅ إعادة احتساب أرقام العميل بدون هذه الفاتورة
-    await refreshCustomerStatsAfterDelete(cloudInvoice.customer_id);
-  }
-
-  return success;
-};
+// W-18 (audit 2026-12-07): the old status-only invoice delete (deleteInvoiceCloud) was removed. It had no caller since
+// W-5 (D-42(4)) and wrote the invoice status and profit_records directly (F-25); the app uses the full refund instead.
 
 export interface RefundAllocation {
   method: 'cash' | 'transfer';

@@ -6,7 +6,6 @@
  */
 import { supabase } from '@/integrations/supabase/client';
 const sb = supabase;
-import { getOwnerIdForInsert } from '../supabase-store';
 import { addToQueue } from '../sync-queue';
 import { roundCurrency } from '../utils';
 
@@ -37,24 +36,3 @@ export const addGrossProfitCloud = async (input: CloudProfitInput): Promise<bool
   }
 };
 
-/** عكس ربح الفاتورة (للمرتجع/الحذف) - يضع is_reversed=true */
-export const reverseProfitCloud = async (invoiceId: string): Promise<boolean> => {
-  const ownerId = await getOwnerIdForInsert();
-  if (!ownerId) return false;
-  const reversedAt = new Date().toISOString();
-
-  try {
-    const { error } = await sb
-      .from('profit_records')
-      .update({ is_reversed: true, reversed_at: reversedAt })
-      .eq('user_id', ownerId) // ✅ ضمان فك ربحية سجل المالك
-      .eq('invoice_id', invoiceId)
-      .eq('is_reversed', false);
-    if (error) throw error;
-    return true;
-  } catch (e) {
-    console.warn('[profits-cloud] reverse failed, queued:', e);
-    try { addToQueue('profit_reverse', { invoiceId, userId: ownerId, reversedAt }); } catch { /* noop */ }
-    return false;
-  }
-};

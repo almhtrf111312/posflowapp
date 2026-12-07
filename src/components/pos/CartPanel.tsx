@@ -53,7 +53,6 @@ import { loadCustomers, Customer } from '@/lib/customers-store';
 import { getNextInvoiceNumber } from '@/lib/invoices-store';
 import { addActivityLog } from '@/lib/activity-log';
 import { addGrossProfit } from '@/lib/profits-store';
-import { distributeDetailedProfitCloud } from '@/lib/cloud/partners-cloud';
 import { useAuth } from '@/hooks/auth-context';
 import { useUserRole } from '@/hooks/user-role-context';
 import { printHTML, printInvoice, PrintableInvoice, getStoreSettings, getPrintSettings } from '@/lib/native-print';

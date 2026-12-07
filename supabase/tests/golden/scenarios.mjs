@@ -2042,4 +2042,35 @@ export async function runQaFixes(k, newWorldFn) {
     x = await g();
     check('DPP cash sale: share 20 confirmed at once', `${round2(x.c - b4.c)}/${round2(x.p - b4.p)}`, '20/0');
   }
+
+  // W17 (migration 20261207100000, audit 2026-12-07): the profit_records row of a PARTIAL refund keeps revenue NET of tax,
+  // like the sale snapshot (revenue = total - tax). Sum of the invoice's rows = the new net revenue of the invoice.
+  {
+    const w = await newWorldFn();
+    await w.q(`insert into public.stores(user_id,name,tax_enabled,tax_rate) values ($1,'W17',true,10) on conflict (user_id) do update set tax_enabled=true, tax_rate=10`, [OWNER]);
+    const sh = await w.newShift(100);
+    const P = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W17 P',10,5,100) returning id`, [OWNER])).id;
+    const Q = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W17 Q',11,5,100) returning id`, [OWNER])).id;
+    const sell = async (prod, q, price, disc, taxMode, total) => w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','W17','',$2,$3,0,0,0,$4,0,'USD',null::uuid,$5::jsonb,0,1,$6,$7::uuid,null,null,'cash')`,
+      [w.op('w17'), q * price, disc, total, JSON.stringify([{ product_id: prod, product_name: 'W17', quantity: q, unit_price: price, amount_usd: q * price, amount_original: q * price, cost_price: 0 }]), taxMode, sh]);
+    const rows = async (n) => w.one(`select coalesce(sum(revenue),0)::float8 rev, coalesce(sum(gross_profit),0)::float8 gp, count(*)::int c,
+      min(revenue)::float8 neg from public.profit_records where invoice_id in ($1,(select id::text from public.invoices where invoice_number=$1)) and not is_reversed`, [n]);
+    const net = async (n) => w.one(`select (total - tax_amount)::float8 v from public.invoices where invoice_number=$1`, [n]);
+    const refund = (n, prod, q) => w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [n, JSON.stringify([{ product_id: prod, quantity: q }]), w.op('w17r'), sh]);
+
+    // tax added 10% on 100 with a 10 discount: total 99, tax 9, net revenue 90. Refund 2 of 10 units: net revenue -18 (was -19.8)
+    const a = await sell(P, 10, 10, 10, 'exclusive', 99);
+    await refund(a.invoice_number, P, 2);
+    const ra = await rows(a.invoice_number);
+    check('W17 tax added: the partial refund row has revenue -18 net of tax (was -19.8)', ra.neg, -18);
+    check('W17 tax added: sale + refund rows = the new net revenue 72', `${ra.rev}/${(await net(a.invoice_number)).v}`, '72/72');
+
+    // tax-inclusive 10%: 4 x 11 = 44, net 40. Refund 1 unit: revenue -10 (was -11)
+    const b = await sell(Q, 4, 11, 0, 'inclusive', 44);
+    await refund(b.invoice_number, Q, 1);
+    const rb = await rows(b.invoice_number);
+    check('W17 tax-inclusive: the partial refund row has revenue -10 net of tax (was -11)', rb.neg, -10);
+    check('W17 tax-inclusive: sale + refund rows = the new net revenue 30', `${rb.rev}/${(await net(b.invoice_number)).v}`, '30/30');
+    check('W17 profit of the rows unchanged: 20 - 5 = 15', rb.gp, 15);
+  }
 }

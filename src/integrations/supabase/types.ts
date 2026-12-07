@@ -4291,6 +4291,7 @@ export type Database = {
           _exchange_rate?: number
           _items: Json
           _operation_id: string
+          _payment_method?: string
           _payment_type: string
           _profit: number
           _sale_at?: string

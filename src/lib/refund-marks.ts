@@ -37,3 +37,10 @@ export const remainingRefundQuantities = <T extends RefundableItemLike>(items: T
   });
   return out;
 };
+
+// W-5 / Q-4 (owner 2026-12-07): the dashboard «حذف» on a recent invoice is the same full refund as the invoices page
+// (stock, drawer, partner shares, debt and profit all reversed by the refund RPC); it opens that page's refund dialog.
+export const INVOICE_REFUND_ACTION = 'refund';
+export const invoiceRefundLink = (invoiceId: string): string =>
+  `/invoices?${new URLSearchParams({ invoice: invoiceId, action: INVOICE_REFUND_ACTION }).toString()}`;
+export const isRefundAction = (action: string | null | undefined): boolean => action === INVOICE_REFUND_ACTION;

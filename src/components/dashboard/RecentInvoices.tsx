@@ -28,7 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from '@/lib/sonner-bridge';
 import { resolveInvoiceCurrencySymbol } from '@/lib/currencies';
-import { loadInvoicesCloud, deleteInvoiceCloud, Invoice } from '@/lib/cloud/invoices-cloud';
+import { loadInvoicesCloud, Invoice } from '@/lib/cloud/invoices-cloud';
+import { invoiceRefundLink } from '@/lib/refund-marks';
 import { getStoreSettings, getPrintSettings } from '@/lib/print-utils';
 import { shareInvoice, InvoiceShareData } from '@/lib/native-share';
 import { EVENTS } from '@/lib/events';
@@ -131,22 +132,11 @@ export function RecentInvoices() {
     navigate('/pos');
   };
 
+  // W-5 / Q-4 (owner 2026-12-07): «حذف» is the full refund of the invoices page — it reverses stock, drawer, partner
+  // shares, debt and profit through the refund RPC. The old path only set status = cancelled and reversed the profit row.
   const handleDeleteInvoice = (invoice: Invoice) => deleteGuard.run(async () => {
-    const toastId = `delete-invoice-${invoice.id}`;
-    toast.loading(isEn ? `Deleting invoice ${invoice.id}...` : `جاري حذف الفاتورة ${invoice.id}...`, { id: toastId });
-    try {
-      const success = await deleteInvoiceCloud(invoice.id);
-      if (success) {
-        toast.success(isEn ? `Invoice ${invoice.id} deleted` : `تم حذف الفاتورة ${invoice.id}`, { id: toastId });
-        loadData();
-        setShowViewDialog(false);
-      } else {
-        toast.error(isEn ? 'Failed to delete invoice' : 'فشل في حذف الفاتورة', { id: toastId });
-      }
-    } catch (err) {
-      console.error('[handleDeleteInvoice]', err);
-      toast.error(isEn ? 'Failed to delete invoice' : 'فشل في حذف الفاتورة', { id: toastId });
-    }
+    setShowViewDialog(false);
+    navigate(invoiceRefundLink(invoice.id));
   });
 
   const handleViewAll = () => {

@@ -191,3 +191,15 @@ export function currenciesFromMovements(
   if (!map.USD) row('USD');
   return map;
 }
+
+/**
+ * D-38 (owner 2026-12-07): cash the customer hands over (a cash sale, the down payment of a credit sale, a cash
+ * maintenance invoice) must land in a drawer — the open shift or the general store drawer. With no drawer at all the
+ * operation is refused (the server refuses it too); a digital payment or a zero amount needs no drawer.
+ */
+export const NO_DRAWER_FOR_CASH_MESSAGE = 'لا يوجد صندوق يستلم هذا المبلغ النقدي: افتح وردية أولاً';
+export function cashWithoutDrawerRefusal(input: { cashAmount: number; digital?: boolean; drawerId: string | null | undefined }): string | null {
+  if (input.digital) return null;
+  if (!(Number(input.cashAmount) > 0.000000005)) return null;
+  return input.drawerId ? null : NO_DRAWER_FOR_CASH_MESSAGE;
+}

@@ -142,7 +142,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { useDeferWhileHidden } from '@/contexts/page-activity-context';
 import { getLocalDateString, DateQuickFilter, isInvoiceToday, isInvoiceThisWeek, isInvoiceThisMonth, isInvoiceThisYear, isInvoiceCustomDate, isInvoiceInRange } from '@/lib/invoice-date-filters';
 
-import { isInvoicePartiallyRefunded as isPartiallyRefundedInvoice, remainingRefundQuantities as remainingItemQuantities } from '@/lib/refund-marks';
+import { isInvoicePartiallyRefunded as isPartiallyRefundedInvoice, remainingRefundQuantities as remainingItemQuantities, isRefundAction } from '@/lib/refund-marks';
 
 // مفتاح موحّد لبنود الاسترداد (يُستخدم في الاختيار والإرسال معًا)
 const refundKey = (item: { productId?: string; name: string }): string =>
@@ -730,7 +730,8 @@ export default function Invoices() {
     const found = filteredInvoices[idx];
     setTimeout(() => {
       document.querySelector(`[data-invoice-id="${CSS.escape(target)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      handleView(found);
+      if (pendingRefundRef.current) { pendingRefundRef.current = false; handleRefund(found); }
+      else handleView(found);
     }, 350);
     setTimeout(() => setFocusedInvoiceId(null), 4000);
   }, [filteredInvoices]);
@@ -805,6 +806,8 @@ export default function Invoices() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [focusedInvoiceId, setFocusedInvoiceId] = useState<string | null>(null);
   const pendingFocusRef = useRef<string | null>(null);
+  // W-5: the dashboard «حذف» opens this page's full refund for the invoice (?invoice=…&action=refund)
+  const pendingRefundRef = useRef(false);
   useEffect(() => {
     const type = searchParams.get('type');
     const payment = searchParams.get('payment');
@@ -813,6 +816,7 @@ export default function Invoices() {
     const refunded = searchParams.get('refunded');
     const invoiceId = searchParams.get('invoice');
     const q = searchParams.get('q');
+    const action = searchParams.get('action');
     if (!type && !payment && !from && !to && !refunded && !invoiceId && !q) return;
     setActiveMainTab('sales');
     setSearchQuery(q || '');
@@ -828,6 +832,7 @@ export default function Invoices() {
       setDateQuickFilter('all');
     }
     pendingFocusRef.current = invoiceId;
+    pendingRefundRef.current = !!invoiceId && isRefundAction(action);
     // إزالة المعاملات من الرابط حتى لا تُعاد عند الرجوع أو التحديث
     setSearchParams(new URLSearchParams(), { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -218,6 +218,22 @@ export const isShiftRequiredForCurrentUser = (): boolean => decideForCurrentUser
 /** The drawer a cash operation goes to: the open shift, else the general drawer when a shift is not required (D-35). */
 export const getCashDrawerId = (): string | null => decideForCurrentUser().drawerId;
 
+/**
+ * D-38 (2026-12-07): the drawer for cash the customer hands over. When no shift is required and the general drawer is not
+ * known on this device yet (first use, cache cleared), it is created/fetched from the cloud first (online, 2.5 s at most),
+ * so the sale is not refused for a drawer that exists on the server. Null = no drawer (the caller refuses).
+ */
+export const resolveCashDrawerId = async (): Promise<string | null> => {
+  const now = getCashDrawerId();
+  if (now || decideForCurrentUser().shiftRequired) return now;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  try {
+    const { ensureGeneralDrawerCloud } = await import('./cloud/cashbox-cloud');
+    await Promise.race([ensureGeneralDrawerCloud(), new Promise(resolve => setTimeout(resolve, 2500))]);
+  } catch { /* stays null */ }
+  return getCashDrawerId();
+};
+
 // Helper to initialize multi-currency shift totals dynamically
 export const initShiftCurrencies = (
   openingUSD: number = 0,

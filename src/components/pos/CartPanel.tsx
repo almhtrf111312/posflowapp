@@ -61,7 +61,8 @@ import { isNativeAndroid } from '@/lib/printer/posflow-printer';
 import { getStoredPrinterConfig } from '@/lib/printer/printer-config';
 import { shareInvoice, InvoiceShareData } from '@/lib/native-share';
 import { playSaleComplete, playDebtRecorded } from '@/lib/sound-utils';
-import { addSalesToShift, addDigitalSaleToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser } from '@/lib/cashbox-store';
+import { addSalesToShift, addDigitalSaleToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser, resolveCashDrawerId } from '@/lib/cashbox-store';
+import { cashWithoutDrawerRefusal } from '@/lib/shift-adopt';
 import { recordActivity } from '@/lib/auto-backup';
 import { useLanguage } from '@/hooks/language-context';
 import { getLocalizedUnit } from '@/lib/product-units';
@@ -705,6 +706,17 @@ export function CartPanel({
       showToast.error(isEn ? 'Open a shift before selling' : 'يجب فتح وردية قبل البيع', { persistent: false });
       return;
     }
+    // D-38 (owner 2026-12-07): cash with no drawer at all (no shift, no general drawer) is refused, here and on the server.
+    {
+      const refusal = cashWithoutDrawerRefusal({ cashAmount: total, digital: payMethod === 'digital', drawerId: payMethod === 'digital' ? null : await resolveCashDrawerId() });
+      if (refusal) {
+        if (globalLock.lockId) releaseLock(globalLock.lockId);
+        savingRef.current = false;
+        setIsSaving(false);
+        showToast.error(isEn ? 'No drawer can receive this cash: open a shift first' : refusal, { persistent: false });
+        return;
+      }
+    }
 
     // 🛡️ فحص سلامة أصناف السلة
     const validation = await validateCartProducts(cart);
@@ -1189,6 +1201,17 @@ export function CartPanel({
     const totalSnapshot = round8(total);
     // 💵 الدفعة الأولى المقبوضة عند البيع المؤجل أو المركب (محوّلة للدولار) — تُخصم من الدين وتدخل الصندوق
     const downPaymentSnapshot = round8(Math.max(0, Math.min(receivedUSD, totalSnapshot)));
+    // D-38 (owner 2026-12-07): a cash down payment needs a drawer too (refused here and on the server without one).
+    {
+      const refusal = cashWithoutDrawerRefusal({ cashAmount: downPaymentSnapshot, digital: payMethod === 'digital', drawerId: downPaymentSnapshot > 0 && payMethod !== 'digital' ? await resolveCashDrawerId() : null });
+      if (refusal) {
+        if (globalLock.lockId) releaseLock(globalLock.lockId);
+        savingRef.current = false;
+        setIsSaving(false);
+        showToast.error(isEn ? 'No drawer can receive this cash: open a shift first' : refusal, { persistent: false });
+        return;
+      }
+    }
     const debtRemainingSnapshot = round8(totalSnapshot - downPaymentSnapshot);
     const customerPhoneSnapshot = customerPhone;
 

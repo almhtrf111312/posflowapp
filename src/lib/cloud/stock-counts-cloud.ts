@@ -113,9 +113,16 @@ export async function saveStockCount(params: {
   if (params.status === 'completed' && params.applyAdjustments) {
     for (const it of params.items) {
       if (it.variance === 0) continue;
-      await sb.from('products').update({
-        quantity: it.actual_qty
-      }).eq('id', it.product_id);
+      // W-3 (migration 20261207070000): the counted quantity goes through adjust_stock_atomic, one operation per count line
+      // (a re-save never applies twice); the difference from the expected quantity is applied, so a sale made while the
+      // count was open is kept.
+      const { adjustStockCloud } = await import('./products-cloud');
+      await adjustStockCloud(it.product_id, {
+        operationId: `count:${countId}:${it.product_id}`,
+        quantity: it.actual_qty,
+        seen: it.expected_qty,
+        source: 'stock_count',
+      });
 
       if (it.variance < 0) {
         const lostQty = Math.abs(it.variance);

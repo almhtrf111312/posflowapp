@@ -263,14 +263,26 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         const ownerId = await getOwnerIdForInsert();
         if (!ownerId) throw new Error('No owner id');
         const cleanProduct = filterTablePayload('products', product as Record<string, unknown>);
+        // W-3: a replay of a product that already exists must not overwrite its stock (sales since then; the server also
+        // refuses a direct quantity change), so an existing row is left as is.
         return assertSuccess(
-          sb.from('products').upsert(asInsert<'products'>({ ...cleanProduct, user_id: ownerId }), { onConflict: 'id' })
+          sb.from('products').upsert(asInsert<'products'>({ ...cleanProduct, user_id: ownerId }), { onConflict: 'id', ignoreDuplicates: true })
         );
       }
       if (data._operation === 'product_update') {
         if (!data.id || !data.updates || typeof data.updates !== 'object') throw new Error('Invalid product update');
-        const cleanUpdates = filterTablePayload('products', data.updates as Record<string, unknown>);
-        return assertSuccess(sb.from('products').update(asUpdate<'products'>(cleanUpdates)).eq('id', String(data.id)));
+        // W-3: the quantity goes through adjust_stock_atomic with the action's operation id (applied once)
+        const { stockChangeFromQueue } = await import('../stock-adjust');
+        const { rest, stock } = stockChangeFromQueue(data as Parameters<typeof stockChangeFromQueue>[0], operation.id);
+        const cleanUpdates = filterTablePayload('products', rest);
+        if (Object.keys(cleanUpdates).length > 0) {
+          await assertSuccess(sb.from('products').update(asUpdate<'products'>(cleanUpdates)).eq('id', String(data.id)));
+        }
+        if (stock) {
+          const { adjustStockCloud } = await import('./products-cloud');
+          await adjustStockCloud(String(data.id), stock);
+        }
+        return true;
       }
       if (data._operation === 'product_delete') {
         if (!data.id) throw new Error('Missing product id for deletion');

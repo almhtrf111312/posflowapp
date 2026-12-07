@@ -5,7 +5,9 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist"] },
+  // FROZEN modules (AGENTS.md invariant 1: never read or edit). Owner 2026-12-07: keep them frozen and stop their 3 known
+  // lint errors from failing lint — they are excluded from lint instead of being edited.
+  { ignores: ["dist", "src/pages/Warehouses.tsx", "src/pages/StockTransfer.tsx", "src/lib/cloud/warehouses-cloud.ts"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

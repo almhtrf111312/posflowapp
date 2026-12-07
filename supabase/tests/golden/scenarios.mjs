@@ -1356,9 +1356,11 @@ export async function runQaFixes(k, newWorldFn) {
     await refused('S2 cashier cannot edit a drawer movement', CASH, `update public.shift_transactions set amount=1 where id=$1`, [tx]);
     await refused('S2 owner cannot delete a drawer movement either (append-only)', OWNER, `delete from public.shift_transactions where id=$1`, [tx]);
     const closedMsg = await as(CASH, `insert into public.shift_transactions(user_id, shift_id, type, amount, currency, exchange_rate, reference_id) values ($1,$2,'sale',3,'USD',1,'s2-late')`, [OWNER, closed]);
-    truthy('S2 a movement for a closed shift is refused with (F-20) so the queue parks it', closedMsg !== null && closedMsg.includes('(F-20)'));
+    // W-1 closed (owner 2026-12-07, migration 20261207060000): a DIRECT movement is refused whatever the shift; the app's path
+    // (record_shift_movement_atomic) still answers a closed shift with (F-20) — golden MOVE.
+    truthy('S2/W-1 a direct movement for a closed shift is refused', closedMsg !== null && closedMsg.includes('العمليات الذرية'));
     await refused('S2 a zero drawer movement is refused', CASH, `insert into public.shift_transactions(user_id, shift_id, type, amount, currency, exchange_rate, reference_id) values ($1,$2,'sale',0,'USD',1,'s2-zero')`, [OWNER, sh]);
-    await allowed('S2 a normal drawer movement into the open shift still works', CASH, `insert into public.shift_transactions(user_id, shift_id, type, amount, currency, exchange_rate, reference_id) values ($1,$2,'sale',3,'USD',1,'s2-ok')`, [OWNER, sh]);
+    await refused('S2/W-1 a direct drawer movement into the open shift is refused since W-1 (owner 2026-12-07)', CASH, `insert into public.shift_transactions(user_id, shift_id, type, amount, currency, exchange_rate, reference_id) values ($1,$2,'sale',3,'USD',1,'s2-ok')`, [OWNER, sh]);
     await refused('S2 nobody marks a debt paid directly', OWNER, `update public.debts set total_paid=20 where id=$1`, [d]);
     await allowed('S2 debt notes can still be edited', CASH, `update public.debts set notes='call later' where id=$1`, [d]);
     await refused('S2 a debt cannot be inserted directly', CASH, `insert into public.debts(user_id, customer_name, total_debt, total_paid, remaining_debt, status) values ($1,'X',5,0,5,'due')`, [OWNER]);
@@ -1369,7 +1371,9 @@ export async function runQaFixes(k, newWorldFn) {
     await refused('S2 cashier cannot change an invoice total', CASH, `update public.invoices set total=1 where invoice_number='INV-S2'`);
     await allowed('S2 owner can cancel an invoice', OWNER, `update public.invoices set status='cancelled' where invoice_number='INV-S2'`);
     await refused('S2 cashier cannot change a product cost', CASH, `update public.products set cost_price=0 where id=$1`, [prod]);
-    await allowed('S2 cashier can still deduct stock (sale)', CASH, `update public.products set quantity=8 where id=$1`, [prod]);
+    // W-3 closed (owner 2026-12-07, migration 20261207070000): sales deduct stock inside the server sale function; a direct
+    // quantity write from the app is refused (manual changes go through adjust_stock_atomic, golden ADJ).
+    await refused('S2/W-3 a direct stock write from the app is refused', CASH, `update public.products set quantity=8 where id=$1`, [prod]);
     await allowed('S2 owner can change a product cost', OWNER, `update public.products set cost_price=5 where id=$1`, [prod]);
     await refused('S2 the opening balance cannot be edited', CASH, `update public.cash_shifts set opening_balance=0 where id=$1`, [sh]);
     await refused('S2 a closed shift is read-only', OWNER, `update public.cash_shifts set notes='x' where id=$1`, [closed]);
@@ -1538,7 +1542,8 @@ export async function runQaFixes(k, newWorldFn) {
     };
     const setPages = (pages) => w.q(`update public.profiles set allowed_pages=$2::jsonb where user_id=$1`, [CASH, JSON.stringify(pages)]);
     await setPages([]);
-    check('PERM cashier without products:add can still change stock (sales)', await asUser(CASH, `update public.products set quantity=19 where id=$1`, [prod.id]), null);
+    // W-3 (2026-12-07): no direct stock write from the app for anyone; sales change stock on the server
+    truthy('PERM/W-3 a direct stock write is refused for a cashier too', String(await asUser(CASH, `update public.products set quantity=19 where id=$1`, [prod.id])).includes('العملية الذرية'));
     truthy('PERM cashier without products:add cannot change the price', (await asUser(CASH, `update public.products set sale_price=1 where id=$1`, [prod.id])) !== null);
     truthy('PERM cashier without products:add cannot rename', (await asUser(CASH, `update public.products set name='x' where id=$1`, [prod.id])) !== null);
     truthy('PERM cashier without products:add cannot insert', (await asUser(CASH, `insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'New',1,1,1)`, [OWNER])) !== null);
@@ -1571,9 +1576,10 @@ export async function runQaFixes(k, newWorldFn) {
   // its cash-out, and the down-payment ledger row links its shift (digital -> transfer).
   {
     const w = await newWorldFn();
-    const sale = (op, type, total, its, down, shift) => w.one(
-      `select * from public.process_pos_sale_with_drawer_atomic($1,$2,'AUD','',$3,0,0,0,0,$3,0,'USD',null::uuid,$4::jsonb,$5,1,null,$6::uuid,null,null)`,
-      [op, type, total, its, down, shift]);
+    // D-38 reversed (migration 20261207060000): the app now sends its payment method; 'digital' needs no drawer
+    const sale = (op, type, total, its, down, shift, pm = null) => w.one(
+      `select * from public.process_pos_sale_with_drawer_atomic($1,$2,'AUD','',$3,0,0,0,0,$3,0,'USD',null::uuid,$4::jsonb,$5,1,null,$6::uuid,null,null,$7)`,
+      [op, type, total, its, down, shift, pm]);
     const its = (pid, q, cost) => JSON.stringify([{ product_id: pid, product_name: 'AUD', quantity: q, unit_price: 10, amount_usd: 10 * q, amount_original: 10 * q, cost_price: cost }]);
     const pc = async (pid) => w.one(`select quantity::float8 q, cost_price::float8 c from public.products where id=$1`, [pid]);
     const sh = await w.newShift(100);
@@ -1624,7 +1630,8 @@ export async function runQaFixes(k, newWorldFn) {
     await sale('aud-sale-000005', 'debt', 100, its(p5, 10, 6), 30, sh2);
     const r5 = await w.one(`select shift_id::text s, payment_method m from public.debt_payments where operation_id='aud-sale-000005:down'`);
     check('AUD down-payment row is linked to the drawer shift', `${r5.s === sh2}/${r5.m}`, 'true/cash');
-    const d6 = await sale('aud-sale-000006', 'debt', 100, its(p5, 10, 6), 30, null);
+    // a digital down payment (the app sends payment method 'digital' and no shift), then marked digital
+    const d6 = await sale('aud-sale-000006', 'debt', 100, its(p5, 10, 6), 30, null, 'digital');
     await w.one(`select public.mark_invoice_digital($1) r`, [d6.invoice_number]);
     const r6 = await w.one(`select shift_id s, payment_method m from public.debt_payments where operation_id='aud-sale-000006:down'`);
     check('AUD digital down-payment row is a transfer with no shift', `${r6.s}/${r6.m}`, 'null/transfer');
@@ -1802,6 +1809,102 @@ export async function runQaFixes(k, newWorldFn) {
     // normalize_debt_row already clamps paid/remaining; a negative total debt was the hole
     truthy('W42F CHECK: a debt with a negative total is refused', String(await w.fails(w.q(`insert into public.debts(user_id,customer_name,total_debt,total_paid,remaining_debt,status) values ($1,'x',-5,0,0,'due')`, [OWNER]))).includes('debts_amounts_non_negative'));
     truthy('W42F CHECK: an invoice with a negative total is refused', String(await w.fails(w.q(`insert into public.invoices(user_id,invoice_number,total,subtotal,payment_type,status,currency,exchange_rate,invoice_type) values ($1,'W42-NEG',-5,-5,'cash','paid','USD',1,'sale')`, [OWNER]))).includes('invoices_amounts_non_negative'));
+  }
+
+  // DRW (migration 20261207060000, owner decisions 2026-12-07): D-38 reversed — cash with no drawer is refused (F-20 so the
+  // queue parks it); W-1 — the app cannot insert a drawer movement directly; the old maintenance path is closed.
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100);
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'DRW',10,4,100) returning id`, [OWNER])).id;
+    const it = (n) => JSON.stringify([{ product_id: pr, product_name: 'DRW', quantity: n, unit_price: 10, amount_usd: 10 * n, amount_original: 10 * n, cost_price: 4 }]);
+    await w.one(`insert into public.customers(user_id,name) values ($1,'DRW Client') returning id`, [OWNER]);
+    const sale = (op, type, total, down, shift, pm) => w.one(
+      `select * from public.process_pos_sale_with_drawer_atomic($1,$2,'DRW Client','',$3,0,0,0,0,$3,0,'USD',null::uuid,$4::jsonb,$5,1,null,$6::uuid,null,null,$7)`,
+      [op, type, total, it(total / 10), down, shift, pm]);
+    const invCount = async () => Number((await w.one(`select count(*)::int n from public.invoices`)).n);
+    const n0 = await invCount();
+    const e1 = await w.fails(sale('drw-cash-nodrawer', 'cash', 20, 0, null, 'cash'));
+    truthy('DRW cash sale with no drawer is refused with (F-20)', String(e1).includes('لا يوجد صندوق') && String(e1).includes('(F-20)'));
+    check('DRW ...and nothing is written', await invCount(), n0);
+    truthy('DRW an app without the new parameter (NULL) counts as cash: refused', String(await w.fails(sale('drw-cash-null', 'cash', 20, 0, null, null))).includes('لا يوجد صندوق'));
+    check('DRW a digital sale needs no drawer', await w.fails(sale('drw-digital', 'cash', 20, 0, null, 'digital')), null);
+    truthy('DRW a cash down payment with no drawer is refused', String(await w.fails(sale('drw-down-nodrawer', 'debt', 50, 20, null, 'cash'))).includes('لا يوجد صندوق'));
+    check('DRW a credit sale without a down payment needs no drawer', await w.fails(sale('drw-credit', 'debt', 30, 0, null, 'cash')), null);
+    const before = await w.expected(sh);
+    check('DRW a cash sale with the open shift passes', await w.fails(sale('drw-cash-shift', 'cash', 40, 0, sh, 'cash')), null);
+    check('DRW ...and enters the drawer', (await w.expected(sh)) - before, 40);
+    const replay = await sale('drw-cash-shift', 'cash', 40, 0, null, 'cash');
+    check('DRW a replay of a posted sale without the shift is not refused (already processed)', replay.already_processed, true);
+    const m1 = await w.fails(w.one(`select public.process_maintenance_invoice_atomic($1,'cash','DRW Client','',15,0,'x') r`, ['drw-mnt-0001']));
+    truthy('DRW maintenance cash with no drawer is refused with (F-20)', String(m1).includes('لا يوجد صندوق') && String(m1).includes('(F-20)'));
+    check('DRW maintenance credit needs no drawer', await w.fails(w.one(`select public.process_maintenance_invoice_atomic($1,'debt','DRW Client','',15,0,'x') r`, ['drw-mnt-0002'])), null);
+    check('DRW maintenance cash with the open shift passes', await w.fails(w.one(`select public.process_maintenance_invoice_atomic($1,'cash','DRW Client','',15,0,'x','USD',null,$2::uuid) r`, ['drw-mnt-0003', sh])), null);
+
+    const asApp = async (fn) => {
+      await w.db.exec('begin');
+      try {
+        await w.db.exec('grant usage on schema auth to authenticated'); // Supabase grants this; the harness does not
+        await w.db.exec('grant all on all tables in schema public to authenticated');
+        await w.db.exec('set local role authenticated');
+        return await fn();
+      } finally { await w.db.exec('rollback'); }
+    };
+    const direct = await asApp(() => w.fails(w.q(`insert into public.shift_transactions(shift_id,user_id,type,amount,reference_id) values ($1,$2,'deposit',5,'drw-direct')`, [sh, OWNER])));
+    truthy('DRW W-1: the app cannot insert a drawer movement directly', String(direct).includes('العمليات الذرية'));
+    const qp = await asApp(async () => {
+      const err = await w.fails(w.one(`select public.process_quick_purchase_atomic($1::uuid, $2::jsonb) r`, ['55555555-5555-4555-8555-555555555555', JSON.stringify({ productName: 'DRW qp', quantity: 1, costPrice: 5, salePrice: 9, paymentMethod: 'cash', shiftId: sh })]));
+      const n = err ? -1 : Number((await w.one(`select count(*)::int n from public.shift_transactions where shift_id=$1 and amount=5`, [sh])).n);
+      return `${err}|${n}`;
+    });
+    check('DRW W-1: a quick cash purchase called by the app still posts its drawer movement', qp, 'null|1');
+    const oldMnt = await asApp(() => w.fails(w.q(`insert into public.invoices(user_id,invoice_number,total,subtotal,payment_type,status,currency,exchange_rate,invoice_type) values ($1,'DRW-OLD-MNT',15,15,'cash','paid','USD',1,'maintenance')`, [OWNER])));
+    truthy('DRW the old maintenance path (direct invoice insert) is refused', String(oldMnt).includes('العملية الذرية'));
+    check('DRW the app cannot call the inner sale function any more', await w.one(`select has_function_privilege('authenticated','public.process_pos_sale_atomic(text,text,text,text,numeric,numeric,numeric,numeric,numeric,numeric,numeric,text,uuid,jsonb,numeric,numeric,text,timestamptz)','execute') a`).then(r => r.a), false);
+    check('DRW the app can call the drawer wrapper', await w.one(`select has_function_privilege('authenticated','public.process_pos_sale_with_drawer_atomic(text,text,text,text,numeric,numeric,numeric,numeric,numeric,numeric,numeric,text,uuid,jsonb,numeric,numeric,text,uuid,numeric,timestamptz,text)','execute') a`).then(r => r.a), true);
+  }
+
+  // ADJ (W-3, migration 20261207070000): manual stock changes through adjust_stock_atomic with an operation id.
+  {
+    const w = await newWorldFn();
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'ADJ',10,4,10) returning id`, [OWNER])).id;
+    const q = async () => Number((await w.one(`select quantity::float8 q from public.products where id=$1`, [pr])).q);
+    const adj = (op, nq, seen = null, src = 'manual_adjustment') => w.one(`select public.adjust_stock_atomic($1,$2::uuid,$3,$4,null,$5) r`, [op, pr, nq, seen, src]).then(r => r.r);
+    const mv = async (op) => w.one(`select count(*)::int n, max(movement_type) t, max(quantity_delta)::float8 d, max(source) s from public.stock_movements where idempotency_key=$1`, ['adjust:' + op]);
+    await adj('adj-op-0000001', 15);
+    check('ADJ set 10 -> 15', await q(), 15);
+    const m1 = await mv('adj-op-0000001');
+    check('ADJ one movement: adjustment_in +5, source kept', `${m1.n}/${m1.t}/${m1.d}/${m1.s}`, '1/adjustment_in/5/manual_adjustment');
+    const again = await adj('adj-op-0000001', 15);
+    check('ADJ replay of the same operation changes nothing', `${again.already_processed}/${await q()}/${(await mv('adj-op-0000001')).n}`, 'true/15/1');
+    // a sale took 1 after the user saw 15; the user typed 18 (+3) -> 17, the sale is kept
+    await w.db.query(`update public.products set quantity=14 where id=$1`, [pr]);
+    await adj('adj-op-0000002', 18, 15);
+    check('ADJ with the seen quantity the change is applied (15 seen, 18 typed, a sale took 1 -> 17)', await q(), 17);
+    truthy('ADJ the result can never be negative', String(await w.fails(adj('adj-op-0000003', 0, 20))).includes('سالبة'));
+    check('ADJ ...and nothing changed', await q(), 17);
+    truthy('ADJ a negative quantity is refused', String(await w.fails(adj('adj-op-0000004', -1))).includes('سالبة'));
+    const same = await adj('adj-op-0000005', 17);
+    check('ADJ no change = no movement', `${same.delta}/${(await mv('adj-op-0000005')).n}`, '0/0');
+    await adj('adj-op-0000006', 12, null, 'stock_count');
+    const m6 = await mv('adj-op-0000006');
+    check('ADJ a count down posts adjustment_out with its source', `${await q()}/${m6.t}/${m6.d}/${m6.s}`, '12/adjustment_out/-5/stock_count');
+    truthy('ADJ an operation id is required', String(await w.fails(adj('x', 5))).includes('معرّف العملية'));
+    const asApp = async (fn) => {
+      await w.db.exec('begin');
+      try {
+        await w.db.exec('grant usage on schema auth to authenticated');
+        await w.db.exec('grant all on all tables in schema public to authenticated');
+        await w.db.exec('set local role authenticated');
+        return await fn();
+      } finally { await w.db.exec('rollback'); }
+    };
+    truthy('ADJ the app cannot change a quantity directly any more', String(await asApp(() => w.fails(w.q(`update public.products set quantity=99 where id=$1`, [pr])))).includes('العملية الذرية'));
+    check('ADJ the app can still edit other product fields', await asApp(() => w.fails(w.q(`update public.products set name='ADJ 2' where id=$1`, [pr]))), null);
+    check('ADJ the app can still create a product with its opening quantity', await asApp(() => w.fails(w.q(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'ADJ new',1,1,7)`, [OWNER]))), null);
+    check('ADJ the app can call adjust_stock_atomic', await asApp(() => w.fails(w.one(`select public.adjust_stock_atomic('adj-op-app-0001',$1::uuid,20) r`, [pr]))), null);
+    // a refund's movement key still follows the refund rule (the patch only adds a key when the flag is set)
+    check('ADJ the flag does not leak: a later plain update gets its own random key', await w.one(`select count(*)::int n from public.stock_movements where product_id=$1 and idempotency_key like 'movement:%'`, [pr]).then(r => r.n > 0), true);
   }
 }
 

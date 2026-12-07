@@ -331,6 +331,8 @@ export async function processPosSaleAtomic(
       _shift_id: useDrawerRpc ? (bundle.drawerShiftId ?? null) : null,
       _currency_amount: useDrawerRpc && paymentType === 'cash' ? (bundle.drawerCurrencyAmount ?? null) : null,
       _sale_at: saleAtForPosting(bundle.saleAt),
+      // D-38 (migration 20261207060000): the server refuses cash with no drawer, but not a digital payment
+      _payment_method: bundle.paymentMethod === 'digital' ? 'digital' : 'cash',
     });
 
 

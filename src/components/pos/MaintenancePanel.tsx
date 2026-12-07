@@ -43,7 +43,8 @@ import { toast } from '@/lib/sonner-bridge';
 import { buildMaintenanceOperation, maintenanceShiftRefusal } from '@/lib/cloud/maintenance-invoice-atomic';
 import { addToQueueIfNotExists } from '@/lib/sync-queue';
 import { emitEvent, EVENTS } from '@/lib/events';
-import { addSalesToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser } from '@/lib/cashbox-store';
+import { addSalesToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser, resolveCashDrawerId } from '@/lib/cashbox-store';
+import { cashWithoutDrawerRefusal } from '@/lib/shift-adopt';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { assertCurrencyUsable } from '@/lib/money-engine';
 import { getCurrencySymbolByCode, resolveInvoiceCurrencySymbol } from '@/lib/currencies';
@@ -201,6 +202,13 @@ export function MaintenancePanel({
       const refusal = maintenanceShiftRefusal(Boolean(getActiveShift()), isShiftRequiredForCurrentUser());
       if (refusal) {
         toast.error(refusal);
+        return;
+      }
+      // D-38 (owner 2026-12-07): a cash invoice with no drawer at all (no shift, no general drawer) is refused, here and on the server
+      const drawerRefusal = paymentType === 'cash'
+        ? cashWithoutDrawerRefusal({ cashAmount: servicePrice, drawerId: await resolveCashDrawerId() }) : null;
+      if (drawerRefusal) {
+        toast.error(drawerRefusal);
         return;
       }
       const effectiveName = getEffectiveCustomerName();

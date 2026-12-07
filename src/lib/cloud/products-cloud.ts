@@ -13,6 +13,7 @@ import { isGuestDemoMode } from '../demo-data';
 import { triggerAutoBackup } from '../local-auto-backup';
 import { supabase } from '@/integrations/supabase/client';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
+import { splitStockUpdate, type StockChange } from '../stock-adjust';
 const sb = supabase;
 import {
   saveProductsToIDB,
@@ -987,6 +988,24 @@ export const addProductCloud = async (product: Omit<Product, 'id' | 'status'>): 
   return offlineProduct;
 };
 
+/**
+ * W-3: one manual stock change through adjust_stock_atomic (migration 20261207070000). The operation id makes a retry
+ * apply once; with `seen` the server applies the difference to the current stock. Throws on a server refusal so the
+ * caller can queue it (a negative result is refused and stays visible in the queue).
+ */
+export const adjustStockCloud = async (productId: string, change: StockChange): Promise<boolean> => {
+  const { error } = await sb.rpc('adjust_stock_atomic' as never, {
+    _operation_id: change.operationId,
+    _product_id: productId,
+    _new_quantity: change.quantity,
+    _seen_quantity: change.seen,
+    _reason: null,
+    _source: change.source || 'manual_adjustment',
+  } as never);
+  if (error) throw error;
+  return true;
+};
+
 // Update product in cloud
 export const updateProductCloud = async (id: string, data: Partial<Omit<Product, 'id' | 'status'>>): Promise<boolean> => {
   if (isGuestDemoMode()) {
@@ -1066,6 +1085,11 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
     updates.custom_fields = data.customFields || null;
   }
 
+  // W-3 (migration 20261207070000): the quantity is never written directly; it becomes one adjust_stock_atomic call with
+  // an operation id (reused by the queue) and the quantity the user saw, so a sale made in between is kept.
+  const seenQuantity = productsCache?.find(p => p.id === id)?.quantity;
+  const { rest: plainUpdates, stock: stockChange } = splitStockUpdate(updates, seenQuantity, () => crypto.randomUUID());
+
   // === OFFLINE SUPPORT ===
   if (isLocalDataMode()) {
     if (data.archived === true) {
@@ -1115,7 +1139,8 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
     addToQueue('sale', {
       _operation: 'product_update',
       id,
-      updates,
+      updates: plainUpdates,
+      stock: stockChange,
     });
 
     emitEvent(EVENTS.PRODUCTS_UPDATED, null);
@@ -1126,9 +1151,11 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
 
   let success = false;
   try {
-    success = await updateInSupabase('products', id, updates);
+    success = Object.keys(plainUpdates).length > 0 ? await updateInSupabase('products', id, plainUpdates) : true;
+    if (success && stockChange) success = await adjustStockCloud(id, stockChange);
   } catch (err) {
     console.warn('[updateProductCloud] Direct update threw, falling back to offline queue:', err);
+    success = false;
   }
 
   if (data.archived === true) {
@@ -1181,7 +1208,8 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
     addToQueue('sale', {
       _operation: 'product_update',
       id,
-      updates,
+      updates: plainUpdates,
+      stock: stockChange,
     });
     console.log('[updateProductCloud] 📴 Cloud update failed, queued for background sync:', id);
   }

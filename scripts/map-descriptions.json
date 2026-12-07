@@ -312,7 +312,7 @@
   "src/lib/profit-engine.ts": "Single definition of sales, realized/pending profit and bad debt (pure).",
   "src/lib/profits-store.ts": "Local profit and operating-expense records.",
   "src/lib/recurring-expenses-store.ts": "Recurring expenses: intervals, state, paying due items.",
-  "src/lib/refund-marks.ts": "Detects an invoice already partially refunded (server note marker, offline note, local meta) and its remaining refund quantities.",
+  "src/lib/refund-marks.ts": "Detects an invoice already partially refunded (server note marker, offline note, local meta), its remaining refund quantities, and the dashboard-delete link to the full refund.",
   "src/lib/closed-shift-refusal.ts": "Recognises a closed-shift refusal and tags it (F-20) so the queue parks it for manual reconciliation.",
   "src/lib/sale-discount.ts": "Tax-inclusive discount factor and a line's profit after its share of the invoice discount (F-07/F-08).",
   "src/lib/refund-permission.ts": "Cashier refund permission lookup.",
@@ -443,5 +443,6 @@
   "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
   "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
   "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads).",
-  "src/lib/cloud/maintenance-invoice-atomic.ts": "Maintenance invoice: queue bundle builder and RPC args for process_maintenance_invoice_atomic (ACC-03)."
+  "src/lib/cloud/maintenance-invoice-atomic.ts": "Maintenance invoice: queue bundle builder and RPC args for process_maintenance_invoice_atomic (ACC-03).",
+  "src/lib/stock-adjust.ts": "Splits a manual stock change out of a product update into one adjust_stock_atomic operation (typed + seen quantity, operation id); queue replay helper (W-3)."
 }

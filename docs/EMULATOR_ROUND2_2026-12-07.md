@@ -181,6 +181,26 @@ If you do not have the passwords: «متوقف عند: لا توجد كلمة س
 | T10.1 | Airplane ON: add supplier `مورد2`; a recurring expense; a purchase invoice `مورد2` 2 × منتج_رابح at 10 credit. Airplane OFF, wait, kill+reopen | All three once; stock `منتج_رابح` +2 |
 | T10.2 | «الصندوق العام» → «عدّ الصندوق» → press «تعبئة بالمبالغ المتوقعة» (counts = expected, **no** shortage) → save. Then «تصفير الصندوق» → «تصفير الآن» | Count: «مطابقة تامّة ✓». Zero: «صُفّر الصندوق», every currency 0, and **no new shortage row** in the details |
 
+### T11 — Offline batch: everything syncs, oldest first (the queue sends oldest → newest)
+
+The steps below depend on each other, so a wrong order shows up as a refusal: the expense needs the exchange first (D-44),
+the refund needs the sale first. Owner, **no shift open** (general drawer). Write the device time of **every** step.
+
+| ID | Step (all with airplane ON) | Expected on the device |
+|---|---|---|
+| T11.0 | Write the general drawer per currency (start). Airplane ON | — |
+| T11.1 | «تحويل عملة» USD **10** → TRY **100** | «سُجّل التحويل وسيُرفع عند عودة الاتصال» |
+| T11.2 | Cash expense **80 TRY** | Accepted locally |
+| T11.3 | Cash sale **1 × منتج_رابح** (20 USD) | Accepted locally (write the invoice number if shown) |
+| T11.4 | Partial refund of that sale (1 unit) — if the app does not allow refunding an unsynced sale offline, write the exact message and skip | Accepted locally, or the message |
+| T11.5 | Cash expense **5 USD** | Accepted locally |
+| T11.6 | Sync log: screenshot the pending list **before** going online (`T11_pending.png`) — it must list all the steps above | 4–5 pending items |
+| T11.7 | Airplane OFF. Screenshot the sync log every 10 s for 1 minute (`T11_sync_1.png`, `_2`…) | Items leave the list **in the order they were made** (exchange first). None parked, none failed |
+| T11.8 | Kill + reopen. Drawer details, expenses, invoices | Drawer TRY **+20** (100 − 80), USD **−10 −5 +20 −20** (−15 if T11.4 ran, +5 if it was skipped); the sale (and refund) in «الفواتير»; both expenses in «المصاريف»; each exactly once |
+
+Claude then checks on the server that the times are in the same order as your steps. Round 2 of T11: the same with
+exchange USD 3 → TRY 30 and expense **30 TRY** (exactly the exchanged amount).
+
 ### R — Re-confirm once (round 1 could not)
 
 | ID | Step | Expected |

@@ -58,7 +58,7 @@
 | ID | Step | Expected |
 |---|---|---|
 | A1 | Step zero above (uninstall, install the latest APK) | Installs |
-| A2 | Log in as owner. «الإعدادات» → «تحديث التطبيق» → «تشخيص». Screenshot `A2_diag.png` | Installed **`v1.5.304`** or newer, and the web part (الواجهة) the **same number or newer** (e.g. `1.5.304`). Anything older (`1.5.303`, `1.5.299`, `w29`, `w46`) → **STOP** |
+| A2 | Log in as owner. «الإعدادات» → «تحديث التطبيق» → «تشخيص». Screenshot `A2_diag.png` | Installed **`v1.5.304`** or newer, and the web part (الواجهة) the **same number or newer** (expected `1.5.304-w47`; it may show `builtin` on first launch, then switch to `1.5.304-w47` after one restart). Anything older (`1.5.303`, `1.5.302-w46`, `1.5.299`, `w29`) → **STOP** |
 | A3 | Data management → «تصفير البيانات» → reason `اختبار جولة 3` → password → «تأكيد التصفير». Log in again if signed out | «تم تصفير جميع البيانات بنجاح» |
 | A4 | Kill + reopen. Products (active **and** archive), customers, invoices, purchases, debts, expenses, partners, suppliers; «الصندوق العام»; sync log | **All empty**, drawer 0, sync log clean. **Any** item you did not create → `A4_stale.png` + the names (finding: old local data after a reset) |
 | A5 | Settings → currencies: **turn OFF TRY and SYP** (and any other non-USD currency). Turn ON **SAR rate 4** and **EUR rate 0.5** → save → reopen | Only USD, SAR, EUR enabled; rates 4 and 0.5. Tax OFF |

@@ -1,7 +1,8 @@
 # PosFlow — Emulator round 3: LATEST version, clean account, currencies SAR + EUR
 
 > **For the testing agent (Antigravity / Gemini).** Report in **Arabic**. Keep IDs, numbers and invoice numbers as they are.
-> Cashier passwords (`z1`, `x1`) come from the owner separately — never write them into a file, a screenshot name or the report.
+> **Cashier passwords:** the cashiers `z1` and `x1` use the **same password as the owner's account** (the owner gives it to you).
+> Never write it into a file, a screenshot name or the report.
 >
 > **ملخص للمالك:** أول شي يثبّت آخر نسخة ويتأكد منها، وإلا بيوقف. العملات هالمرة: الدولار + **الريال السعودي (SAR)** +
 > **اليورو (EUR)**، والليرة التركية والسورية مطفأتين. في قسم كامل (C) يتأكد إنه العملات بتظهر صح بكل مكان.
@@ -10,8 +11,8 @@
 
 ## ⚠️ STEP ZERO — the LATEST version (round 2 tested an old app and was thrown away)
 
-- Download the APK from **GitHub → `almhtrf111312/posflowapp` → Releases → «Latest»** (today: **`PosFlow-v1.5.303.apk`**,
-  build **691**). If the Telegram channel «Posflowapp» or the Releases page shows a **newer** version, use the newest one
+- Download the APK from **GitHub → `almhtrf111312/posflowapp` → Releases → «Latest»** (the build that contains the 2026-12-07 evening fixes: **`v1.5.304` or newer**,
+  build **692+**; `v1.5.303` is now OUTDATED — do not use it). If the Telegram channel «Posflowapp» or the Releases page shows a **newer** version, use the newest one
   and write its number.
 - `adb uninstall com.posflow.app` first, then `adb install <apk>`. Never test on an APK that was already on the emulator.
 - Use **one** AVD, cold boot (`emulator -avd <name> -no-snapshot-load`), and **never** load or save a snapshot during the
@@ -57,7 +58,7 @@
 | ID | Step | Expected |
 |---|---|---|
 | A1 | Step zero above (uninstall, install the latest APK) | Installs |
-| A2 | Log in as owner. «الإعدادات» → «تحديث التطبيق» → «تشخيص». Screenshot `A2_diag.png` | Installed **`v1.5.303`** (or newer), web part **`1.5.303`** or **`1.5.302-w46`** (or newer). Anything older (e.g. `1.5.299`, `w29`) → **STOP** |
+| A2 | Log in as owner. «الإعدادات» → «تحديث التطبيق» → «تشخيص». Screenshot `A2_diag.png` | Installed **`v1.5.304`** or newer, and the web part (الواجهة) the **same number or newer** (e.g. `1.5.304`). Anything older (`1.5.303`, `1.5.299`, `w29`, `w46`) → **STOP** |
 | A3 | Data management → «تصفير البيانات» → reason `اختبار جولة 3` → password → «تأكيد التصفير». Log in again if signed out | «تم تصفير جميع البيانات بنجاح» |
 | A4 | Kill + reopen. Products (active **and** archive), customers, invoices, purchases, debts, expenses, partners, suppliers; «الصندوق العام»; sync log | **All empty**, drawer 0, sync log clean. **Any** item you did not create → `A4_stale.png` + the names (finding: old local data after a reset) |
 | A5 | Settings → currencies: **turn OFF TRY and SYP** (and any other non-USD currency). Turn ON **SAR rate 4** and **EUR rate 0.5** → save → reopen | Only USD, SAR, EUR enabled; rates 4 and 0.5. Tax OFF |
@@ -144,13 +145,13 @@ USD equivalents (`≈ $…`) consistent with the rates (4 SAR = $1, 0.5 € = $1
 | T4.6 | `x1` (no shift required): cash sale 1 × منتج_مخزون | Accepted; general drawer USD **+3** |
 | T4.7 | `x1` tries to change a product price | Refused / not possible |
 
-No passwords → «متوقف عند: لا توجد كلمة سر» for T4 only.
+Passwords: the owner's password (see the header).
 
 ### T5 — Stock (W-3)
 
 | ID | Step | Expected |
 |---|---|---|
-| T5.1 | Edit `منتج_مخزون` quantity → clear → `-3` → save → kill+reopen; then open the sync log | Write: what the screen did, the quantity after reopening, the archive count, and any sync-log item. (Claude suspects the app accepts −3 locally while the server keeps the old stock) |
+| T5.1 | Edit `منتج_مخزون` quantity → clear → `-3` → save | **Refused** with «لا يمكن أن تكون الكمية سالبة» (fixed in v1.5.304); quantity unchanged, product still active. Also try it in «إضافة منتج» (refused the same way) |
 | T5.2 | Set quantity **20** → save → kill+reopen | 20, product active (not archived) |
 | T5.3 | Airplane ON → cash sale **1 × منتج_مخزون** → time + invoice number shown → airplane OFF → wait 60 s → sync log → kill+reopen → «الفواتير» | Sale in «الفواتير» **with an invoice number**; stock **19**. Not there after 2 minutes → ❌ + sync-log shots + `T5.3_queue.json` (read-only: `JSON.stringify(Object.keys(localStorage).filter(k=>/sync|queue|pending/i.test(k)).map(k=>[k,localStorage.getItem(k)]))`) |
 | T5.4 | Restock `منتج_مخزون` +5 (card, its «⋮» menu, its edit screen: «تزويد» / «إعادة التزويد» / «إضافة كمية») | 24. Not found → list every button seen in the three places |
@@ -237,7 +238,7 @@ Round 2 of T11: SAR back to 0, then exchange USD 3 → SAR 12 and expense **12 S
 | L0 | «الإعدادات» → «إعدادات المتجر» → «اللغة» (native select, rule 5 A) → «English (English)» → press «Save» under it. (Or the language box on the login screen) | App in English |
 | L1 | Screenshot every page in English: dashboard, POS, products, invoices, customers, debts, expenses, purchases, suppliers, partners, cash shifts (3 tabs + general drawer + «تحويل عملة»), reports (each tab), settings (each section), sync log | **LTR**: menu on the left, text left-aligned |
 | L2 | Repeat C1, C4, C9, C11 in English | Same currencies (USD/SAR/EUR), symbols on the correct side, numbers not reversed |
-| L3 | List every text still in Arabic (exact text + page) | List |
+| L3 | List every text still in Arabic (exact text + page). Fixed in v1.5.304, must now be English: «قائمة العملاء» → «Customers list», «خالص» → «Settled», «عملة التقرير» → «Report currency», currency names in the report banner (Dollar/Saudi Riyal/Euro), «الفواتير المستردة» → «Refunded invoices», «عميل نقدي» in the invoices list → «Walk-in customer» | List; any of the fixed ones still Arabic = ❌ |
 | L4 | List overlaps: buttons on top of each other, cut text, horizontal scroll, dialog footer off screen | List + screenshots |
 | L5 | One cash sale in English | Same amounts as in Arabic |
 | L6 | Back to العربية | **RTL** everywhere |

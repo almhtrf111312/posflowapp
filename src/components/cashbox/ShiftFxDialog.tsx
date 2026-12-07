@@ -5,7 +5,7 @@ import { Loader2, ArrowRightLeft } from 'lucide-react';
 import { FullScreenSheet } from './FullScreenSheet';
 import { toast } from '@/lib/sonner-bridge';
 import { getEnabledCurrencies, toUsd, fromUsd, round8 } from '@/lib/money-engine';
-import { addWithdrawalFromShift, addDepositToShift } from '@/lib/cashbox-store';
+import { addWithdrawalFromShift, addDepositToShift, getActiveShift } from '@/lib/cashbox-store';
 import { recordShiftFxCloud } from '@/lib/cloud/cashbox-cloud';
 import { extractErrorMessage } from '@/lib/sync-queue';
 
@@ -31,11 +31,15 @@ export function ShiftFxDialog({ open, onOpenChange, shiftId, onDone }: { open: b
     const toUsdVal = round8(toUsd(b, to));
     setBusy(true);
     try {
-      await recordShiftFxCloud({ shiftId, fromCode: from, fromAmount: a, fromUsd: fromUsdVal, toCode: to, toAmount: b, toUsd: toUsdVal, operationId: opIdRef.current });
+      // D-44: offline the exchange is queued (same operation id); the server refuses one the drawer cannot cover.
+      const result = await recordShiftFxCloud({ shiftId, fromCode: from, fromAmount: a, fromUsd: fromUsdVal, toCode: to, toAmount: b, toUsd: toUsdVal, operationId: opIdRef.current });
       opIdRef.current = (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `op-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-      addWithdrawalFromShift(fromUsdVal, from, a);
-      addDepositToShift(toUsdVal, to, b);
-      toast.success('تم تسجيل التحويل');
+      // The local mirror belongs to this device's open shift only (the general drawer is read from the server).
+      if (getActiveShift()?.id === shiftId) {
+        addWithdrawalFromShift(fromUsdVal, from, a);
+        addDepositToShift(toUsdVal, to, b);
+      }
+      toast.success(result === 'queued' ? 'سُجّل التحويل وسيُرفع عند عودة الاتصال' : 'تم تسجيل التحويل');
       setFromAmt(''); setToAmt('');
       onDone?.();
       onOpenChange(false);

@@ -221,6 +221,18 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       invalidatePartnersCache();
       return true;
     }
+    case 'shift_fx': {
+      // D-44: an in-drawer currency exchange made offline, replayed with its ORIGINAL operation id (fx_out/fx_in post once).
+      const { uniqueKey: _u, ...args } = data;
+      const { error } = await sb.rpc('record_shift_fx_atomic', args as unknown as RpcArgs<'record_shift_fx_atomic'>);
+      if (error) {
+        const msg = error.message || 'فشل تحويل العملة';
+        // The drawer closed before the exchange synced: parked for the owner's manual reconciliation (F-20), never moved.
+        if (msg.includes('لا توجد وردية مفتوحة')) throw closedShiftError(`الوردية مغلقة: ${msg}`, 'تحويل عملة');
+        throw new Error(msg);
+      }
+      return true;
+    }
     case 'debt_writeoff': {
       const debtId = String(data.debtId || data.id || '');
       const reason = String(data.reason || 'شطب دين عبر المزامنة');

@@ -48,6 +48,7 @@ const REGISTERED = [
   { file: 'stock-adjust.test.ts', kind: 'production', covers: 'D-42 (5) W-3: a manual stock change leaves the direct update and becomes one adjust_stock_atomic operation (typed + seen quantity, one id reused by the queue; older queue items set as typed)' },
   { file: 'sale-down-payment.test.ts', kind: 'production', covers: 'D-37: a credit sale\'s cash down payment sends its drawer with the sale (one server transaction); digital/no down payment/no drawer send none; purchase replay finalizes with its items in one RPC' },
   { file: 'offline-adds.test.ts', kind: 'production', covers: 'offline/weak network adds: supplier, partner (no capital, F-23; shares checked on device), library member, recurring expense queue with client ids; purchase replay creates an offline supplier by name; replays idempotent; maintenance invoice replay = one atomic RPC, closed shift parked with (F-20) (D-40)' },
+  { file: 'drawer-currency.test.ts', kind: 'production', covers: 'D-44: a cash-out never takes a drawer currency below zero: device balance per currency (server formula), offline refusal before queueing (store-credit payout, exchange), the exchange queued offline as shift_fx and replayed with its id, a (D-44) refusal parked for manual reconciliation like (F-20) and posted after the owner\'s retry' },
   { file: 'comprehensive-accounting-audit.test.ts', kind: 'model', covers: 'accounting spec model (self-contained; see KD-02)' },
 ];
 // Not financial: allowed to exist outside the gate. Anything else unlisted fails the gate.

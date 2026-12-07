@@ -21,6 +21,7 @@ import {
   loadGeneralDrawerLastCount, GeneralDrawerLastCount, zeroGeneralDrawerCloud,
 } from '@/lib/cloud/cashbox-cloud';
 import { ShiftDetailsDialog } from './ShiftDetailsDialog';
+import { ShiftFxDialog } from './ShiftFxDialog';
 import { GeneralDrawerMatrix } from './GeneralDrawerMatrix';
 import type { ShiftMovementRow } from '@/lib/cloud/cashbox-cloud';
 
@@ -51,6 +52,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn, refreshKey 
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [showFx, setShowFx] = useState(false); // D-44: currency exchange inside the general drawer
   const [fullLog, setFullLog] = useState(false); // «السجل الكامل»: every movement incl. periods before the last zero
   const [lastCount, setLastCount] = useState<GeneralDrawerLastCount | null>(seedRef.current?.lastCount ?? null);
   const opRef = useRef(newOpId());
@@ -254,6 +256,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn, refreshKey 
         <Button size="sm" variant="outline" onClick={() => { setFullLog(false); setShowDetails(true); }}>{isEn ? 'Details' : 'التفاصيل'}</Button>
         {periodStart && <Button size="sm" variant="outline" onClick={() => { setFullLog(true); setShowDetails(true); }}>{isEn ? 'Full log' : 'السجل الكامل'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => { setMode('deposit'); setAmount(''); }}>{isEn ? 'Add cash' : 'إيداع'}</Button>}
+        {isOwner && id && <Button size="sm" variant="outline" onClick={() => setShowFx(true)}>{isEn ? 'Exchange currency' : 'تحويل عملة'}</Button>}
         {isOwner && <Button size="sm" onClick={() => { setMode('count'); setCounts({}); opRef.current = newOpId(); }}>{isEn ? 'Count the drawer' : 'عدّ الصندوق'}</Button>}
         {isOwner && <Button size="sm" variant="outline" onClick={() => setConfirmPeriod(true)}>{isEn ? 'New period' : 'فترة جديدة'}</Button>}
         {isOwner && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => { setConfirmZero(true); setZeroNote(''); zeroOpRef.current = newOpId(); }}>{isEn ? 'Zero the drawer' : 'تصفير الصندوق'}</Button>}
@@ -394,6 +397,7 @@ export function GeneralDrawerCard({ isOwner, userId, userName, isEn, refreshKey 
         isEn={isEn}
         onClose={() => setShowDetails(false)}
       />
+      {id && showFx && <ShiftFxDialog open={showFx} onOpenChange={setShowFx} shiftId={id} onDone={() => void reload()} />}
     </Card>
   );
 }

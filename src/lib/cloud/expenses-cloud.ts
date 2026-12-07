@@ -347,7 +347,17 @@ export const addExpenseCloud = async (expenseData: {
     exchange_rate: expenseData.exchangeRate || 1,
   } as unknown as CloudExpense);
 
+  // D-44: offline, an expense paid from the device's open shift must be covered by that currency in the drawer.
+  let offlineDrawerRefusal: string | null = null;
+  if (payload._shift_id && payload._paid_from === 'drawer') {
+    try {
+      const { activeShiftCurrencyRefusal } = await import('../cashbox-store');
+      offlineDrawerRefusal = activeShiftCurrencyRefusal(payload._shift_id, originalCurrency, originalAmount);
+    } catch { /* unknown drawer: the server decides on replay */ }
+  }
+
   const saveToLocalAndQueue = () => {
+    if (offlineDrawerRefusal) throw new Error(offlineDrawerRefusal);
     addToQueue('expense_atomic', payload, 10);
     const existing = expensesCache || loadExpensesLocally() || [];
     const list = [localExpense, ...existing.filter(e => e.id !== localExpense.id)];

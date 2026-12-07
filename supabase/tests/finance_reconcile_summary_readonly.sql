@@ -105,6 +105,31 @@ select 'R-09 credit quick purchase without supplier [F-25, F7]',
                                   and l.reference_id = pi.id::text and l.entry_type = 'purchase'))
        ) violations)
 union all
+select 'R-10 open drawer currency never negative [D-44]',
+       (select count(*) from (
+          select c.shift_id, c.code,
+                 round(coalesce((c.opening ->> c.code)::numeric, 0)
+                   + coalesce((select sum(case
+                         when t.type in ('sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover','debt_payment',
+                                         'surplus','expense_refund','supplier_refund','fx_in','transfer_in') then coalesce(t.currency_amount, t.amount)
+                         when t.type in ('expense','refund','withdrawal','supplier_payment','store_credit_refund','shortage','fx_out',
+                                         'transfer_out') then -coalesce(t.currency_amount, t.amount)
+                         else 0 end)
+                       from public.shift_transactions t
+                       where t.shift_id = c.shift_id and upper(coalesce(t.currency, 'USD')) = c.code), 0), 4) as balance
+          from (
+            select s.id as shift_id,
+                   coalesce(s.opening_by_currency, jsonb_build_object('USD', coalesce(s.opening_balance, 0))) as opening, cc.code
+            from public.cash_shifts s
+            cross join lateral (
+              select upper(k) as code from jsonb_object_keys(coalesce(s.opening_by_currency, jsonb_build_object('USD', 0))) as k
+              union
+              select upper(coalesce(t.currency, 'USD')) from public.shift_transactions t where t.shift_id = s.id
+            ) cc
+            where s.closed_at is null
+          ) c
+       ) x where x.balance < -0.005)
+union all
 select 'R-07 INFO only, open shift cache drift (not a gate, KD-06)',
        (select count(*) from public.cash_shifts s
           left join tx on tx.shift_id = s.id

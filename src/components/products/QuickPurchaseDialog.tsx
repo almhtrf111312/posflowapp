@@ -28,7 +28,8 @@ import {
   Barcode
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { addToQueue } from '@/lib/sync-queue';
+import { addToQueue, loadQueue } from '@/lib/sync-queue';
+import { isDrawerCurrencyRefusal } from '@/lib/drawer-currency';
 import { getKnownTenantId, getOwnerIdForInsert } from '@/lib/supabase-store';
 import { emitEvent, EVENTS } from '@/lib/events';
 import { useCloudSyncContext } from '@/providers/CloudSyncProvider';
@@ -36,7 +37,7 @@ import { useImageUpload } from '@/hooks/use-image-upload';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
 import { cn, formatNumber } from '@/lib/utils';
-import { getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
+import { activeShiftCurrencyRefusal, getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
 import { getCategoryNamesCloud, getCategoryNamesLocalFirst } from '@/lib/cloud/categories-cloud';
 import { loadSuppliersCloud } from '@/lib/cloud/suppliers-cloud';
 
@@ -294,6 +295,13 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
       toast.error(language === 'en' ? 'Open a cash shift before recording a cash purchase' : 'افتح وردية قبل تسجيل شراء نقدي');
       return;
     }
+    // D-44: a cash quick purchase leaves the drawer in USD (process_quick_purchase_atomic). Refuse it here when this device's
+    // open shift does not hold that much USD, instead of queueing an operation the server refuses.
+    const drawerRefusal = shiftId ? activeShiftCurrencyRefusal(shiftId, 'USD', totalCost) : null;
+    if (drawerRefusal) {
+      toast.error(drawerRefusal);
+      return;
+    }
     submitting.current = true;
     setLoading(true);
     try {
@@ -333,7 +341,9 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
 
       const synced = operation.status === 'completed' ||
         (isOnline && (await syncNow(true, operation.id)).targetSuccess === true);
+      const parked = synced ? undefined : loadQueue().find(op => op.id === operation.id && isDrawerCurrencyRefusal(op.error));
       if (synced) toast.success(t('purchases.quickAdded') || 'تم حفظ فاتورة الشراء');
+      else if (parked) toast.error(parked.error || '');
       else toast.info(language === 'en' ? 'Purchase queued for synchronization' : 'حُفظ الشراء في قائمة المزامنة');
       emitEvent(EVENTS.PURCHASES_UPDATED);
       emitEvent(EVENTS.PRODUCTS_UPDATED);

@@ -8,6 +8,7 @@ import { buildAdoptedShift, expectedCashOfShift, decideCashDrawer, type CloudShi
 import { emitEvent, EVENTS } from './events';
 import { addCurrency, subtractCurrency, round8, round8 as roundCurrency } from './utils';
 import { getEnabledCurrencies, roundForCurrency, fromUsd } from './money-engine';
+import { drawerCurrencyRefusal } from './drawer-currency';
 
 // دوال الحساب عالية الدقة: 8 منازل للدولار، وتدوير ديناميكي لكل عملة حسب خاناتها (3 خانات لـ KWD/BHD/OMR وخانتان للبقية)
 const addUsd = (a: number, b: number) => round8((a || 0) + (b || 0));
@@ -795,6 +796,16 @@ export const addDepositToShift = (amount: number, currency: ShiftCurrency = 'USD
 // Add withdrawal from current shift (يعمل بدون وردية الآن)
 export const addWithdrawalFromShift = (amount: number, currency: ShiftCurrency = 'USD', currencyAmount?: number): void => {
   updateCashboxBalance(amount, 'withdrawal', currency, currencyAmount);
+};
+
+/**
+ * D-44: refusal text for an offline cash-out of `amount` (units of `currency`) from `drawerId` when that drawer is this
+ * device's open shift and does not hold that much of the currency; null otherwise (unknown drawer: the server decides).
+ */
+export const activeShiftCurrencyRefusal = (drawerId: string | null | undefined, currency: string, amount: number): string | null => {
+  const shift = getActiveShift();
+  if (!shift || !drawerId || shift.id !== drawerId) return null;
+  return drawerCurrencyRefusal(shift.currencies ?? initShiftCurrencies(shift.openingCash), currency || 'USD', amount);
 };
 
 // Get shift statistics

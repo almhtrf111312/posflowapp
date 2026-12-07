@@ -11,6 +11,7 @@ import { addToHistory, updateHistoryStatus } from './sync-history';
 import { isGuestDemoMode } from './demo-data';
 import { isCloudWriteBlocked } from './subscription-lock';
 import { isOperationCancelled } from './cancellation-registry';
+import { isDrawerCurrencyRefusal, isReconciliationRefusal } from './drawer-currency';
 import { getCurrentUserId, getKnownTenantId, getOwnerIdForInsert, setCurrentUserId } from './supabase-store';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -70,6 +71,7 @@ export type OperationType =
   | 'category_delete'
   | 'expense_reverse'
   | 'partner_withdrawal' // Offline partner withdrawal (idempotent via operationId)
+  | 'shift_fx' // In-drawer currency exchange (record_shift_fx_atomic), idempotent via its operation id (D-44)
   | 'store_credit_op' // Store credit issue / pay a debt from credit / cash payout (idempotent via operationId)
   | 'maintenance_invoice' // Maintenance invoice: one atomic RPC (process_maintenance_invoice_atomic), idempotent via operationId
   | 'maintenance_upsert'
@@ -87,8 +89,8 @@ export interface QueuedOperation {
   maxRetries: number;
   status: 'pending' | 'processing' | 'failed' | 'completed';
   error?: string;
-  // 'reconciliation': the server refused because the operation's shift closed before it synced (F-20). Not retried;
-  // it waits for the owner's manual reconciliation.
+  // 'reconciliation': the server refused because the operation's shift closed before it synced (F-20), or because the
+  // drawer does not hold that much of the currency (D-44). Not retried; it waits for the owner's manual reconciliation.
   errorClass?: 'retryable' | 'terminal' | 'reconciliation';
   createdAt: string;
   lastAttempt?: string;
@@ -753,7 +755,9 @@ export const processQueue = async (
           updateHistoryStatus(operation.id, 'pending', 'بانتظار تفعيل الاشتراك');
           break;
         }
-        if (errorMessage.includes('(F-20)')) {
+        // F-20 (closed shift) and D-44 (the drawer does not hold that much of the currency): parked for the owner's manual
+        // reconciliation, never retried or dropped; after the fix (an exchange for D-44) the owner retries it.
+        if (isReconciliationRefusal(errorMessage)) {
           const queue = loadQueue();
           const index = queue.findIndex(item => item.id === operation.id);
           if (index !== -1) {
@@ -767,7 +771,7 @@ export const processQueue = async (
           updateHistoryStatus(operation.id, 'failed', errorMessage);
           failed++;
           if (operation.id === targetOperationId) targetSuccess = false;
-          console.warn(`[SyncQueue] Operation ${operation.id} awaits manual reconciliation (closed shift, F-20)`);
+          console.warn(`[SyncQueue] Operation ${operation.id} awaits manual reconciliation (${isDrawerCurrencyRefusal(errorMessage) ? 'drawer currency balance, D-44' : 'closed shift, F-20'})`);
           continue;
         }
         const terminal = isTerminalSyncError(errorMessage);

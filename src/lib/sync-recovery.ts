@@ -98,6 +98,7 @@ const TYPE_LABELS: Record<string, string> = {
   category_delete: 'حذف تصنيف',
   expense_reverse: 'تراجع عن مصروف',
   partner_withdrawal: 'سحب شريك',
+  shift_fx: 'تحويل عملة في الدرج',
   store_credit_op: 'رصيد متجر',
   maintenance_invoice: 'فاتورة صيانة',
   maintenance_upsert: 'فاتورة صيانة',

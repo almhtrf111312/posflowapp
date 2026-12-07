@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/sonner-bridge';
 import { EVENTS } from '@/lib/events';
 import { cn } from '@/lib/utils';
+import { isDrawerCurrencyRefusal } from '@/lib/drawer-currency';
 import { CloudSyncContext } from '@/providers/CloudSyncProvider';
 import {
   getStuckOperations,
@@ -25,7 +26,11 @@ const statusLabel = (op: StuckOperation) => {
   if (op.cancellationStatus === 'needs_attention') return 'فشل التعويض ويحتاج معالجة';
   if (op.cancellationStatus === 'cancelled') return 'ملغاة';
   if (op.cancellationStatus === 'refunded') return 'استرداد مكتمل';
-  if (op.errorClass === 'reconciliation') return 'بانتظار المطابقة اليدوية (الوردية أُغلقت)';
+  if (op.errorClass === 'reconciliation') {
+    return isDrawerCurrencyRefusal(op.error)
+      ? 'بانتظار المطابقة اليدوية (رصيد العملة في الدرج لا يكفي — سجّل تحويل عملة ثم أعد المحاولة)'
+      : 'بانتظار المطابقة اليدوية (الوردية أُغلقت)';
+  }
   if (op.errorClass === 'terminal' || op.retryCount >= op.maxRetries) return 'فشل نهائي';
   if (op.status === 'processing') return 'جاري الرفع';
   if (op.status === 'failed') return `إعادة محاولة ${op.retryCount}/${op.maxRetries}`;

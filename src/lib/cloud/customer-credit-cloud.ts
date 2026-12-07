@@ -4,6 +4,7 @@ import { emitEvent, EVENTS } from '@/lib/events';
 import { addUniqueOperation } from '@/lib/sync-queue';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { submitCreditOperation, STORE_CREDIT_QUEUE_TYPE, type CreditOpData, type CreditOpResult } from '@/lib/store-credit-op';
+import { activeShiftCurrencyRefusal } from '@/lib/cashbox-store';
 
 export interface CreditSummary { storeCredit: number; creditLimit: number | null; totalDebt: number }
 export interface CreditLedgerRow { id: string; entry_type: 'issue' | 'spend' | 'payout' | 'adjustment'; amount: number; reason?: string | null; invoice_number?: string | null; created_at: string }
@@ -42,6 +43,8 @@ function creditDeps(onLocalPayout?: (d: CreditOpData) => void) {
     },
     enqueue: (d: CreditOpData) => { addUniqueOperation(STORE_CREDIT_QUEUE_TYPE, { ...d }, `store_credit:${d.operationId}`); },
     onLocalPayout,
+    // D-44: offline, the device's open shift must hold the currency it pays out.
+    localDrawerRefusal: (d: CreditOpData) => activeShiftCurrencyRefusal(d.shiftId, d.currency || 'USD', d.currencyAmount ?? d.amount),
   };
 }
 export async function issueStoreCredit(customerId: string, amount: number, reason: string, invoiceNumber: string | undefined, operationId: string): Promise<CreditOpResult> {

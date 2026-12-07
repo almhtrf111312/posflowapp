@@ -114,6 +114,38 @@ where pi.payment_method = 'credit'
                         and l.reference_id = pi.id::text and l.entry_type = 'purchase'));
 
 
+-- R-10 [D-44] An open drawer (a cashier shift or the general drawer) never holds a negative balance in any currency.
+-- Balance per currency = opening_by_currency (or the USD opening) + inflows - outflows in currency units
+-- (COALESCE(currency_amount, amount)) over the movements of that currency: the formula of close_cash_shift_atomic.
+-- Closed shifts are excluded: older ones may predate the guard (migration 20261207120000_drawer_currency_never_negative).
+with codes as (
+  select s.id as shift_id, s.user_id,
+         coalesce(s.opening_by_currency, jsonb_build_object('USD', coalesce(s.opening_balance, 0))) as opening, c.code
+  from public.cash_shifts s
+  cross join lateral (
+    select upper(k) as code from jsonb_object_keys(coalesce(s.opening_by_currency, jsonb_build_object('USD', 0))) as k
+    union
+    select upper(coalesce(t.currency, 'USD')) from public.shift_transactions t where t.shift_id = s.id
+  ) c
+  where s.closed_at is null
+)
+select x.shift_id, x.user_id, x.code, x.balance
+from (
+  select c.shift_id, c.user_id, c.code,
+         round(coalesce((c.opening ->> c.code)::numeric, 0)
+           + coalesce((select sum(case
+                 when t.type in ('sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover','debt_payment',
+                                 'surplus','expense_refund','supplier_refund','fx_in','transfer_in') then coalesce(t.currency_amount, t.amount)
+                 when t.type in ('expense','refund','withdrawal','supplier_payment','store_credit_refund','shortage','fx_out',
+                                 'transfer_out') then -coalesce(t.currency_amount, t.amount)
+                 else 0 end)
+               from public.shift_transactions t
+               where t.shift_id = c.shift_id and upper(coalesce(t.currency, 'USD')) = c.code), 0), 4) as balance
+  from codes c
+) x
+where x.balance < -0.005;
+
+
 -- R-07 [F-18] INFORMATION ONLY — NOT a gate (KD-06). cash_shifts.expected_balance is a best-effort cache during an open shift:
 -- cash sales, client deposits, quick purchases and FX conversions write drawer movements without updating it. The
 -- authoritative balance is the sum of shift_transactions, recomputed when the shift closes. Non-zero drift here is expected.

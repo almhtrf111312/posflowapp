@@ -617,6 +617,8 @@ export async function runLawFixes(k, newWorldFn) {
     const w = await newWorldFn();
     const RATE = 89500, LBP = 5000, USD = LBP / RATE;
     const sh = await w.newShift(100);
+    // D-44 (20261207120000): the drawer must hold the LBP it pays out — it opens with 10,000 LBP (the USD cache is unchanged)
+    await w.q(`update public.cash_shifts set opening_by_currency='{"USD":100,"LBP":10000}'::jsonb where id=$1`, [sh]);
     const opId = '33333333-3333-4333-8333-' + String(Date.now()).slice(-12);
     await w.one(`select public.add_expense_atomic($1,'rent',$2,'rent','2026-11-25',null,$3,'drawer','LBP',$4,$5)`, [opId, USD, sh, LBP, RATE]);
     check('PREC8 expense of 5,000 LBP keeps 8 decimals in the expense row (not 0.06)', (await w.one(`select amount::float8 a from public.expenses where user_id=$1 order by created_at desc limit 1`, [OWNER])).a, 0.05586592, 0.000000005);
@@ -640,6 +642,7 @@ export async function runLawFixes(k, newWorldFn) {
     const closed = await w.fails(w.one(`select public._supplier_drawer_tx($1::uuid,$2::uuid,'supplier_payment',1,'USD',1,1,'prec8-ref2','x') r`, [OWNER, sh3]));
     truthy('PREC8 supplier drawer movement on a closed shift is refused', closed !== null, closed || '');
     const sh4 = await w.newShift(100);
+    await w.q(`update public.cash_shifts set opening_by_currency='{"USD":100,"LBP":10000}'::jsonb where id=$1`, [sh4]); // D-44: holds the LBP it pays
     await w.one(`select public._supplier_drawer_tx($1::uuid,$2::uuid,'supplier_payment',0.0559,'LBP',5004,89500,'prec8-ref3','x') r`, [OWNER, sh4]);
     check('PREC8 supplier drawer movement: balance 100 - 0.0559 (not rounded to cents)', await w.expected(sh4), 99.9441, 0.000000005);
   }
@@ -1665,6 +1668,8 @@ export async function runQaFixes(k, newWorldFn) {
   {
     const w = await newWorldFn();
     const sh = await w.newShift(100000);
+    // D-44 (20261207120000): the drawer must hold the TRY/SYP the withdrawals pay out (the USD cache is unchanged)
+    await w.q(`update public.cash_shifts set opening_by_currency='{"USD":100000,"TRY":100000,"SYP":10000000}'::jsonb where id=$1`, [sh]);
     const partner = async (name, history) => (await w.one(`insert into public.partners(user_id,name,share_percentage,initial_capital,current_capital,capital_history) values ($1,$2,10,$3,$3,$4::jsonb) returning id`,
       [OWNER, name, history.filter(h => (h.target || 'capital') === 'capital').reduce((s, h) => s + h.amount, 0), JSON.stringify(history)])).id;
     const cap = async (id) => Number((await w.one(`select current_capital::float8 c from public.partners where id=$1`, [id])).c);
@@ -2085,5 +2090,159 @@ export async function runQaFixes(k, newWorldFn) {
     const rc = await rows(c.invoice_number);
     const pc = (await w.one(`select profit::float8 p from public.invoices where invoice_number=$1`, [c.invoice_number])).p;
     check('W17 refunding a loss unit writes its +3 row: rows = invoice profit 7', `${rc.gp}/${pc}/${rc.c}`, '7/7/2');
+  }
+
+  // Q10 (migration 20261207110000, owner decision 2026-12-07 «نعم، تتبع الربح النهائي»): after a refund a partner's share of
+  // an invoice follows the invoice's FINAL profit at the ratio he got at the sale, also below zero (F-21).
+  {
+    const w = await newWorldFn();
+    const r6 = (v) => Math.round(v * 1e6) / 1e6;
+    const sh = await w.newShift(100);
+    const G = (await w.one(`insert into public.partners(user_id,name,share_percentage,expense_share_percentage,access_all,current_balance,current_capital,initial_capital,category_shares) values ($1,'Q10 G',50,0,true,0,0,0,'[]'::jsonb) returning id`, [OWNER])).id;
+    const net = async () => { const x = await w.one(`select current_balance::float8 b, pending_profit::float8 p from public.partners where id=$1`, [G]); return r6(x.b + x.p); };
+    const prod = async (name, price, cost) => (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,$2,$3,$4,100) returning id`, [OWNER, name, price, cost])).id;
+    const sell = async (lines, type = 'cash') => {
+      const items = lines.map(([id, q, price]) => ({ product_id: id, product_name: 'Q10', quantity: q, unit_price: price, amount_usd: q * price, amount_original: q * price, cost_price: 0 }));
+      const sub = items.reduce((s, i) => s + i.amount_usd, 0);
+      return w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,$2,'Q10 cust','',$3,0,0,0,0,null,0,'USD',null::uuid,$4::jsonb,0,1,null,$5::uuid,null,null,'cash')`,
+        [w.op('q10'), type, sub, JSON.stringify(items), sh]);
+    };
+    const refund = (n, id, q, op) => w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`,
+      [n, JSON.stringify([{ product_id: id, quantity: q }]), op || w.op('q10r'), sh]);
+    const invProfit = async (n) => (await w.one(`select profit::float8 p from public.invoices where invoice_number=$1`, [n])).p;
+
+    // 1) the owner's example: 2 x (5 - 8) + (20 - 10) = 4, general partner 50% gets 2
+    const L = await prod('Q10 L', 5, 8), W = await prod('Q10 W', 20, 10);
+    let n0 = await net();
+    const s = await sell([[L, 2, 5], [W, 1, 20]]);
+    check('Q10 sale: profit 4, the 50% partner gets 2', r6((await net()) - n0), 2);
+    await refund(s.invoice_number, L, 1);
+    check('Q10 refund of one loss unit: profit 7, partner 3.5', `${await invProfit(s.invoice_number)}/${r6((await net()) - n0)}`, '7/3.5');
+    const opW = w.op('q10w');
+    await refund(s.invoice_number, W, 1, opW);
+    check('Q10 refund of the winning line: profit -3, partner -1.5 (was 0)', `${await invProfit(s.invoice_number)}/${r6((await net()) - n0)}`, '-3/-1.5');
+    await refund(s.invoice_number, W, 1, opW);
+    check('Q10 replaying the same refund changes nothing', r6((await net()) - n0), -1.5);
+    await refund(s.invoice_number, L, 1);
+    check('Q10 refunding the last unit (invoice fully refunded): partner back to exactly 0', r6((await net()) - n0), 0);
+
+    // 2) credit sale without payment that ends at a loss, then paid off: partner ends at 50% x -3 = -1.5, nothing pending
+    n0 = await net();
+    const c = await sell([[L, 2, 5], [W, 1, 20]], 'debt');
+    await refund(c.invoice_number, L, 1);
+    await refund(c.invoice_number, W, 1);
+    check('Q10 credit invoice refunded to a loss: partner -1.5', r6((await net()) - n0), -1.5);
+    const d = await w.one(`select id, remaining_debt::float8 r from public.debts where invoice_id=$1`, [c.invoice_number]);
+    await w.one(`select public.record_debt_payment_atomic($1,$2,$3,$4::uuid,'USD',$2,1,'cash') r`, [d.id, d.r, w.op('q10p'), sh]);
+    const gp = await w.one(`select pending_profit::float8 p from public.partners where id=$1`, [G]);
+    check('Q10 ...paid off: still -1.5 and nothing pending', `${r6((await net()) - n0)}/${gp.p}`, '-1.5/0');
+
+    // 3) category profit passing exactly through 0: lines +3, -3, +2 (profit 2, partner 1). Refund the +2 line -> profit 0,
+    //    partner 0; refund the +3 line -> profit -3, partner -1.5 (the ratio is kept on the reversal entry)
+    const A = await prod('Q10 A', 13, 10), B = await prod('Q10 B', 7, 10), C = await prod('Q10 C', 12, 10);
+    n0 = await net();
+    const z = await sell([[A, 1, 13], [B, 1, 7], [C, 1, 12]]);
+    await refund(z.invoice_number, C, 1);
+    check('Q10 category profit back to 0: partner 0', `${await invProfit(z.invoice_number)}/${r6((await net()) - n0)}`, '0/0');
+    await refund(z.invoice_number, A, 1);
+    check('Q10 ...then to -3: partner -1.5 (sale-time ratio kept through 0)', `${await invProfit(z.invoice_number)}/${r6((await net()) - n0)}`, '-3/-1.5');
+  }
+  // Q10 b) a percentage changed after the sale does not change what a refund takes back (sale-time ratio).
+  // Category partner K 30% of category Q10cat, general partner H 50% of the rest. Sale profit 20: K 6, H 50% x 14 = 7.
+  // Then K -> 60% and H -> 20%. Refunding half: K gives back 3 (not 6), H gives back 3.5 (not 0.8).
+  {
+    const w = await newWorldFn();
+    const r6 = (v) => Math.round(v * 1e6) / 1e6;
+    const sh = await w.newShift(100);
+    const K = (await w.one(`insert into public.partners(user_id,name,share_percentage,expense_share_percentage,access_all,current_balance,current_capital,initial_capital,category_shares) values ($1,'Q10 K',0,0,false,0,0,0,'[{"categoryName":"Q10cat","enabled":true,"percentage":30}]'::jsonb) returning id`, [OWNER])).id;
+    const H = (await w.one(`insert into public.partners(user_id,name,share_percentage,expense_share_percentage,access_all,current_balance,current_capital,initial_capital,category_shares) values ($1,'Q10 H',50,0,true,0,0,0,'[]'::jsonb) returning id`, [OWNER])).id;
+    const bal = async (id) => r6((await w.one(`select current_balance::float8 b from public.partners where id=$1`, [id])).b);
+    const P = (await w.one(`insert into public.products(user_id,name,category,sale_price,cost_price,quantity) values ($1,'Q10 P','Q10cat',20,10,100) returning id`, [OWNER])).id;
+    const s = await w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','Q10','',40,0,0,0,0,null,0,'USD',null::uuid,$2::jsonb,0,1,null,$3::uuid,null,null,'cash')`,
+      [w.op('q10b'), JSON.stringify([{ product_id: P, product_name: 'Q10 P', quantity: 2, unit_price: 20, amount_usd: 40, amount_original: 40, cost_price: 0 }]), sh]);
+    check('Q10b sale: category partner 6, general partner 7', `${await bal(K)}/${await bal(H)}`, '6/7');
+    await w.q(`update public.partners set category_shares='[{"categoryName":"Q10cat","enabled":true,"percentage":60}]'::jsonb where id=$1`, [K]);
+    await w.q(`update public.partners set share_percentage=20 where id=$1`, [H]);
+    await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [s.invoice_number, JSON.stringify([{ product_id: P, quantity: 1 }]), w.op('q10br'), sh]);
+    check('Q10b refund of half after the percentages changed: category partner 3, general partner 3.5', `${await bal(K)}/${await bal(H)}`, '3/3.5');
+  }
+
+  // D44 (migration 20261207120000, owner decision 2026-12-07 «رفض + صرف عملة»): a cash-out never takes a currency below zero
+  // in an open drawer; a currency exchange (fx_out + fx_in, one operation) gives the drawer the currency first.
+  {
+    const w = await newWorldFn();
+    const uuid = () => crypto.randomUUID();
+    const sh = await w.newShift(100); // 100 USD, no TRY
+    const bal = async (c, s = sh) => Number((await w.one(`select public._drawer_currency_balance($1::uuid,$2)::float8 b`, [s, c])).b);
+    const expense = (try_, op) => w.one(`select public.add_expense_atomic($1,'rent',$2,'rent',current_date,null,$3,'drawer','TRY',$4,34) r`, [op || uuid(), try_ / 34, sh, try_]);
+    const fx = (usd, try_, op) => w.one(`select public.record_shift_fx_atomic($1::uuid,'USD',$2,$2,'TRY',$3,$2,$4) r`, [sh, usd, try_, op || w.op('d44fx')]);
+
+    const r1 = await w.fails(expense(340));
+    truthy('D44 an expense of 340 TRY from a drawer holding no TRY is refused (D-44)', r1 && r1.includes('(D-44)') && r1.includes('TRY'), r1 || '');
+    const n1 = (await w.one(`select count(*)::int n from public.expenses where user_id=$1`, [OWNER])).n;
+    check('D44 ...nothing was written (no expense, TRY 0, USD 100)', `${n1}/${await bal('TRY')}/${await bal('USD')}`, '0/0/100');
+
+    await fx(20, 680);
+    check('D44 exchange 20 USD -> 680 TRY: USD 80, TRY 680', `${await bal('USD')}/${await bal('TRY')}`, '80/680');
+    await expense(340);
+    check('D44 after the exchange the 340 TRY expense passes: TRY 340 left', await bal('TRY'), 340);
+
+    const r2 = await w.fails(fx(81, 2754));
+    truthy('D44 an exchange of 81 USD from a drawer holding 80 USD is refused', r2 && r2.includes('(D-44)'), r2 || '');
+    check('D44 ...nothing was written (USD 80, TRY 340)', `${await bal('USD')}/${await bal('TRY')}`, '80/340');
+
+    const P = (await w.one(`insert into public.partners(user_id,name,share_percentage,initial_capital,current_capital,capital_history) values ($1,'D44 P',10,1000,1000,'[{"type":"deposit","amount":1000,"originalAmount":1000,"currency":"USD","target":"capital"}]'::jsonb) returning id`, [OWNER])).id;
+    const wd = (usd, try_, op) => w.one(`select public.partner_withdrawal_atomic($1,$2,'capital','t',$3::uuid,'TRY',$4,34,$5) r`, [P, usd, sh, try_, op]);
+    const r3 = await w.fails(wd(400 / 34, 400, w.op('d44wd')));
+    truthy('D44 a partner withdrawal of 400 TRY with 340 TRY in the drawer is refused', r3 && r3.includes('(D-44)'), r3 || '');
+    check('D44 ...capital unchanged', Number((await w.one(`select current_capital::float8 c from public.partners where id=$1`, [P])).c), 1000);
+    const opWd = w.op('d44wd2');
+    await wd(10, 340, opWd);
+    check('D44 a withdrawal of exactly the 340 TRY held passes: TRY 0', await bal('TRY'), 0);
+    check('D44 replaying the posted withdrawal is not refused and changes nothing', `${await w.fails(wd(10, 340, opWd))}/${await bal('TRY')}`, 'null/0');
+
+    const S = (await w.one(`select public.create_supplier_atomic('D44 supplier', null, null, null) id`)).id;
+    const r4 = await w.fails(w.one(`select public._supplier_drawer_tx($1::uuid,$2::uuid,'supplier_payment',1,'TRY',34,34,'d44-sup-1','x') r`, [OWNER, sh]));
+    truthy('D44 a supplier payment of 34 TRY from a drawer at 0 TRY is refused', r4 && r4.includes('(D-44)'), r4 || '');
+    truthy('D44 ...a supplier exists (the refusal is about the drawer, not the supplier)', S);
+
+    // a USD cash sale, then its refund paid in TRY (drawer has 0 TRY) is refused; paid in USD it passes
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'D44 item',10,4,10) returning id`, [OWNER])).id;
+    const sale = await w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','D44','',20,0,0,0,0,null,0,'USD',null::uuid,$2::jsonb,0,1,null,$3::uuid,null,null,'cash')`,
+      [w.op('d44s'), JSON.stringify([{ product_id: pr, product_name: 'D44 item', quantity: 2, unit_price: 10, amount_usd: 20, amount_original: 20, cost_price: 0 }]), sh]);
+    const r5 = await w.fails(w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,'TRY',340,34,'drawer') r`, [sale.invoice_number, JSON.stringify([{ product_id: pr, quantity: 1 }]), w.op('d44r'), sh]));
+    truthy('D44 a cash refund of 340 TRY from a drawer at 0 TRY is refused', r5 && r5.includes('(D-44)'), r5 || '');
+    check('D44 ...the invoice is untouched (total 20)', Number((await w.one(`select total::float8 t from public.invoices where invoice_number=$1`, [sale.invoice_number])).t), 20);
+    await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [sale.invoice_number, JSON.stringify([{ product_id: pr, quantity: 1 }]), w.op('d44r2'), sh]);
+    check('D44 the same refund paid in USD passes: USD 80 + 20 - 10 = 90', await bal('USD'), 90);
+
+    // the close per currency uses the same balance: counts equal to it give no variance, no surplus/shortage row
+    const counts = [{ code: 'USD', counted: await bal('USD'), rate: 1 }, { code: 'TRY', counted: await bal('TRY'), rate: 34 }];
+    const cl = (await w.one(`select public.close_cash_shift_atomic($1::uuid,null,null,'accept',$2::jsonb) r`, [sh, JSON.stringify(counts)])).r;
+    const adj = (await w.one(`select count(*)::int n from public.shift_transactions where shift_id=$1 and type in ('surplus','shortage')`, [sh])).n;
+    check('D44 close with counts = the guarded balances: variance 0, no surplus/shortage row', `${cl.variance}/${adj}`, '0/0');
+    const r6 = await w.fails(expense(1));
+    truthy('D44 a closed shift keeps its own (F-20) refusal', r6 && r6.includes('(F-20)') || (r6 && r6.includes('مغلقة')), r6 || '');
+
+    // the general drawer is guarded too
+    const gen = (await w.one(`select public.ensure_general_drawer_atomic(50) r`)).r.id;
+    const r7 = await w.fails(w.one(`select public.partner_withdrawal_atomic($1,1,'capital','t',$2::uuid,'TRY',34,34,$3) r`, [P, gen, w.op('d44g')]));
+    truthy('D44 a TRY withdrawal from the general drawer holding no TRY is refused', r7 && r7.includes('(D-44)'), r7 || '');
+    check('D44 a USD withdrawal of 50 from the general drawer holding 50 passes', await w.fails(w.one(`select public.partner_withdrawal_atomic($1,50,'capital','t',$2::uuid,'USD',50,1,$3) r`, [P, gen, w.op('d44g2')])), null);
+    check('D44 ...the general drawer is at 0 USD', await bal('USD', gen), 0);
+    truthy('D44 the app cannot call the balance helper', String(await w.fails((async () => {
+      await w.db.exec('begin'); try { await w.db.exec('set local role authenticated'); return await w.one(`select public._drawer_currency_balance($1::uuid,'USD') b`, [gen]); } finally { await w.db.exec('rollback'); }
+    })())).includes('permission denied'));
+    // R-10 reconciliation: zero rows on the guarded data; it catches a negative currency forced in with the triggers off.
+    const r10 = reconQueries().find((r) => r.id === 'R-10').sql;
+    check('D44 R-10 no open drawer is negative in any currency', (await w.q(r10)).length, 0);
+    check('D44 SUMMARY R-10 passes', await summaryCount(w, 'R-10'), 0);
+    await w.db.exec('begin');
+    await w.db.exec('alter table public.shift_transactions disable trigger user');
+    await w.q(`insert into public.shift_transactions(user_id, shift_id, type, amount, currency, currency_amount, exchange_rate, reference_id) values ($1,$2,'withdrawal',1,'TRY',34,34,'d44-neg')`, [OWNER, gen]);
+    const neg = await w.q(r10);
+    check('NEG R-10 catches a drawer at -34 TRY', neg.map((x) => `${x.code}:${Number(x.balance)}`).join(','), 'TRY:-34');
+    check('NEG SUMMARY R-10 detects it', await summaryCount(w, 'R-10'), 1);
+    await w.db.exec('rollback');
   }
 }

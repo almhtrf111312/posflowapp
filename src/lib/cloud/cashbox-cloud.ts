@@ -8,7 +8,9 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 const sb = supabase;
 import { getCurrentUserId, setCurrentUserId, getOwnerIdForInsert } from '../supabase-store';
-import { addToQueue } from '../sync-queue';
+import { addToQueue, addToQueueIfNotExists } from '../sync-queue';
+import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isNetworkFailure } from '../store-credit-op';
 import { roundCurrency } from '../utils';
 import { round8 } from '../money-engine';
 
@@ -561,17 +563,33 @@ export const resolveShiftVarianceCloud = async (shiftId: string, decision: 'acce
   return error ? { ok: false, error: error.message } : { ok: true };
 };
 
-/** تحويل عملة داخل الوردية المفتوحة: خارج بعملة وداخل بأخرى (يحسبه الإغلاق لكل عملة) */
+/**
+ * تحويل عملة داخل الدرج المفتوح (وردية أو الصندوق العام): خارج بعملة وداخل بأخرى (يحسبه الإغلاق لكل عملة).
+ * D-44: offline (or when the request never reached the server) it is queued as 'shift_fx' with the same operation id and
+ * replayed through record_shift_fx_atomic; before queueing, the device's open shift must hold the amount given out.
+ */
 export async function recordShiftFxCloud(p: {
   shiftId: string; fromCode: string; fromAmount: number; fromUsd: number; toCode: string; toAmount: number; toUsd: number;
   /** One id per user action, reused on retry (F-20). */
   operationId?: string;
-}): Promise<void> {
-  const { error } = await sb.rpc('record_shift_fx_atomic', {
+}): Promise<'done' | 'queued'> {
+  const args = {
     _shift_id: p.shiftId, _from_ccy: p.fromCode, _from_amount: p.fromAmount, _from_usd: p.fromUsd,
     _to_ccy: p.toCode, _to_amount: p.toAmount, _to_usd: p.toUsd, _operation_id: p.operationId || crypto.randomUUID(),
-  });
+  };
+  const enqueue = async (): Promise<'queued'> => {
+    const { activeShiftCurrencyRefusal } = await import('../cashbox-store');
+    const refusal = activeShiftCurrencyRefusal(p.shiftId, p.fromCode, p.fromAmount);
+    if (refusal) throw new Error(refusal);
+    addToQueueIfNotExists('shift_fx', { ...args }, `shift_fx:${args._operation_id}`, 10);
+    return 'queued';
+  };
+  if (isLocalDataMode()) return enqueue();
+  let error: unknown = null;
+  try { ({ error } = await sb.rpc('record_shift_fx_atomic', args)); } catch (e) { error = e; }
+  if (error && isNetworkFailure(error)) return enqueue();
   if (error) throw error;
+  return 'done';
 }
 
 

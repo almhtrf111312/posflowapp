@@ -775,6 +775,14 @@ const queueOfflinePartnerWithdrawal = async (a: {
   const newBalance = r2(partner.currentBalance - profitDeducted);
   const newCapital = r2(partner.currentCapital - capitalDeducted);
 
+  // D-44: offline, the device's open shift must hold the currency it pays out (the server refuses it otherwise).
+  // A press repeated with the same operation id is not checked again (its cash already left the local drawer).
+  const { activeShiftCurrencyRefusal } = await import('../cashbox-store');
+  const drawerRefusal = activeShiftCurrencyRefusal(shiftId, currency, origAmt);
+  if (drawerRefusal && !getPendingOperations().some(op => op.type === 'partner_withdrawal' && op.data?.uniqueKey === opId)) {
+    throw new Error(drawerRefusal);
+  }
+
   const queued = addToQueueIfNotExists('partner_withdrawal', {
     operationId: opId,
     partnerId,

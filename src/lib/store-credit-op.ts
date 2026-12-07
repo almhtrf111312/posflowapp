@@ -24,6 +24,11 @@ export interface CreditOpDeps {
   enqueue: (data: CreditOpData) => void;
   /** Local mirror of the drawer for a cash payout; called at most once per submit. */
   onLocalPayout?: (data: CreditOpData) => void;
+  /**
+   * D-44: before a cash payout is queued (offline), the refusal text when the device's open shift does not hold that much
+   * of the currency, or null. Online the server decides.
+   */
+  localDrawerRefusal?: (data: CreditOpData) => string | null;
 }
 
 export type CreditOpResult = 'done' | 'queued';
@@ -70,14 +75,20 @@ export function isNetworkFailure(error: unknown): boolean {
  */
 export async function submitCreditOperation(d: CreditOpData, deps: CreditOpDeps): Promise<CreditOpResult> {
   const call = creditRpcCall(d); // validates before anything is queued
+  const enqueue = () => {
+    // D-44: a payout the device's open shift cannot cover in that currency is refused here, never queued.
+    const refusal = d.kind === 'payout' ? (deps.localDrawerRefusal?.(d) ?? null) : null;
+    if (refusal) throw new Error(refusal);
+    deps.enqueue(d);
+  };
   let result: CreditOpResult;
   if (deps.offline()) {
-    deps.enqueue(d);
+    enqueue();
     result = 'queued';
   } else {
     let error: unknown = null;
     try { ({ error } = await deps.rpc(call.fn, call.args)); } catch (e) { error = e; }
-    if (error && isNetworkFailure(error)) { deps.enqueue(d); result = 'queued'; }
+    if (error && isNetworkFailure(error)) { enqueue(); result = 'queued'; }
     else {
       // Direct (online) operation: listed in the sync log as synced or failed. Never affects the result.
       const label = d.kind === 'payout' ? 'صرف رصيد متجر نقداً' : d.kind === 'apply' ? 'سداد دين من رصيد المتجر' : 'إصدار رصيد متجر';

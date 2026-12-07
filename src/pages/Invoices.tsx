@@ -222,6 +222,13 @@ export default function Invoices() {
     return arabicFallback;
   }, [t, language]);
 
+  // A cash sale stores the Arabic walk-in name; show it in the reader's language (display only, the stored name is unchanged)
+  const displayCustomerName = (name?: string) => {
+    const n = (name || '').trim();
+    if (language && language !== 'ar' && (n === 'عميل نقدي' || n === 'زبون عام')) return language === 'en' ? 'Walk-in customer' : tx('invoices.walkInCustomer', n);
+    return name || '';
+  };
+
   const navigate = useNavigate();
   const [activeMainTab, setActiveMainTab] = useState<'sales' | 'purchases'>('sales');
   const [invoices, setInvoices] = useState<Invoice[]>(() => {
@@ -2244,7 +2251,7 @@ export default function Invoices() {
 
                     {/* السطر الأول: اسم العميل والشارات الأساسية */}
                     <div className="flex items-center flex-wrap gap-1.5 pe-12 leading-tight min-w-0">
-                      <span className="font-bold text-foreground text-xs truncate max-w-full" title={invoice.customerName}>{invoice.customerName}</span>
+                      <span className="font-bold text-foreground text-xs truncate max-w-full" title={invoice.customerName}>{displayCustomerName(invoice.customerName)}</span>
                       
                       {/* طريقة الدفع */}
                       {invoice.paymentType === 'cash' ? (
@@ -2422,7 +2429,7 @@ export default function Invoices() {
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t('invoices.customer')}:</span>
-                  <p className="font-semibold">{selectedInvoice.customerName}</p>
+                  <p className="font-semibold">{displayCustomerName(selectedInvoice.customerName)}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t('invoices.phone')}:</span>

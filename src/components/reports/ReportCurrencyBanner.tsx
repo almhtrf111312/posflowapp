@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMoney } from '@/hooks/use-money';
 import { refreshMoneyState } from '@/lib/money-engine';
-import { getReportCurrency, resolveCurrencyMeta, REPORT_CURRENCY_KEY } from '@/lib/currencies';
+import { getLocalizedCurrencyName, getReportCurrency, resolveCurrencyMeta, REPORT_CURRENCY_KEY } from '@/lib/currencies';
+import { useLanguage } from '@/hooks/language-context';
 import { EVENTS } from '@/lib/events';
 import { Banknote } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function ReportCurrencyBanner() {
   const m = useMoney();
+  const { language } = useLanguage();
   const [, setRev] = useState(0);
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function ReportCurrencyBanner() {
       <div className="flex items-center gap-2 font-medium text-foreground flex-wrap">
         <div className="flex items-center gap-1.5 shrink-0">
           <Banknote className="w-4 h-4 text-primary shrink-0" />
-          <span>عملة التقرير:</span>
+          <span>{language === 'en' ? 'Report currency:' : 'عملة التقرير:'}</span>
         </div>
         <div className="flex flex-wrap gap-1">
           {enabledList.map(curr => {
@@ -64,7 +66,7 @@ export function ReportCurrencyBanner() {
                     : "bg-background border-border hover:bg-muted text-muted-foreground"
                 )}
               >
-                <span>{curr.name}</span>
+                <span>{getLocalizedCurrencyName(curr, language)}</span>
                 <span className="opacity-80 text-xs">({curr.symbol})</span>
               </button>
             );

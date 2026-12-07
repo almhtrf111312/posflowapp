@@ -1051,6 +1051,11 @@ export default function Products() {
       toast.error(isEn ? 'Please enter a valid sale price greater than 0' : 'يرجى تحديد سعر بيع صالح أكبر من 0');
       return;
     }
+    // Stock never goes below 0 (W-3): the server refuses it, so refuse it here too instead of showing a local value it will reject
+    if (Number(formData.quantity) < 0) {
+      toast.error(isEn ? 'Quantity cannot be negative' : 'لا يمكن أن تكون الكمية سالبة');
+      return;
+    }
 
     // 3. فحص تكرار الباركود قبل الإضافة
     const trimmedBarcode = (formData.barcode || '').trim();
@@ -1170,6 +1175,11 @@ export default function Products() {
     const bulkSalePriceNum = Number(formData.bulkSalePrice);
     if (!(salePriceNum > 0) && !(bulkSalePriceNum > 0)) {
       toast.error(isEn ? 'Please enter a valid sale price greater than 0' : 'يرجى تحديد سعر بيع صالح أكبر من 0');
+      return;
+    }
+    // Stock never goes below 0 (W-3): the server refuses it, so refuse it here too instead of showing a local value it will reject
+    if (Number(formData.quantity) < 0) {
+      toast.error(isEn ? 'Quantity cannot be negative' : 'لا يمكن أن تكون الكمية سالبة');
       return;
     }
 

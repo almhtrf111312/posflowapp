@@ -203,6 +203,7 @@ const en: TranslationDict = {
   'products.variantLabel': 'Variant / Description',
   'products.viewProductImage': 'View Product Image',
   'invoices.refundedInvoices': 'Refunded Invoices',
+  'invoices.refundedSection': 'Refunded invoices',
   'invoices.payInstallment': 'Pay Installment',
   'invoices.items': 'Invoice Items',
   'invoices.itemsAndUnits': 'Items & Units Count:',

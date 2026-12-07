@@ -496,8 +496,8 @@ export default function Customers() {
               />
             </div>
             <div className="flex items-center justify-between text-muted-foreground text-xs px-1 font-semibold">
-              <span>قائمة العملاء</span>
-              <span className="font-mono"><span dir="ltr" className="inline-block tabular-nums">{filteredCustomers.length}</span> عملاء</span>
+              <span>{language === 'en' ? 'Customers list' : 'قائمة العملاء'}</span>
+              <span className="font-mono"><span dir="ltr" className="inline-block tabular-nums">{filteredCustomers.length}</span> {language === 'en' ? 'customers' : 'عملاء'}</span>
             </div>
           </div>
 
@@ -562,7 +562,7 @@ export default function Customers() {
                       </Badge>
                     ) : (
                       <Badge variant="outline" className="bg-success/15 text-success border-success/30">
-                        خالص
+                        {language === 'en' ? 'Settled' : 'خالص'}
                       </Badge>
                     )}
                     {isOwner && customer.cashierName && (

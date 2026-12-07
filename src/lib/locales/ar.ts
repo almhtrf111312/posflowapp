@@ -290,6 +290,7 @@ const ar = {
   'products.variantLabel': 'المتغير / الوصف',
   'products.viewProductImage': 'عرض صورة المنتج',
   'invoices.refundedInvoices': 'فواتير مستردة',
+  'invoices.refundedSection': 'الفواتير المستردة',
   'invoices.payInstallment': 'تسديد دفعة',
   'invoices.items': 'عناصر الفاتورة',
   'invoices.itemsAndUnits': 'عدد العناصر والقطع:',

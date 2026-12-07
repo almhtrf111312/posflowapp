@@ -273,10 +273,17 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         if (!data.id || !data.updates || typeof data.updates !== 'object') throw new Error('Invalid product update');
         // W-3: the quantity goes through adjust_stock_atomic with the action's operation id (applied once)
         const { stockChangeFromQueue } = await import('../stock-adjust');
-        const { rest, stock } = stockChangeFromQueue(data as Parameters<typeof stockChangeFromQueue>[0], operation.id);
+        const { rest: noStock, stock } = stockChangeFromQueue(data as Parameters<typeof stockChangeFromQueue>[0], operation.id);
+        // W-6: prices/cost go through product_update_prices_atomic (an older queue item carries them inside `updates`)
+        const { pricesFromQueue } = await import('../atomic-fields');
+        const { rest, prices } = pricesFromQueue(data as { prices?: Record<string, number> | null }, noStock);
         const cleanUpdates = filterTablePayload('products', rest);
         if (Object.keys(cleanUpdates).length > 0) {
           await assertSuccess(sb.from('products').update(asUpdate<'products'>(cleanUpdates)).eq('id', String(data.id)));
+        }
+        if (prices) {
+          const { updateProductPricesCloud } = await import('./products-cloud');
+          await updateProductPricesCloud(String(data.id), prices);
         }
         if (stock) {
           const { adjustStockCloud } = await import('./products-cloud');
@@ -404,10 +411,16 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         // F-23: capital deposits are online-only. Never replay one.
         throw new Error('شريك برأس مال لا يُضاف دون اتصال (F-23)');
       }
-      const ownerId = await getOwnerIdForInsert();
-      if (!ownerId) throw new Error('No owner id');
-      const cleanData = filterTablePayload('partners', data);
-      return assertSuccess(sb.from('partners').upsert(asInsert<'partners'>({ ...cleanData, user_id: ownerId }), { onConflict: 'id', ignoreDuplicates: true }));
+      // W-6 (migration 20261207080000): created through partner_save_atomic with the same client id. A partner that
+      // already exists (a late online create, or a replay) is left as is, like the old insert-or-ignore.
+      const { data: existing, error: lookupError } = await sb.from('partners').select('id').eq('id', String(data.id)).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (existing) return true;
+      const { partnerProfileFields } = await import('../atomic-fields');
+      const { error } = await sb.rpc('partner_save_atomic' as never, { _partner_id: String(data.id), _fields: partnerProfileFields(data) } as never);
+      if (error) throw error;
+      invalidatePartnersCache();
+      return true;
     }
     default:
       throw new Error(`Unsupported sync operation: ${operation.type}`);

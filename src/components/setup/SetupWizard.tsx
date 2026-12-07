@@ -543,7 +543,8 @@ export function SetupWizard({ onComplete, isPreview }: SetupWizardProps) {
       if (valid.length > 0) {
         const now = new Date().toISOString();
         const partnersToSave: Partner[] = valid.map(p => ({
-          id: `partner-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+          // a real uuid: partners.id is uuid (the old `partner-<time>` id was refused, so wizard partners were never saved)
+          id: crypto.randomUUID(),
           name: p.name.trim(),
           phone: p.phone.trim(),
           sharePercentage: Number(p.sharePercentage) || 0,

@@ -1374,7 +1374,10 @@ export async function runQaFixes(k, newWorldFn) {
     // W-3 closed (owner 2026-12-07, migration 20261207070000): sales deduct stock inside the server sale function; a direct
     // quantity write from the app is refused (manual changes go through adjust_stock_atomic, golden ADJ).
     await refused('S2/W-3 a direct stock write from the app is refused', CASH, `update public.products set quantity=8 where id=$1`, [prod]);
-    await allowed('S2 owner can change a product cost', OWNER, `update public.products set cost_price=5 where id=$1`, [prod]);
+    // W-6 (owner 2026-12-07, migration 20261207080000): prices/cost change only through product_update_prices_atomic;
+    // the owner keeps the right, a direct write from the app is refused (golden W6).
+    await refused('S2/W-6 a direct cost write from the app is refused (owner too)', OWNER, `update public.products set cost_price=5 where id=$1`, [prod]);
+    await allowed('S2/W-6 owner can change a product cost (through the server function)', OWNER, `select public.product_update_prices_atomic($1::uuid, '{"cost_price":5}'::jsonb)`, [prod]);
     await refused('S2 the opening balance cannot be edited', CASH, `update public.cash_shifts set opening_balance=0 where id=$1`, [sh]);
     await refused('S2 a closed shift is read-only', OWNER, `update public.cash_shifts set notes='x' where id=$1`, [closed]);
     await w.q(`update public.cash_shifts set closed_at=now() where cashier_id=$1 and closed_at is null`, [CASH]).catch(() => {});
@@ -1551,7 +1554,9 @@ export async function runQaFixes(k, newWorldFn) {
     truthy('PERM cashier without products:add cannot delete via RPC', (await asUser(CASH, `select public.hard_delete_product_atomic($1::uuid)`, [prod.id])) !== null);
     truthy('PERM cashier without purchases cannot finalize a purchase invoice', (await asUser(CASH, `select public.finalize_purchase_invoice_atomic('00000000-0000-4000-8000-0000000000aa'::uuid)`))?.includes('مخصص لمالك المتجر'));
     await setPages(['products', 'products:add', 'purchases']);
-    check('PERM cashier with products:add can change the price', await asUser(CASH, `update public.products set sale_price=11 where id=$1`, [prod.id]), null);
+    // W-6 (owner 2026-12-07, migration 20261207080000): the same permission, now through product_update_prices_atomic
+    check('PERM/W-6 cashier with products:add can change the price (through the server function)', await asUser(CASH, `select public.product_update_prices_atomic($1::uuid, '{"sale_price":11}'::jsonb)`, [prod.id]), null);
+    truthy('PERM/W-6 ...but a direct price write is refused', (await asUser(CASH, `update public.products set sale_price=12 where id=$1`, [prod.id])) !== null);
     check('PERM cashier with products:add can insert', await asUser(CASH, `insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'New',1,1,1)`, [OWNER]), null);
     const fin = await asUser(CASH, `select public.finalize_purchase_invoice_atomic('00000000-0000-4000-8000-0000000000aa'::uuid)`);
     truthy('PERM cashier with purchases passes the owner check (fails only on the missing invoice)', fin !== null && !fin.includes('مخصص لمالك المتجر'));
@@ -1802,7 +1807,9 @@ export async function runQaFixes(k, newWorldFn) {
       } finally { await w.db.exec('rollback'); }
     };
     truthy('W42F the app cannot delete a partner who still has capital', String(await asApp(`delete from public.partners where id=$1`, [pMoney])).includes('لا يمكن حذف شريك'));
-    check('W42F the app can delete a settled partner', await asApp(`delete from public.partners where id=$1`, [pZero]), null);
+    // W-6 (owner 2026-12-07, migration 20261207080000): the app deletes a partner only through partner_delete_atomic
+    // (same D-41 rule); a direct delete from the app is refused (golden W6).
+    check('W42F/W-6 the app can delete a settled partner (through partner_delete_atomic)', await asApp(`select public.partner_delete_atomic($1::uuid)`, [pZero]), null);
     check('W42F a server-side delete (store reset path) is not blocked', await w.fails(w.q(`delete from public.partners where id=$1`, [pMoney])), null);
 
     truthy('W42F CHECK: an expense of -1 is refused', String(await w.fails(w.q(`insert into public.expenses(user_id,amount,expense_type,description,date) values ($1,-1,'other','x',current_date)`, [OWNER]))).includes('expenses_amount_positive'));
@@ -1905,6 +1912,71 @@ export async function runQaFixes(k, newWorldFn) {
     check('ADJ the app can call adjust_stock_atomic', await asApp(() => w.fails(w.one(`select public.adjust_stock_atomic('adj-op-app-0001',$1::uuid,20) r`, [pr]))), null);
     // a refund's movement key still follows the refund rule (the patch only adds a key when the flag is set)
     check('ADJ the flag does not leak: a later plain update gets its own random key', await w.one(`select count(*)::int n from public.stock_movements where product_id=$1 and idempotency_key like 'movement:%'`, [pr]).then(r => r.n > 0), true);
+  }
+
+  // W6 (migration 20261207080000): partners and product prices through server functions; no direct write from the app.
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100);
+    const asApp = async (fn, uid = null) => {
+      await w.db.exec('begin');
+      try {
+        await w.db.exec('grant usage on schema auth to authenticated; grant execute on all functions in schema auth to authenticated');
+        await w.db.exec('grant all on all tables in schema public to authenticated');
+        if (uid) await w.db.query(`select set_config('request.jwt.claim.sub', $1, true)`, [uid]);
+        await w.db.exec('set local role authenticated');
+        return await fn();
+      } finally { await w.db.exec('rollback'); }
+    };
+    const save = (id, f) => w.one(`select public.partner_save_atomic($1::uuid, $2::jsonb) r`, [id, JSON.stringify(f)]).then(r => r.r);
+    const P1 = '11111111-aaaa-4aaa-8aaa-000000000001', P2 = '11111111-aaaa-4aaa-8aaa-000000000002';
+    const c1 = await save(P1, { name: 'W6 Ali', phone: '1', share_percentage: 20, expense_share_percentage: 0, access_all: true, initial_capital: 500, current_capital: 500 });
+    const row = async (id) => w.one(`select name, phone, share_percentage::float8 s, current_capital::float8 c from public.partners where id=$1`, [id]);
+    check('W6 create a partner with its starting capital', `${c1.created}/${(await row(P1)).c}`, 'true/500');
+    const again = await save(P1, { name: 'W6 Ali', phone: '1', share_percentage: 20, expense_share_percentage: 0, access_all: true, initial_capital: 500, current_capital: 500 });
+    check('W6 a replay of the create (same money values) is accepted as an edit, not a second create', again.created, false);
+    check('W6 ...capital unchanged after the replay', (await row(P1)).c, 500);
+    await save(P1, { name: 'W6 Ali B', phone: '2', share_percentage: 25 });
+    const r1 = await row(P1);
+    check('W6 edit name, phone and share', `${r1.name}/${r1.phone}/${r1.s}`, 'W6 Ali B/2/25');
+    truthy('W6 an edit cannot change capital', String(await w.fails(save(P1, { current_capital: 1 }))).includes('الحقول المالية'));
+    truthy('W6 duplicate name refused', String(await w.fails(save(P2, { name: 'w6 ali b' }))).includes('بنفس الاسم'));
+    truthy('W6 shares still validated (over 100%)', (await w.fails(save(P2, { name: 'W6 Big', share_percentage: 90, access_all: true }))) !== null);
+    await save(P2, { name: 'W6 Zero', share_percentage: 5, access_all: true });
+    truthy('W6 a partner with capital cannot be deleted', String(await w.fails(w.one(`select public.partner_delete_atomic($1::uuid) r`, [P1]))).includes('لا يمكن حذف شريك'));
+    check('W6 a settled partner is deleted', (await w.one(`select public.partner_delete_atomic($1::uuid) r`, [P2])).r.already_deleted, false);
+    check('W6 a second delete is a no-op', (await w.one(`select public.partner_delete_atomic($1::uuid) r`, [P2])).r.already_deleted, true);
+    truthy('W6 the app cannot insert a partner directly', String(await asApp(() => w.fails(w.q(`insert into public.partners(user_id,name,share_percentage) values ($1,'Direct',1)`, [OWNER])))).includes('العمليات الذرية'));
+    truthy('W6 the app cannot edit a partner directly', String(await asApp(() => w.fails(w.q(`update public.partners set phone='9' where id=$1`, [P1])))).includes('العمليات الذرية'));
+    const P3 = '11111111-aaaa-4aaa-8aaa-000000000003';
+    await save(P3, { name: 'W6 Settled', share_percentage: 1, access_all: true });
+    truthy('W6 the app cannot delete a settled partner directly', String(await asApp(() => w.fails(w.q(`delete from public.partners where id=$1`, [P3])))).includes('العمليات الذرية'));
+    check('W6 the app can call partner_save_atomic', await asApp(() => w.fails(save(P1, { phone: '3' }))), null);
+
+    const pr = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W6P',10,4,5) returning id`, [OWNER])).id;
+    const prices = (f) => w.one(`select public.product_update_prices_atomic($1::uuid, $2::jsonb) r`, [pr, JSON.stringify(f)]).then(r => r.r);
+    const pp = async () => w.one(`select cost_price::float8 c, sale_price::float8 s from public.products where id=$1`, [pr]);
+    await prices({ cost_price: 4.123456789, sale_price: 12 });
+    const p1 = await pp();
+    check('W6 prices set at 8 decimals', `${p1.c}/${p1.s}`, '4.12345679/12');
+    check('W6 unchanged prices = no change', (await prices({ cost_price: 4.12345679, sale_price: 12 })).changed, false);
+    truthy('W6 a negative price is refused', String(await w.fails(prices({ sale_price: -1 }))).includes('سالبة'));
+    truthy('W6 the app cannot change a price directly', String(await asApp(() => w.fails(w.q(`update public.products set sale_price=99 where id=$1`, [pr])))).includes('العملية الذرية'));
+    check('W6 the owner (app) changes prices through the function', await asApp(() => w.fails(prices({ sale_price: 13 }))), null);
+    const CASH = 'dddddddd-0000-4000-8000-0000000000a6';
+    await w.q(`insert into auth.users(id,email) values ($1,'w6@test.local') on conflict do nothing`, [CASH]);
+    await w.q(`delete from public.user_roles where user_id=$1`, [CASH]);
+    await w.q(`insert into public.user_roles(user_id, role, owner_id) values ($1,'cashier',$2)`, [CASH, OWNER]);
+    truthy('W6 a cashier cannot change the cost', String(await asApp(() => w.fails(prices({ cost_price: 1 })), CASH)).includes('مدير المتجر'));
+    check('W6 a cashier sending the unchanged cost is not refused', await asApp(() => w.fails(prices({ cost_price: 4.12345679 })), CASH), null);
+    truthy('W6 a cashier cannot manage partners', String(await asApp(() => w.fails(save(P1, { phone: '7' })), CASH)).includes('مخصصة لمالك المتجر'));
+    const qpOk = await asApp(async () => {
+      const err = await w.fails(w.one(`select public.process_quick_purchase_atomic($1::uuid, $2::jsonb) r`, ['66666666-6666-4666-8666-666666666666', JSON.stringify({ productName: 'W6 qp', quantity: 1, costPrice: 5, salePrice: 9, paymentMethod: 'cash', shiftId: sh })]));
+      if (err) return err;
+      const sp = await w.one(`select sale_price::float8 s from public.products where name='W6 qp'`).catch(e => ({ s: String(e) }));
+      return sp.s === 9 ? null : `sale_price=${sp.s}`;
+    });
+    check('W6 a quick purchase called by the app still sets its sale price', qpOk, null);
   }
 }
 

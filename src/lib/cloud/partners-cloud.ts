@@ -2,12 +2,10 @@ import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-net
 import { assertCurrencyUsable } from '../money-engine';
 import { capitalWithdrawalRate, capitalUsdFromForeign, type CapitalHistoryLike } from '../partner-fx';
 import { round8 } from '../utils';
+import { partnerCreateFields } from '../atomic-fields';
 // Cloud Partners Store - Supabase-backed partners management
 import { 
   fetchFromSupabase, 
-  insertToSupabase, 
-  updateInSupabase, 
-  deleteFromSupabase,
   getCurrentUserId,
   isCashierUser
 } from '../supabase-store';
@@ -332,10 +330,23 @@ export const invalidatePartnersCache = () => {
   cacheTimestamp = 0;
 };
 
-// Save partners (full update)
+/** W-6 (migration 20261207080000): create or edit one partner through partner_save_atomic (store owner/boss only; money
+ *  fields only at creation, a changed money value on an edit is refused). Throws the server error. */
+const savePartnerRpc = async (id: string, fields: Record<string, unknown>): Promise<{ created: boolean }> => {
+  const { data, error } = await sb.rpc('partner_save_atomic' as never, { _partner_id: id, _fields: fields } as never);
+  if (error) throw error;
+  return { created: Boolean((data as { created?: boolean } | null)?.created) };
+};
+
+// Save partners (setup wizard): each one is created (or, on a repeat, edited) through partner_save_atomic.
 export const savePartnersCloud = async (partners: Partner[]): Promise<void> => {
   for (const partner of partners) {
-    await updateInSupabase('partners', partner.id, toCloudPartner(partner));
+    try {
+      await savePartnerRpc(partner.id, partnerCreateFields(toCloudPartner(partner)));
+    } catch (err) {
+      console.error('[PartnersCloud] savePartnersCloud failed for', partner.name, err);
+      toast.error(`تعذر حفظ الشريك ${partner.name}: ${(err as { message?: string })?.message || ''}`);
+    }
   }
   invalidatePartnersCache();
   emitEvent(EVENTS.PARTNERS_UPDATED, null);
@@ -412,17 +423,22 @@ export const addPartnerCloud = async (
   };
   if (isLocalDataMode()) return saveOnDevice();
 
-  const insertedOrTimeout = await raceNetwork(insertToSupabase<CloudPartner>('partners', row), 8000);
-  if (insertedOrTimeout === NETWORK_TIMED_OUT) return saveOnDevice();
-  const inserted = insertedOrTimeout;
-
-  if (inserted) {
-    invalidatePartnersCache();
-    emitEvent(EVENTS.PARTNERS_UPDATED, null);
-    return toPartner(inserted);
+  // W-6 (migration 20261207080000): created by partner_save_atomic (same client id; a late call and its replay are the
+  // same partner). Only the starting capital is sent; every other money field starts at 0 on the server.
+  let savedOrTimeout: { created: boolean } | typeof NETWORK_TIMED_OUT;
+  try {
+    savedOrTimeout = await raceNetwork(savePartnerRpc(id, partnerCreateFields(row as unknown as Record<string, unknown>)), 8000);
+  } catch (err) {
+    console.error('[PartnersCloud] partner_save_atomic failed:', err);
+    toast.error((err as { message?: string })?.message || 'تعذر إضافة الشريك');
+    return null;
   }
-  
-  return null;
+  if (savedOrTimeout === NETWORK_TIMED_OUT) return saveOnDevice();
+
+  invalidatePartnersCache();
+  emitEvent(EVENTS.PARTNERS_UPDATED, null);
+  const nowIso = new Date().toISOString();
+  return toPartner({ ...(row as unknown as CloudPartner), user_id: '', created_at: nowIso, updated_at: nowIso });
 };
 
 // Update partner
@@ -430,8 +446,16 @@ export const updatePartnerCloud = async (
   id: string, 
   updates: Partial<Partner>
 ): Promise<boolean> => {
-  const success = await updateInSupabase('partners', id, toCloudPartner(updates));
-  
+  // W-6 (migration 20261207080000): edited through partner_save_atomic; a changed money value is refused by the server
+  // (money moves through the deposit/withdrawal/profit functions).
+  let success = false;
+  try {
+    await savePartnerRpc(id, toCloudPartner(updates));
+    success = true;
+  } catch (err) {
+    console.error('[PartnersCloud] partner edit refused:', err);
+  }
+
   if (success) {
     invalidatePartnersCache();
     emitEvent(EVENTS.PARTNERS_UPDATED, null);
@@ -442,8 +466,17 @@ export const updatePartnerCloud = async (
 
 // Delete partner
 export const deletePartnerCloud = async (id: string): Promise<boolean> => {
-  const success = await deleteFromSupabase('partners', id);
-  
+  // W-6 (migration 20261207080000): partner_delete_atomic refuses a partner with capital, profit balance or pending
+  // profit (D-41); a second call is a no-op.
+  let success = false;
+  try {
+    const { error } = await sb.rpc('partner_delete_atomic' as never, { _partner_id: id } as never);
+    if (error) throw error;
+    success = true;
+  } catch (err) {
+    console.error('[PartnersCloud] partner delete refused:', err);
+  }
+
   if (success) {
     invalidatePartnersCache();
     emitEvent(EVENTS.PARTNERS_UPDATED, null);

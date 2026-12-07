@@ -233,9 +233,9 @@
   "src/lib/cloud/index.ts": "Cloud vs local switch: sync-enabled check, cache invalidation, re-exports.",
   "src/lib/cloud/invoices-cloud.ts": "Invoices: load/add/update, full and partial refunds (atomic RPCs).",
   "src/lib/cloud/library-cloud.ts": "Library store members and book loans.",
-  "src/lib/cloud/partners-cloud.ts": "Partners: CRUD, capital deposit/withdrawal and profit distribution (atomic RPCs).",
+  "src/lib/cloud/partners-cloud.ts": "Partners: create/edit/delete via partner_save_atomic / partner_delete_atomic (W-6), capital deposit/withdrawal and profit distribution (atomic RPCs).",
   "src/lib/cloud/pos-sale-atomic.ts": "POS sale through the atomic RPC bundle; a cash sale or a credit sale's cash down payment posts its drawer movement in the same transaction.",
-  "src/lib/cloud/products-cloud.ts": "Products local-first/cloud CRUD, cashier sanitizing, caches.",
+  "src/lib/cloud/products-cloud.ts": "Products local-first/cloud CRUD, cashier sanitizing, caches; stock via adjust_stock_atomic (W-3), prices/cost via product_update_prices_atomic (W-6).",
   "src/lib/cloud/profit-ledger-cloud.ts": "Dated debt payments, write-offs, FX differences, inventory valuation adjustments and partial refunds feeding the profit engine and reports.",
   "src/lib/cloud/profits-cloud.ts": "Gross profit record sync and reversal.",
   "src/lib/cloud/purchase-invoices-cloud.ts": "Purchase invoices: CRUD, edit and cancel via RPC; finalizePurchaseInvoiceCloud(id, replaceItems?) finalizes, with items in one transaction for the queue replay.",
@@ -444,5 +444,6 @@
   "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
   "src/lib/coalesced-runner.ts": "createCoalescedRunner(job, delayMs): merges bursts of triggers into one async run, never overlapping (event-driven reloads).",
   "src/lib/cloud/maintenance-invoice-atomic.ts": "Maintenance invoice: queue bundle builder and RPC args for process_maintenance_invoice_atomic (ACC-03).",
+  "src/lib/atomic-fields.ts": "Splits product prices/cost out of a product update (product_update_prices_atomic) and picks the partner fields partner_save_atomic accepts; queue replay helpers (W-6).",
   "src/lib/stock-adjust.ts": "Splits a manual stock change out of a product update into one adjust_stock_atomic operation (typed + seen quantity, operation id); queue replay helper (W-3)."
 }

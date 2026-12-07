@@ -14,6 +14,7 @@ import { triggerAutoBackup } from '../local-auto-backup';
 import { supabase } from '@/integrations/supabase/client';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import { splitStockUpdate, type StockChange } from '../stock-adjust';
+import { splitPriceUpdate } from '../atomic-fields';
 const sb = supabase;
 import {
   saveProductsToIDB,
@@ -1006,6 +1007,17 @@ export const adjustStockCloud = async (productId: string, change: StockChange): 
   return true;
 };
 
+/**
+ * W-6: a product's prices/cost through product_update_prices_atomic (migration 20261207080000). Same permissions as the
+ * old direct write (cost = store manager; other prices = products permission); an unchanged value is not a change.
+ * Throws on a server refusal.
+ */
+export const updateProductPricesCloud = async (productId: string, prices: Record<string, number>): Promise<boolean> => {
+  const { error } = await sb.rpc('product_update_prices_atomic' as never, { _product_id: productId, _fields: prices } as never);
+  if (error) throw error;
+  return true;
+};
+
 // Update product in cloud
 export const updateProductCloud = async (id: string, data: Partial<Omit<Product, 'id' | 'status'>>): Promise<boolean> => {
   if (isGuestDemoMode()) {
@@ -1088,7 +1100,9 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
   // W-3 (migration 20261207070000): the quantity is never written directly; it becomes one adjust_stock_atomic call with
   // an operation id (reused by the queue) and the quantity the user saw, so a sale made in between is kept.
   const seenQuantity = productsCache?.find(p => p.id === id)?.quantity;
-  const { rest: plainUpdates, stock: stockChange } = splitStockUpdate(updates, seenQuantity, () => crypto.randomUUID());
+  const { rest: noStock, stock: stockChange } = splitStockUpdate(updates, seenQuantity, () => crypto.randomUUID());
+  // W-6 (migration 20261207080000): prices/cost are never written directly either
+  const { rest: plainUpdates, prices: priceChange } = splitPriceUpdate(noStock);
 
   // === OFFLINE SUPPORT ===
   if (isLocalDataMode()) {
@@ -1140,6 +1154,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
       _operation: 'product_update',
       id,
       updates: plainUpdates,
+      prices: priceChange,
       stock: stockChange,
     });
 
@@ -1152,6 +1167,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
   let success = false;
   try {
     success = Object.keys(plainUpdates).length > 0 ? await updateInSupabase('products', id, plainUpdates) : true;
+    if (success && priceChange) success = await updateProductPricesCloud(id, priceChange);
     if (success && stockChange) success = await adjustStockCloud(id, stockChange);
   } catch (err) {
     console.warn('[updateProductCloud] Direct update threw, falling back to offline queue:', err);
@@ -1209,6 +1225,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
       _operation: 'product_update',
       id,
       updates: plainUpdates,
+      prices: priceChange,
       stock: stockChange,
     });
     console.log('[updateProductCloud] 📴 Cloud update failed, queued for background sync:', id);

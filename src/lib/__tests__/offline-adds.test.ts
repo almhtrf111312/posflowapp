@@ -121,8 +121,15 @@ async function run() {
     await proc.processGenericQueuedOperation({ id: 'x2', type: 'library_member_create', data: { id: 'm-1', name: 'عضو' }, timestamp: '', retries: 0, maxRetries: 10 });
     ok('replay library_member_create -> upsert by client id', st.__server.length === 1 && st.__server[0].kind === 'upsert' && st.__server[0].table === 'library_members' && st.__server[0].payload.id === 'm-1');
     reset();
-    await proc.processGenericQueuedOperation({ id: 'x3', type: 'partner_create', data: { id: 'p-1', name: 'شريك', initial_capital: 0, current_capital: 0 }, timestamp: '', retries: 0, maxRetries: 10 });
-    ok('replay partner_create (no capital) -> upsert by client id', st.__server.length === 1 && st.__server[0].kind === 'upsert' && st.__server[0].table === 'partners' && st.__server[0].payload.id === 'p-1');
+    await proc.processGenericQueuedOperation({ id: 'x3', type: 'partner_create', data: { id: 'p-1', user_id: 'x', name: 'شريك', share_percentage: 10, initial_capital: 0, current_capital: 0, confirmed_profit: 0, profit_history: [] }, timestamp: '', retries: 0, maxRetries: 10 });
+    // W-6 (owner 2026-12-07, migration 20261207080000): the replay goes through partner_save_atomic with the client id
+    // (a direct insert is refused by the server); only the profile fields are sent, never a money field.
+    const pr = st.__server.find(w => w.kind === 'rpc');
+    const prFields = (pr?.payload._fields ?? {}) as Record<string, unknown>;
+    ok('replay partner_create (no capital) -> partner_save_atomic by client id, profile fields only (W-6)',
+      !!pr && pr.table === 'partner_save_atomic' && pr.payload._partner_id === 'p-1' && prFields.name === 'شريك' && prFields.share_percentage === 10
+      && !('id' in prFields) && !('user_id' in prFields) && !('confirmed_profit' in prFields) && !('profit_history' in prFields) && !('initial_capital' in prFields)
+      && !st.__server.some(w => w.kind !== 'rpc'));
     reset();
     let refused = false;
     try { await proc.processGenericQueuedOperation({ id: 'x4', type: 'partner_create', data: { id: 'p-2', name: 'شريك', initial_capital: 100, current_capital: 100 }, timestamp: '', retries: 0, maxRetries: 10 }); } catch { refused = true; }

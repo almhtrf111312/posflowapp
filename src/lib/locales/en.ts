@@ -1316,6 +1316,7 @@ const en: TranslationDict = {
   'reports.distributorInventory': 'Distributor Inventory',
   'reports.custodyValue': 'Custody Value',
   'reports.cashCustomer': 'Cash Customer',
+  'reports.unattributedReturns': 'Returns (product not identified)',
   'reports.noCategory': 'Uncategorized',
   'reports.waitForData': 'Please wait for data to load',
   'reports.noDataToExport': 'No data to export',

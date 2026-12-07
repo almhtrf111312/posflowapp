@@ -67,8 +67,8 @@ import { loadPartnersCloud, loadPartnersLocally, Partner } from '@/lib/cloud/par
 import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/cloud/categories-cloud';
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
-import { computeProfitSummary, realizedProfitToDate, expenseIsCounted } from '@/lib/profit-engine';
-import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet } from '@/lib/report-metrics';
+import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf } from '@/lib/profit-engine';
+import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
 import { loadProfitLedgerCloud, loadProfitLedgerLocally, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
@@ -585,18 +585,22 @@ function ReportsContent() {
       .sort((a, b) => a.date.localeCompare(b.date));
     const dailySales = allDailySales.slice(-7);
 
-    const allProducts = productSalesRows(filteredInvoices, catalogCostOf);
+    // D-47: products as sold on the sale day, each partial refund taken off its products on its own day (same invoice set
+    // as the profit engine: filters passed, counted as of the period end)
+    const range = dateRange.from && dateRange.to ? { from: dateRange.from, to: dateRange.to } : null;
+    const allProducts = productSalesRows(filteredInvoices, catalogCostOf, range ? {
+      partialRefunds: profitLedger.partialRefunds,
+      movements: profitLedger.refundMovements,
+      range,
+      dayOf: toLocalDateString,
+      refundInvoices: invoicesWithSnapshots.filter(inv => (!passingIds || passingIds.has(inv.id))
+        && isCountedAsOf({ ...inv, total: Number(inv.total || 0) }, range, toLocalDateString)),
+      unattributedLabel: t('reports.unattributedReturns'),
+    } : undefined);
     const topProducts = allProducts.slice(0, 5);
 
-    const customerPurchasesMap: Record<string, { name: string; orders: number; total: number }> = {};
-    filteredInvoices.forEach(inv => {
-      const name = inv.customerName || t('reports.cashCustomer');
-      if (!customerPurchasesMap[name]) customerPurchasesMap[name] = { name, orders: 0, total: 0 };
-      customerPurchasesMap[name].orders += 1;
-      customerPurchasesMap[name].total += invoiceGrossSales(inv);
-    });
-
-    const allCustomers = Object.values(customerPurchasesMap).sort((a, b) => b.total - a.total);
+    // D-47: customers from the engine's per-invoice sales (sale day as sold, partial refunds on their day) = the sales card
+    const allCustomers = customerSalesRows(profitSummary.invoiceSales, invoicesWithSnapshots, t('reports.cashCustomer'));
     const topCustomers = allCustomers.slice(0, 5);
 
     const topProduct = topProducts.length > 0 ? topProducts[0].name : t('common.noData');

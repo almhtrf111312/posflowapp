@@ -1252,6 +1252,7 @@ const ku: TranslationDict = {
   'reports.distributorInventory': 'کۆگای دابەشکەران',
   'reports.custodyValue': 'نرخی ئەمانەت',
   'reports.cashCustomer': 'کڕیاری نەقد',
+  'reports.unattributedReturns': 'گەڕاندنەوەکان (بەرهەم دیاری نەکراوە)',
   'reports.noCategory': 'بێ پۆل',
   'reports.waitForData': 'تکایە چاوەڕوان بە داتاکان بارببن',
   'reports.noDataToExport': 'داتا بۆ هەناردەکردن نییە',

@@ -58,6 +58,11 @@ export interface ProfitPartialRefundInput {
   amountWithTax: number;
   /** Profit the refund took back (server `profit_reduction`; negative when the profit went up). Null = not recorded. */
   profitReduction?: number | null;
+  /**
+   * Credit invoice: part of the amount taken off the open debt (server `debt_reduced`); the rest came out of what had
+   * been collected. Null = not recorded: then the server rule is replayed (min(amount, debt open at that moment)).
+   */
+  debtReduced?: number | null;
 }
 
 export interface ProfitWriteoffInput {
@@ -169,6 +174,11 @@ export interface ProfitSummary {
   /** Paid amounts with no dated record that exceed the recorded down payment. */
   undatedCollections: number;
   days: ProfitDay[];
+  /**
+   * Each invoice's share of `sales` / `salesWithTax` / `orders` in the range: its sale when sold in the range, minus its
+   * partial refunds made in the range (D-47). Lists grouped by customer add these up, so they match the sales card.
+   */
+  invoiceSales: { id: string; sales: number; salesWithTax: number; orders: number }[];
 }
 
 export interface InvoiceProfitTimeline {
@@ -183,9 +193,19 @@ export interface InvoiceProfitTimeline {
   writeoff: { day: string; amount: number; cancelledPending: number; loss: number } | null;
   pendingProfit: number;
   undatedCollections: number;
-  /** Inputs needed to value the pending profit as of a given day (audit F6, 2026-11-24). */
-  pendingBase: { total: number; profit: number; paidTotal: number; isWrittenOff: boolean };
-  /** Partial refunds of a cash invoice, each on its own day (negative revenue and profit, D-12 / D-38 (2)). */
+  /**
+   * Inputs needed to value the pending profit as of a given day (audit F6, 2026-11-24). `steps` = the invoice state after
+   * the sale and after each payment / partial refund (credit invoice with partial refunds, D-47): the state of the last
+   * step on or before the day gives its pending profit.
+   */
+  pendingBase: {
+    total: number; profit: number; paidTotal: number; isWrittenOff: boolean;
+    steps?: { day: string; total: number; profit: number; paid: number }[];
+  };
+  /**
+   * Partial refunds, each on its own day (negative revenue, D-12 / D-38 (2)). Profit = the realized-profit change of that
+   * day: the profit taken back on a cash invoice; on a credit invoice profit x collected / total after minus before (D-47).
+   */
   refunds: { day: string; revenue: number; revenueWithTax: number; profit: number }[];
 }
 
@@ -194,6 +214,13 @@ function pendingProfitAsOf(t: InvoiceProfitTimeline, to?: string): number {
   if (!t.isCredit) return 0;
   if (!to) return t.pendingProfit;
   if (t.writeoff && t.writeoff.day <= to) return 0;
+  const steps = t.pendingBase.steps;
+  if (steps && steps.length > 0) {
+    let state: (typeof steps)[number] | null = null;
+    for (const s of steps) if (s.day <= to) state = s;
+    if (!state || state.total <= 0) return 0;
+    return state.profit * (Math.max(0, state.total - clamp(state.paid, 0, state.total)) / state.total);
+  }
   const { total, profit, paidTotal } = t.pendingBase;
   if (total <= 0) return 0;
   const laterCollections = t.collections.filter(c => c.day > to).reduce((sum, c) => sum + c.amount, 0);
@@ -256,8 +283,11 @@ export function buildInvoiceProfitTimeline(
   const revenue = total - num(invoice.taxAmount);
   const isCredit = invoice.paymentType === 'debt';
 
+  const datedRefunds = datedPartialRefunds(invoice, partialRefunds, dayOf);
+  if (isCredit && datedRefunds) return creditTimelineWithRefunds(invoice, datedRefunds, payments, writeoffs, dayOf);
+
   if (!isCredit) {
-    const dated = datedPartialRefunds(invoice, partialRefunds, dayOf);
+    const dated = datedRefunds;
     if (dated) {
       return {
         saleDay, revenue: dated.originalRevenue, revenueWithTax: dated.originalWithTax, isCredit,
@@ -311,24 +341,7 @@ export function buildInvoiceProfitTimeline(
   const unpaid = Math.max(0, total - paidTotal);
   const isWrittenOff = invoice.status === 'written_off' || writeoffs.length > 0;
 
-  let writeoff: InvoiceProfitTimeline['writeoff'] = null;
-  if (isWrittenOff && unpaid > 0) {
-    const recorded = writeoffs.reduce((s, w) => s + Math.max(0, num(w.amount)), 0);
-    const amount = recorded > 0 ? Math.min(recorded, unpaid) : unpaid;
-    const cancelledPending = share(amount);
-    const storedLoss = writeoffs.length === 1 && writeoffs[0].lossAmount !== null && writeoffs[0].lossAmount !== undefined
-      ? num(writeoffs[0].lossAmount)
-      : null;
-    const lastWriteoff = writeoffs.length > 0
-      ? writeoffs.reduce((latest, w) => (w.date > latest.date ? w : latest))
-      : null;
-    writeoff = {
-      day: dayOf(lastWriteoff?.date || invoice.updatedAt || invoice.createdAt),
-      amount,
-      cancelledPending,
-      loss: storedLoss !== null ? storedLoss : amount - cancelledPending,
-    };
-  }
+  const writeoff = isWrittenOff ? writeoffOf(invoice, writeoffs, unpaid, share, dayOf) : null;
 
   return {
     saleDay, revenue, revenueWithTax, isCredit,
@@ -342,22 +355,175 @@ export function buildInvoiceProfitTimeline(
   };
 }
 
+/** An invoice's partial refunds, dated: the sale before them and each refund's amount, profit reduction and debt part. */
+interface DatedRefunds {
+  originalWithTax: number;
+  originalRevenue: number;
+  originalProfit: number;
+  taxShare: number;
+  events: { day: string; at: string; amount: number; reduction: number; debtReduced: number | null }[];
+  refunds: InvoiceProfitTimeline['refunds'];
+}
+
+/** The write-off of the unpaid part: its pending profit is cancelled, the rest is a loss (stored loss preferred). */
+function writeoffOf(
+  invoice: ProfitInvoiceInput,
+  writeoffs: ProfitWriteoffInput[],
+  unpaid: number,
+  share: (amount: number) => number,
+  dayOf: (value: string) => string,
+): InvoiceProfitTimeline['writeoff'] {
+  if (unpaid <= 0) return null;
+  const recorded = writeoffs.reduce((s, w) => s + Math.max(0, num(w.amount)), 0);
+  const amount = recorded > 0 ? Math.min(recorded, unpaid) : unpaid;
+  const cancelledPending = share(amount);
+  const storedLoss = writeoffs.length === 1 && writeoffs[0].lossAmount !== null && writeoffs[0].lossAmount !== undefined
+    ? num(writeoffs[0].lossAmount)
+    : null;
+  const lastWriteoff = writeoffs.length > 0
+    ? writeoffs.reduce((latest, w) => (w.date > latest.date ? w : latest))
+    : null;
+  return {
+    day: dayOf(lastWriteoff?.date || invoice.updatedAt || invoice.createdAt),
+    amount,
+    cancelledPending,
+    loss: storedLoss !== null ? storedLoss : amount - cancelledPending,
+  };
+}
+
+/**
+ * A credit invoice with partial refunds (D-47), replayed like the server's accounting events (_invoice_accounting_state):
+ * the realized profit is always profit x collected / total of the invoice as it stands, and every change lands on its
+ * own day. Start = the sale (total and profit before any refund, collected = what was paid without a dated record);
+ * a payment raises collected; a partial refund lowers total by its amount, profit by its reduction, and collected by the
+ * part not taken off the debt (amount - debt_reduced; refund_invoice_partial_atomic takes min(amount, open debt) off the
+ * debt first). Each event's realized profit = the state after minus the state before.
+ */
+function creditTimelineWithRefunds(
+  invoice: ProfitInvoiceInput,
+  dated: DatedRefunds,
+  payments: ProfitPaymentInput[],
+  writeoffs: ProfitWriteoffInput[],
+  dayOf: (value: string) => string,
+): InvoiceProfitTimeline {
+  const total = num(invoice.total);
+  const profit = num(invoice.profit);
+  const saleDay = dayOf(invoice.createdAt);
+  const paidNow = invoice.status === 'paid' ? total : clamp(num(invoice.debtPaid), 0, total);
+  const pays = payments
+    .map(p => ({ day: dayOf(p.date), at: p.date, amount: Math.max(0, num(p.amount)) }))
+    .filter(p => p.amount > 0 && p.day);
+
+  type Ev = { kind: 'pay'; day: string; at: string; amount: number } | { kind: 'refund'; day: string; at: string; index: number };
+  const events: Ev[] = [
+    ...pays.map(p => ({ kind: 'pay' as const, ...p })),
+    ...dated.events.map((e, index) => ({ kind: 'refund' as const, day: e.day, at: e.at, index })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+
+  // Replays the events from a sale-day collected amount; a refund with no recorded debt_reduced follows the server rule.
+  // `skipSaleInstant`: payments stamped at the sale's own instant (the down payment's `:down` row, written in the sale's
+  // transaction) are already in the sale-day amount.
+  const saleInstant = Date.parse(invoice.createdAt);
+  const atSale = (at: string) => at === invoice.createdAt || (!Number.isNaN(saleInstant) && Date.parse(at) === saleInstant);
+  const replay = (saleDayPaid: number, budget: number, skipSaleInstant = false) => {
+    let T = dated.originalWithTax;
+    let P = dated.originalProfit;
+    let C = saleDayPaid;
+    let left = budget;
+    const realized = () => (T > 0 ? P * (clamp(C, 0, T) / T) : 0);
+    const saleDayProfit = realized();
+    const steps: NonNullable<InvoiceProfitTimeline['pendingBase']['steps']> = [{ day: saleDay, total: T, profit: P, paid: C }];
+    const collections: InvoiceProfitTimeline['collections'] = [];
+    const refunds: InvoiceProfitTimeline['refunds'] = [];
+    let paidOut = 0;
+    let payIn = 0;
+    for (const ev of events) {
+      const before = realized();
+      if (ev.kind === 'pay') {
+        if (skipSaleInstant && atSale(ev.at)) continue;
+        const amount = Math.min(ev.amount, left);
+        if (amount <= 0) continue;
+        left -= amount;
+        payIn += amount;
+        C += amount;
+        collections.push({ day: ev.day, amount, profit: realized() - before });
+      } else {
+        const e = dated.events[ev.index];
+        const debtCut = e.debtReduced !== null ? clamp(e.debtReduced, 0, e.amount) : Math.min(e.amount, Math.max(0, T - C));
+        const paidCut = e.amount - debtCut;
+        paidOut += paidCut;
+        T -= e.amount;
+        P -= e.reduction;
+        C = Math.max(0, C - paidCut);
+        refunds.push({ day: e.day, revenue: -e.amount * (1 - dated.taxShare), revenueWithTax: -e.amount, profit: realized() - before });
+      }
+      steps.push({ day: ev.day, total: T, profit: P, paid: C });
+    }
+    return { saleDayProfit, steps, collections, refunds, paidOut, payIn, end: { T, P, C } };
+  };
+
+  // Everything ever collected = collected now + what the refunds paid back. Dated payments are honoured in order within
+  // it; the rest was paid on the sale day. Refunds with no recorded debt_reduced depend on that, so settle it twice.
+  const datedSum = pays.reduce((s, p) => s + p.amount, 0);
+  const knownPaidOut = dated.events.reduce((s, e) => s + (e.debtReduced !== null ? e.amount - clamp(e.debtReduced, 0, e.amount) : 0), 0);
+  const missingDebtPart = dated.events.some(e => e.debtReduced === null);
+  const recordedAtSale = invoice.paidAtSale === null || invoice.paidAtSale === undefined
+    ? null
+    : clamp(num(invoice.paidAtSale), 0, dated.originalWithTax);
+  let everPaid = Math.min(dated.originalWithTax, Math.max(paidNow + knownPaidOut, datedSum));
+  // Without debt_reduced, the current state fits more than one history (more paid at sale and less paid back, or the
+  // reverse); the server's paid_at_sale settles it when recorded (its debt_paid starts there).
+  let run = missingDebtPart && recordedAtSale !== null
+    ? replay(recordedAtSale, datedSum, true)
+    : replay(Math.max(0, everPaid - Math.min(datedSum, everPaid)), everPaid);
+  for (let i = 0; i < 3 && missingDebtPart && recordedAtSale === null; i++) {
+    const next = Math.min(dated.originalWithTax, Math.max(paidNow + run.paidOut, datedSum));
+    if (Math.abs(next - everPaid) < 1e-9) break;
+    everPaid = next;
+    run = replay(Math.max(0, everPaid - Math.min(datedSum, everPaid)), everPaid);
+  }
+
+  const saleDayPaid = run.steps[0].paid;
+  const knownDownPayment = invoice.paidAtSale === null || invoice.paidAtSale === undefined
+    ? null
+    : clamp(num(invoice.paidAtSale), 0, dated.originalWithTax);
+  const undatedCollections = knownDownPayment === null ? 0 : Math.max(0, saleDayPaid - knownDownPayment);
+
+  const unpaid = Math.max(0, total - paidNow);
+  const isWrittenOff = invoice.status === 'written_off' || writeoffs.length > 0;
+  const share = (amount: number): number => (total > 0 ? profit * (amount / total) : 0);
+  return {
+    saleDay,
+    revenue: dated.originalRevenue,
+    revenueWithTax: dated.originalWithTax,
+    isCredit: true,
+    saleDayProfit: run.saleDayProfit,
+    collections: run.collections,
+    writeoff: isWrittenOff ? writeoffOf(invoice, writeoffs, unpaid, share, dayOf) : null,
+    pendingProfit: isWrittenOff ? 0 : share(unpaid),
+    undatedCollections,
+    pendingBase: { total, profit, paidTotal: paidNow, isWrittenOff, steps: run.steps },
+    refunds: run.refunds,
+  };
+}
+
 /**
  * A cash invoice with partial refunds, valued at its sale and then lowered on each refund day (D-12, D-38 (2); external
  * audit 1.5.303 #2: the report used the invoice's CURRENT total and profit, so a refund rewrote the sale day).
  * Sale = current total + every refunded amount; sale profit = the original snapshot (profit_records), else current profit +
  * the recorded reductions. A refund whose log has no profit_reduction takes the unexplained difference, in proportion to
  * its amount. The tax part of an amount follows the invoice's tax share (its rate when nothing is left on the invoice).
- * Credit invoices keep the current values (their profit follows collections; a partial refund there is not dated yet).
+ * Credit invoices use the same amounts and reductions, replayed with their collections (creditTimelineWithRefunds, D-47).
  */
 function datedPartialRefunds(
   invoice: ProfitInvoiceInput,
   partialRefunds: ProfitPartialRefundInput[],
   dayOf: (value: string) => string,
-): { originalWithTax: number; originalRevenue: number; originalProfit: number; refunds: InvoiceProfitTimeline['refunds'] } | null {
+): DatedRefunds | null {
   const events = partialRefunds
     .map(r => ({ day: dayOf(r.date), at: r.date, amount: Math.max(0, num(r.amountWithTax)),
-      reduction: r.profitReduction === null || r.profitReduction === undefined || !Number.isFinite(Number(r.profitReduction)) ? null : Number(r.profitReduction) }))
+      reduction: r.profitReduction === null || r.profitReduction === undefined || !Number.isFinite(Number(r.profitReduction)) ? null : Number(r.profitReduction),
+      debtReduced: r.debtReduced === null || r.debtReduced === undefined || !Number.isFinite(Number(r.debtReduced)) ? null : Math.max(0, Number(r.debtReduced)) }))
     .filter(e => e.day && e.amount > 0)
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   if (events.length === 0) return null;
@@ -387,6 +553,8 @@ function datedPartialRefunds(
     originalWithTax,
     originalRevenue: originalWithTax * (1 - taxShare),
     originalProfit,
+    taxShare,
+    events: events.map((e, i) => ({ day: e.day, at: e.at, amount: e.amount, reduction: reductionOf(e, i === events.length - 1), debtReduced: e.debtReduced })),
     refunds: events.map((e, i) => ({
       day: e.day,
       revenueWithTax: -e.amount,
@@ -470,6 +638,7 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
   let undatedCollections = 0;
 
   const knownInvoiceIds = new Set<string>();
+  const invoiceSales: ProfitSummary['invoiceSales'] = [];
   for (const rawInvoice of input.invoices) {
     const invoice = asOfRangeEnd(rawInvoice, range, dayOf);
     knownInvoiceIds.add(invoice.id);
@@ -484,7 +653,11 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       refundsByInvoice.get(invoice.id),
     );
 
+    const share = { id: invoice.id, sales: 0, salesWithTax: 0, orders: 0 };
     if (inRange(timeline.saleDay, range)) {
+      share.sales += timeline.revenue;
+      share.salesWithTax += timeline.revenueWithTax;
+      share.orders += 1;
       sales += timeline.revenue;
       salesWithTax += timeline.revenueWithTax;
       orders += 1;
@@ -501,13 +674,20 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
     // Partial refunds land on their own day: sales and profit go down there, not on the sale day.
     for (const r of timeline.refunds) {
       if (!inRange(r.day, range)) continue;
+      share.sales += r.revenue;
+      share.salesWithTax += r.revenueWithTax;
       sales += r.revenue;
       salesWithTax += r.revenueWithTax;
-      realizedFromCash += r.profit;
+      // A credit refund changes collected-based profit (D-47): it adjusts the collections part, never the cash part.
+      if (timeline.isCredit) realizedFromCollections += r.profit; else realizedFromCash += r.profit;
       const row = dayRow(r.day);
       row.sales += r.revenue;
       row.salesWithTax += r.revenueWithTax;
       row.realizedProfit += r.profit;
+    }
+
+    if (share.orders > 0 || share.salesWithTax !== 0) {
+      invoiceSales.push({ id: share.id, sales: round8(share.sales), salesWithTax: round8(share.salesWithTax), orders: share.orders });
     }
 
     for (const c of timeline.collections) {
@@ -582,5 +762,6 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
     netProfit: round8(realizedProfit - expenses - badDebtLoss),
     undatedCollections: round8(undatedCollections),
     days: sortedDays,
+    invoiceSales,
   };
 }

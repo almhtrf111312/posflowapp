@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
-import { computeProfitSummary, expenseIsCounted, isCountedInvoice } from '@/lib/profit-engine';
-import { withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
+import { expenseIsCounted, isCountedInvoice } from '@/lib/profit-engine';
+import { withProfitSnapshots, partialRefundsForEngine, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import { FileText, Download, Calendar, DollarSign, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatReportAmount } from '@/lib/utils';
@@ -13,7 +13,7 @@ import { exportToPDF } from '@/lib/pdf-export';
 import { toast } from '@/lib/sonner-bridge';
 import { Input } from '@/components/ui/input';
 import { toLocalDateString } from '@/lib/date-utils';
-import { ledgerTotal } from '@/lib/report-metrics';
+import { ledgerTotal, dailyClosingFigures } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 
 interface Props {
@@ -81,23 +81,26 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
     const salesInvoices = dayInvoices.filter(i => i.type === 'sale');
     const maintenanceInvoices = dayInvoices.filter(i => i.type === 'maintenance');
 
-    const totalSales = salesInvoices.reduce((s, i) => s + i.total, 0);
-    const totalMaintenance = maintenanceInvoices.reduce((s, i) => s + i.total, 0);
     // 🎯 تعريف الربح الموحّد: الربح المحقق في هذا اليوم (نقدي + رقمي + ما حُصّل اليوم من الآجل)
-    const daySummary = computeProfitSummary({
+    // D-47: the revenue split comes from the same engine run: a sale as sold on its day, a partial refund (cash or credit)
+    // on the day it was made, so a later refund no longer rewrites a closed day and cash + digital + credit = revenue.
+    const day = dailyClosingFigures({
       invoices: withProfitSnapshots(invoices, profitLedger),
       payments: profitLedger?.payments,
       writeoffs: profitLedger?.writeoffs,
+      partialRefunds: partialRefundsForEngine(profitLedger),
       expenses: expenses.map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date), isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null })),
-      range: selectedDate ? { from: selectedDate, to: selectedDate } : undefined,
+      day: selectedDate,
       dayOf: toLocalDateString,
     });
-    const totalProfit = selectedDate ? daySummary.realizedProfit : 0;
+    const totalSales = selectedDate ? day.sales : 0;
+    const totalMaintenance = selectedDate ? day.maintenance : 0;
+    const totalProfit = selectedDate ? day.realizedProfit : 0;
     const totalExpenses = dayExpenses.reduce((s, e) => s + e.amount, 0);
     // فصل صريح: نقدي + رقمي + آجل = إجمالي الإيرادات
-    const cashSales = dayInvoices.filter(i => i.paymentType === 'cash' && i.paymentMethod !== 'digital').reduce((s, i) => s + i.total, 0);
-    const digitalSales = dayInvoices.filter(i => i.paymentType === 'cash' && i.paymentMethod === 'digital').reduce((s, i) => s + i.total, 0);
-    const debtSales = dayInvoices.filter(i => i.paymentType === 'debt').reduce((s, i) => s + i.total, 0);
+    const cashSales = selectedDate ? day.cash : 0;
+    const digitalSales = selectedDate ? day.digital : 0;
+    const debtSales = selectedDate ? day.debt : 0;
     const newDebts = dayDebts.reduce((s, d) => s + d.totalDebt, 0);
     const debtPayments = debtPaymentsTotal;
     // الصافي = الربح المحقق − المصاريف − خسارة الديون المعدومة في هذا اليوم
@@ -109,7 +112,7 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
     const dayInventoryAdjustment = selectedDate
       ? ledgerTotal(profitLedger?.inventoryAdjustments, selectedDate, selectedDate, toLocalDateString)
       : 0;
-    const netProfit = selectedDate ? daySummary.netProfit + dayFxDifference + dayInventoryAdjustment : 0;
+    const netProfit = selectedDate ? day.netProfit + dayFxDifference + dayInventoryAdjustment : 0;
 
     return {
       salesInvoices,

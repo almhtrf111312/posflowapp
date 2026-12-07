@@ -32,7 +32,18 @@ export interface ProfitLedger {
    * Partial refunds written by refund_invoice_partial_atomic in the activity log (owner 2026-12-06, ACC-09): the amount
    * returned and its real day, for the returns report. Empty when they cannot be read.
    */
-  partialRefunds?: Array<{ invoiceNumber: string; date: string; amountUsd: number; profitReduction?: number | null }>;
+  partialRefunds?: Array<{
+    invoiceNumber: string; date: string; amountUsd: number; profitReduction?: number | null;
+    /** Part taken off the open debt of a credit invoice (`debt_reduced`); null when the log has none (D-47). */
+    debtReduced?: number | null;
+    /** Units returned in invoice-line units (`restored_units`); checks the stock movements below (D-47). */
+    restoredUnits?: number | null;
+  }>;
+  /**
+   * Products returned by each partial refund (stock_movements of type partial_refund, same timestamp as the log row): the
+   * products report dates its returns with them (D-47). Only stock-tracked products have one. Empty when unreadable.
+   */
+  refundMovements?: Array<{ invoiceNumber: string; productId: string; quantity: number; date: string }>;
   /** Original sale profit and refund day per invoice (audit F5). Empty when the records cannot be read. */
   profitSnapshots?: Array<{ invoiceId: string; grossProfit: number; recordedAt: string; reversedAt: string | null }>;
   /** When the ledger was last fetched from the server; 0 if never. */
@@ -71,6 +82,7 @@ export function loadProfitLedgerLocally(): ProfitLedger {
       profitSnapshots: Array.isArray(parsed.profitSnapshots) ? parsed.profitSnapshots : [],
       inventoryAdjustments: Array.isArray(parsed.inventoryAdjustments) ? parsed.inventoryAdjustments : [],
       partialRefunds: Array.isArray(parsed.partialRefunds) ? parsed.partialRefunds : [],
+      refundMovements: Array.isArray(parsed.refundMovements) ? parsed.refundMovements : [],
       fetchedAt: Number(parsed.fetchedAt) || 0,
     };
   } catch {
@@ -111,10 +123,11 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
   // Original profit records: read separately so a failure never blocks the payments and write-offs.
   const snapshotRows = await fetchAllRows('profit_records', 'invoice_id, gross_profit, revenue, recorded_at, is_reversed, reversed_at').catch(() => []);
   // Read apart too: neither may block the payments and write-offs.
-  const [valuationRows, partialRefundRows] = await Promise.all([
+  const [valuationRows, partialRefundRows, movementRows] = await Promise.all([
     fetchAllRows('inventory_valuation_adjustments', 'variance_usd, created_at, source_type',
       { column: 'source_type', values: [...INVENTORY_ADJUSTMENT_SOURCES] }).catch(() => []),
     fetchAllRows('activity_log', 'entity_name, metadata, created_at', { column: 'action_type', values: ['partial_refund'] }).catch(() => []),
+    fetchAllRows('stock_movements', 'invoice_number, product_id, quantity_delta, created_at', { column: 'movement_type', values: ['partial_refund'] }).catch(() => []),
   ]);
   const [debts, payments, writeoffs] = await Promise.all([
     fetchAllRows('debts', 'id, invoice_id, is_cash_debt'),
@@ -173,15 +186,25 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
       .filter(r => r.date && r.amountUsd !== 0),
     partialRefunds: partialRefundRows
       .map(r => {
-        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as { invoice_number?: unknown; refund_amount?: unknown; profit_reduction?: unknown };
-        const red = meta.profit_reduction;
+        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as {
+          invoice_number?: unknown; refund_amount?: unknown; profit_reduction?: unknown; debt_reduced?: unknown; restored_units?: unknown;
+        };
+        const orNull = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
         return {
           invoiceNumber: String(meta.invoice_number ?? r.entity_name ?? ''), date: String(r.created_at ?? ''), amountUsd: Number(meta.refund_amount) || 0,
           // Profit the refund took back (server, since 20261124080700); null when an older log has none.
-          profitReduction: red === null || red === undefined || !Number.isFinite(Number(red)) ? null : Number(red),
+          profitReduction: orNull(meta.profit_reduction),
+          debtReduced: orNull(meta.debt_reduced),
+          restoredUnits: orNull(meta.restored_units),
         };
       })
       .filter(r => r.invoiceNumber && r.date && r.amountUsd > 0),
+    refundMovements: movementRows
+      .map(m => ({
+        invoiceNumber: String(m.invoice_number ?? ''), productId: String(m.product_id ?? ''),
+        quantity: Number(m.quantity_delta) || 0, date: String(m.created_at ?? ''),
+      }))
+      .filter(m => m.invoiceNumber && m.productId && m.date && m.quantity > 0),
     fetchedAt: Date.now(),
   };
 
@@ -219,6 +242,7 @@ export async function loadProfitLedgerCloud(): Promise<ProfitLedger> {
 export function partialRefundsForEngine(ledger: ProfitLedger | undefined): ProfitPartialRefundInput[] {
   return (ledger?.partialRefunds ?? []).map(r => ({
     invoiceId: r.invoiceNumber, date: r.date, amountWithTax: r.amountUsd, profitReduction: r.profitReduction ?? null,
+    debtReduced: r.debtReduced ?? null,
   }));
 }
 

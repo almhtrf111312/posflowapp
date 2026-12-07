@@ -1069,6 +1069,7 @@ const tr: TranslationDict = {
   'reports.distributorInventory': 'Dağıtıcı Envanteri',
   'reports.custodyValue': 'Zimmet Değeri',
   'reports.cashCustomer': 'Nakit Müşteri',
+  'reports.unattributedReturns': 'İadeler (ürün belirlenmedi)',
   'reports.noCategory': 'Kategorisiz',
   'reports.waitForData': 'Lütfen veriler yüklenene kadar bekleyin',
   'reports.noDataToExport': 'Aktarılacak veri yok',

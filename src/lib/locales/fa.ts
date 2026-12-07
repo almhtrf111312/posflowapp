@@ -2046,6 +2046,7 @@ const fa: TranslationDict = {
   'reports.distributorInventory': 'موجودی توزیع‌کنندگان',
   'reports.custodyValue': 'ارزش عهده',
   'reports.cashCustomer': 'مشتری نقدی',
+  'reports.unattributedReturns': 'مرجوعی‌ها (کالا مشخص نیست)',
   'reports.noCategory': 'بدون دسته‌بندی',
   'reports.waitForData': 'لطفاً منتظر بارگذاری داده‌ها باشید',
   'reports.noDataToExport': 'داده‌ای برای خروجی نیست',

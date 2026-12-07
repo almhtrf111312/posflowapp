@@ -1432,6 +1432,7 @@ const ar = {
   'reports.distributorInventory': 'جرد العهدة',
   'reports.custodyValue': 'قيمة العهدة',
   'reports.cashCustomer': 'عميل نقدي',
+  'reports.unattributedReturns': 'مرتجعات بلا منتج محدد',
   'reports.noCategory': 'بدون تصنيف',
   'reports.waitForData': 'يرجى الانتظار حتى تحميل البيانات',
   'reports.noDataToExport': 'لا توجد بيانات للتصدير',

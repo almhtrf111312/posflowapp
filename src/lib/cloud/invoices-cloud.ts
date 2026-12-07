@@ -593,6 +593,9 @@ const fetchInvoicesFromCloud = async (userId: string): Promise<Invoice[]> => {
             costPrice: Number(item.cost_price) || 0,
             profit: Number(item.profit) || 0,
             refunded: qty <= 0,
+            // Bulk lines: stock moves in base units (qty x factor); the products report converts returns back (D-47)
+            unit: item.unit == null ? undefined : String(item.unit),
+            conversionFactor: item.conversion_factor == null ? undefined : Number(item.conversion_factor) || undefined,
           };
         });
 

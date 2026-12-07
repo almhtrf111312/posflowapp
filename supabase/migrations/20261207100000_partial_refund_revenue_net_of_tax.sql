@@ -6,6 +6,11 @@
 -- gross_profit and cogs of the row were already right. Today the app reads only the SIGN of this column (a negative row is a
 -- partial refund, profit-ledger-cloud.ts), so no screen changed; the fix keeps the two rows on the same basis.
 -- Fix: revenue of the refund row = refunded total - the tax it removed (invoice tax_amount - the new tax_amount).
+-- Same function, second gap found while testing it: the row was written only when the refund LOWERED the profit
+-- (`_profit_red > 0`). Refunding a line sold at a loss RAISES the invoice profit (golden: 2 x (5 - 8) + (20 - 10) = 4 -> 7
+-- after returning one loss unit) but wrote no row, so the rows summed to 4 while the invoice says 7. Now any non-zero
+-- change writes its row (a positive one here). Safe for the period snapshot: the app takes the EARLIEST row per invoice
+-- as the sale snapshot (withProfitSnapshots) and drops rows with negative revenue.
 -- Only refund_invoice_partial_atomic changes; recorded rows are not recalculated (3 such rows live on 2026-12-07).
 -- Patch with an exact occurrence count; any mismatch aborts the migration.
 -- Rollback: supabase/live-snapshots/rollbacks/ROLLBACK_20261207100000_partial_refund_revenue_net_of_tax.sql
@@ -17,6 +22,10 @@ DECLARE
       COALESCE(_inv.currency, 'USD'),$o$;
   _rep text := $n$      -round(_refund - (COALESCE(_inv.tax_amount, 0) - _new_tax), 8),
       COALESCE(_inv.currency, 'USD'),$n$;
+  _old2 text := $o$  ELSIF _profit_red > 0 THEN
+    INSERT INTO public.profit_records ($o$;
+  _rep2 text := $n$  ELSIF _profit_red <> 0 THEN
+    INSERT INTO public.profit_records ($n$;
 BEGIN
   SELECT pg_get_functiondef(p.oid) INTO _src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname = 'refund_invoice_partial_atomic';
@@ -24,6 +33,8 @@ BEGIN
   _src := replace(_src, E'\r', '');
   _n := (length(_src) - length(replace(_src, _old, ''))) / length(_old);
   IF _n <> 1 THEN RAISE EXCEPTION 'patch: refund_invoice_partial_atomic has % occurrences of the target (expected 1)', _n; END IF;
-  _new := replace(_src, _old, _rep);
+  _n := (length(_src) - length(replace(_src, _old2, ''))) / length(_old2);
+  IF _n <> 1 THEN RAISE EXCEPTION 'patch: refund_invoice_partial_atomic has % occurrences of the row condition (expected 1)', _n; END IF;
+  _new := replace(replace(_src, _old, _rep), _old2, _rep2);
   EXECUTE _new;
 END $patch$;

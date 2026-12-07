@@ -2072,5 +2072,18 @@ export async function runQaFixes(k, newWorldFn) {
     check('W17 tax-inclusive: the partial refund row has revenue -10 net of tax (was -11)', rb.neg, -10);
     check('W17 tax-inclusive: sale + refund rows = the new net revenue 30', `${rb.rev}/${(await net(b.invoice_number)).v}`, '30/30');
     check('W17 profit of the rows unchanged: 20 - 5 = 15', rb.gp, 15);
+
+    // refunding a line sold at a LOSS raises the profit: 2 x (5 - 8) + (20 - 10) = 4 -> 7 after one loss unit; its row is +3
+    const L = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W17 L',5,8,100) returning id`, [OWNER])).id;
+    const W2 = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'W17 W',20,10,100) returning id`, [OWNER])).id;
+    await w.q(`update public.stores set tax_enabled=false, tax_rate=0 where user_id=$1`, [OWNER]);
+    const c = await w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','W17','',30,0,0,0,0,null,0,'USD',null::uuid,$2::jsonb,0,1,null,$3::uuid,null,null,'cash')`,
+      [w.op('w17l'), JSON.stringify([
+        { product_id: L, product_name: 'L', quantity: 2, unit_price: 5, amount_usd: 10, amount_original: 10, cost_price: 0 },
+        { product_id: W2, product_name: 'W', quantity: 1, unit_price: 20, amount_usd: 20, amount_original: 20, cost_price: 0 }]), sh]);
+    await refund(c.invoice_number, L, 1);
+    const rc = await rows(c.invoice_number);
+    const pc = (await w.one(`select profit::float8 p from public.invoices where invoice_number=$1`, [c.invoice_number])).p;
+    check('W17 refunding a loss unit writes its +3 row: rows = invoice profit 7', `${rc.gp}/${pc}/${rc.c}`, '7/7/2');
   }
 }

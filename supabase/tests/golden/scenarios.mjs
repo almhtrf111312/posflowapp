@@ -1978,12 +1978,68 @@ export async function runQaFixes(k, newWorldFn) {
     });
     check('W6 a quick purchase called by the app still sets its sale price', qpOk, null);
   }
+
+  // DPP (migration 20261207090000, deep audit 2026-12-07): F-12 + D-15 — the down payment of a credit sale is a payment
+  // on the debt, so it confirms its share of the partners' profit at the sale; only the unpaid share stays pending.
+  // Invoice: 4 x 25 = 100, cost 4 x 15 = 60, profit 40; down payment 20 (20%); general partner G 50% -> share 20.
+  {
+    const w = await newWorldFn();
+    const round2 = (v) => Math.round(v * 1e6) / 1e6; // compare to 6 decimals (float noise of the subtraction only)
+    const sh = await w.newShift(100);
+    const G = (await w.one(`insert into public.partners(user_id,name,share_percentage,expense_share_percentage,access_all,current_balance,current_capital,initial_capital,category_shares) values ($1,'DPP G',50,0,true,0,0,0,'[]'::jsonb) returning id`, [OWNER])).id;
+    const A = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'DPP A',25,15,100) returning id`, [OWNER])).id;
+    const g = async () => w.one(`select current_balance::float8 b, pending_profit::float8 p, confirmed_profit::float8 c from public.partners where id=$1`, [G]);
+    const credit = async (q, dp, type = 'debt') => w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,$2,'DPP cust','',$3,0,0,0,0,null,0,'USD',null::uuid,$4::jsonb,$5,1,null,$6::uuid,null,null,'cash')`,
+      [w.op('dpp'), type, q * 25, JSON.stringify([{ product_id: A, product_name: 'DPP A', quantity: q, unit_price: 25, amount_usd: q * 25, amount_original: q * 25, cost_price: 0 }]), dp, sh]);
+    const debtId = async (n) => (await w.one(`select id from public.debts where invoice_id=$1`, [n])).id;
+    const pay = (d, amt) => w.one(`select public.record_debt_payment_atomic($1,$2,$3,$4::uuid,'USD',$2,1,'cash') r`, [d, amt, w.op('dppay'), sh]);
+
+    // 1) at the sale: 20% paid -> confirmed 4 (= 20 x 20/100), pending 16; balance 4
+    const s1 = await credit(4, 20);
+    let x = await g();
+    check('DPP down payment 20 of 100 confirms 4 of the partner share 20 at the sale', `${x.c}/${x.p}/${x.b}`, '4/16/4');
+    const rel = await w.one(`select count(*)::int n from public.partners, jsonb_array_elements(profit_history) h where id=$1 and h->>'invoiceId'=$2 and (h->>'isRelease')::boolean`, [G, s1.invoice_number]);
+    check('DPP the sale-time confirmation is one release entry in the partner history', rel.n, 1);
+    // 2) a payment of 30: cumulative paid 50% -> confirmed 10, pending 10 (the owner's report says 50% realized too)
+    const d1 = await debtId(s1.invoice_number);
+    await pay(d1, 30);
+    x = await g();
+    check('DPP after paying 30 more (50% paid) the partner has confirmed 10, pending 10', `${x.c}/${x.p}`, '10/10');
+    // 3) the last payment closes the remainder exactly
+    await pay(d1, 50);
+    x = await g();
+    check('DPP paid off: confirmed exactly 20, pending 0', `${x.c}/${x.p}`, '20/0');
+
+    // 4) write-off after the down payment: partner result = 50% x (collected 20 - cost 60) = -20 (was -24: share of the down payment lost)
+    const b0 = (await g()).b;
+    const s2 = await credit(4, 20);
+    await w.one(`select public.writeoff_debt_atomic($1,'dpp',$2) r`, [await debtId(s2.invoice_number), w.op('dppwo')]);
+    check('DPP write-off after a 20 down payment: partner result -20 (50% of 20 collected - 60 cost)', round2((await g()).b - b0), -20);
+
+    // 5) full refund of a credit invoice with a down payment gives the partner exactly nothing
+    const b1 = (await g()).b;
+    const s3 = await credit(4, 20);
+    await w.q(`select * from public.refund_invoice_atomic($1,'online',$2::uuid,'USD',null,1,'drawer')`, [s3.invoice_number, sh]);
+    x = await g();
+    check('DPP full refund after a down payment: partner balance back to where it was, nothing pending', `${round2(x.b - b1)}/${x.p}`, '0/0');
+
+    // 6) partial refund of 1 unit (profit 10) then pay off: final confirmed share = 50% of 30 = 15
+    const b2 = (await g()).b;
+    const s4 = await credit(4, 20);
+    await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [s4.invoice_number, JSON.stringify([{ product_id: A, quantity: 1 }]), w.op('dpppr'), sh]);
+    const rest = (await w.one(`select remaining_debt::float8 r from public.debts where invoice_id=$1`, [s4.invoice_number])).r;
+    await pay(await debtId(s4.invoice_number), rest);
+    x = await g();
+    check('DPP partial refund then paid off: the partner ends with 50% of the final profit 30 = 15, nothing pending', `${round2(x.b - b2)}/${x.p}`, '15/0');
+
+    // 7) unchanged paths: a credit sale without a down payment keeps the whole share pending; a cash sale confirms it all
+    const b3 = await g();
+    await credit(4, 0);
+    x = await g();
+    check('DPP credit sale without a down payment: share 20 all pending, nothing confirmed', `${round2(x.c - b3.c)}/${round2(x.p - b3.p)}`, '0/20');
+    const b4 = await g();
+    await credit(4, 0, 'cash');
+    x = await g();
+    check('DPP cash sale: share 20 confirmed at once', `${round2(x.c - b4.c)}/${round2(x.p - b4.p)}`, '20/0');
+  }
 }
-
-
-
-
-
-
-
-

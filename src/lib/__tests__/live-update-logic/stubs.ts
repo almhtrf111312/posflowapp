@@ -7,7 +7,7 @@ const g: any = globalThis;
 export const Capacitor = { isNativePlatform: () => g.__native ?? true };
 
 export const App = {
-  getInfo: async () => ({ build: String(g.__build ?? 685) }),
+  getInfo: async () => ({ build: String(g.__build ?? 685), version: g.__appVersion }),
   addListener: async (_e: string, cb: any) => { g.__appCb = cb; return { remove: async () => undefined }; },
 };
 

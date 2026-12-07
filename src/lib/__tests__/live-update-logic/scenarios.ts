@@ -10,7 +10,7 @@ const { acquireLock, releaseLock } = await import('../../transaction-lock');
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra = '') => { if (cond) pass++; else fail++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  [' + extra + ']' : '')); };
 const row = (version: string, over: any = {}) => ({ version, channel: 'stable', storage_path: version + '.zip', sha256: 'abc', min_native_code: 685, signature: Buffer.from('GOOD-signature-bytes').toString('base64'), is_active: true, created_at: '2026-12-02T00:00:00Z', ...over });
-const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__deadUplink = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; };
+const reset = () => { store.clear(); g.__native = true; g.__offline = false; g.__build = 685; g.__rows = []; g.__queries = 0; g.__session = true; g.__qerr = false; g.__authCb = null; g.__authUnsub = false; g.__deadUplink = false; g.__calls.length = 0; g.__tamper = []; g.__toasts = []; g.__upd.current = { id: 'builtin', version: 'builtin' }; g.__upd.bundles = []; g.__upd.n = 0; g.__appVersion = undefined; };
 const dl = () => g.__calls.some((c: string) => c.startsWith('download'));
 
 reset(); g.__native = false; g.__rows = [row('1.5.297-w9')];
@@ -149,6 +149,23 @@ ok('very first launch (no previous version): no toast', g.__toasts.length === 0)
 reset(); store.set('posflow_web_bundle_version', '1.5.298-w15'); g.__upd.current = { id: 'builtin', version: 'builtin' };
 await lu.markAppReady();
 ok('rollback/APK reset to builtin: no toast', g.__toasts.length === 0);
+
+// Downgrade guard (2026-12-07, found while publishing v1.5.304): a fresh APK 1.5.304 runs its builtin web layer and the
+// only active bundle was 1.5.302-w46; the check took it (it only compared with the running version) and the next start
+// replaced the APK's newer code with the older bundle. A bundle older than the APK is now never taken.
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__rows = [row('1.5.302-w46')];
+ok('bundle older than the APK is never downloaded (1.5.302-w46 on APK 1.5.304)', (await lu.checkForWebUpdate()) === 'up-to-date' && !dl(), g.__calls.join(','));
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__rows = [row('1.5.304-w47')];
+ok('bundle of the APK\'s version is taken (1.5.304-w47 on APK 1.5.304)', (await lu.checkForWebUpdate()) === 'downloaded', g.__calls.join(','));
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__rows = [row('1.5.305-w48')];
+ok('newer bundle is taken (1.5.305-w48 on APK 1.5.304)', (await lu.checkForWebUpdate()) === 'downloaded', g.__calls.join(','));
+reset(); g.__rows = [row('1.5.297-w9')];
+ok('app version unknown: behaviour unchanged (taken)', (await lu.checkForWebUpdate()) === 'downloaded');
+const older = (lu as any).isBundleOlderThanApp;
+ok('version compare is numeric, not text (1.5.99 < 1.5.304; 1.10.0 > 1.9.9)', typeof older === 'function'
+  && older('1.5.99-w1', '1.5.304') && !older('1.10.0-w1', '1.9.9') && older('1.9.9-w1', '1.10.0'));
+ok('suffixes and odd labels: same version not older, unparseable never blocks', typeof older === 'function'
+  && !older('1.5.304-w47', '1.5.304') && older('1.5.298-w12-rbtest', '1.5.304') && !older('builtin', '1.5.304') && !older('1.5.302-w46', ''));
 
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
 (globalThis as any).__luResult = { pass, fail };

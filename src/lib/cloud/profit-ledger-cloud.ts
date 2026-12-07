@@ -9,7 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { getCurrentUserId } from '../supabase-store';
-import type { ProfitPaymentInput, ProfitWriteoffInput } from '../profit-engine';
+import type { ProfitPartialRefundInput, ProfitPaymentInput, ProfitWriteoffInput } from '../profit-engine';
 
 const sb = supabase;
 
@@ -32,7 +32,7 @@ export interface ProfitLedger {
    * Partial refunds written by refund_invoice_partial_atomic in the activity log (owner 2026-12-06, ACC-09): the amount
    * returned and its real day, for the returns report. Empty when they cannot be read.
    */
-  partialRefunds?: Array<{ invoiceNumber: string; date: string; amountUsd: number }>;
+  partialRefunds?: Array<{ invoiceNumber: string; date: string; amountUsd: number; profitReduction?: number | null }>;
   /** Original sale profit and refund day per invoice (audit F5). Empty when the records cannot be read. */
   profitSnapshots?: Array<{ invoiceId: string; grossProfit: number; recordedAt: string; reversedAt: string | null }>;
   /** When the ledger was last fetched from the server; 0 if never. */
@@ -173,8 +173,13 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
       .filter(r => r.date && r.amountUsd !== 0),
     partialRefunds: partialRefundRows
       .map(r => {
-        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as { invoice_number?: unknown; refund_amount?: unknown };
-        return { invoiceNumber: String(meta.invoice_number ?? r.entity_name ?? ''), date: String(r.created_at ?? ''), amountUsd: Number(meta.refund_amount) || 0 };
+        const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as { invoice_number?: unknown; refund_amount?: unknown; profit_reduction?: unknown };
+        const red = meta.profit_reduction;
+        return {
+          invoiceNumber: String(meta.invoice_number ?? r.entity_name ?? ''), date: String(r.created_at ?? ''), amountUsd: Number(meta.refund_amount) || 0,
+          // Profit the refund took back (server, since 20261124080700); null when an older log has none.
+          profitReduction: red === null || red === undefined || !Number.isFinite(Number(red)) ? null : Number(red),
+        };
       })
       .filter(r => r.invoiceNumber && r.date && r.amountUsd > 0),
     fetchedAt: Date.now(),
@@ -208,6 +213,13 @@ export async function loadProfitLedgerCloud(): Promise<ProfitLedger> {
   // for the next view. Only a device with no saved ledger waits for the server.
   if (local.fetchedAt > 0) return local;
   return inflight;
+}
+
+/** The ledger's partial refunds as profit-engine input: each lowers sales and profit on its own day (D-12, D-38 (2)). */
+export function partialRefundsForEngine(ledger: ProfitLedger | undefined): ProfitPartialRefundInput[] {
+  return (ledger?.partialRefunds ?? []).map(r => ({
+    invoiceId: r.invoiceNumber, date: r.date, amountWithTax: r.amountUsd, profitReduction: r.profitReduction ?? null,
+  }));
 }
 
 /**

@@ -37,7 +37,7 @@ import { EVENTS } from '@/lib/events';
 import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
-import { loadProfitLedgerCloud, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
+import { loadProfitLedgerCloud, partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
 
@@ -179,6 +179,8 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
         invoices: withProfitSnapshots(invoices, profitLedger),
         payments: profitLedger.payments,
         writeoffs: profitLedger.writeoffs,
+        // D-12 / D-38 (2): a partial refund lowers sales and profit on its own day (same as Reports)
+        partialRefunds: partialRefundsForEngine(profitLedger),
         dayOf: dayOfInvoice,
       };
       const expenseInputs = expenses

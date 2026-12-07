@@ -146,11 +146,33 @@ async function loadUpdater(): Promise<{ u: UpdaterPlugin }> {
   return { u: mod.CapacitorUpdater };
 }
 
-async function getNativeCode(): Promise<number> {
+async function getNativeInfo(): Promise<{ code: number; version: string }> {
   const { App } = await import('@capacitor/app');
   const info = await App.getInfo();
   const n = parseInt(String(info.build), 10);
-  return Number.isFinite(n) ? n : 0;
+  return { code: Number.isFinite(n) ? n : 0, version: String(info.version ?? '') };
+}
+
+/** "1.5.302-w46" -> [1, 5, 302]; null when the label does not start with a dotted number ("builtin"). */
+function versionParts(label: string): number[] | null {
+  const m = /^(\d+(?:\.\d+)*)/.exec(String(label || '').trim());
+  return m ? m[1].split('.').map(Number) : null;
+}
+
+/**
+ * Is this web bundle built from an OLDER app version than the installed APK? (bundle "1.5.302-w46" on APK "1.5.304")
+ * Such a bundle would replace the APK's newer web layer with older code, so it is never taken. Same version = not older
+ * (a later bundle of the same release carries newer fixes). An unknown/unparseable version never blocks (old behaviour).
+ */
+export function isBundleOlderThanApp(bundleVersion: string, appVersion: string): boolean {
+  const b = versionParts(bundleVersion);
+  const a = versionParts(appVersion);
+  if (!b || !a) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = b[i] ?? 0, y = a[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
 }
 
 /** يُستدعى فور رسم التطبيق بنجاح: يثبّت الحزمة الحالية ويمنع التراجع التلقائي. */
@@ -229,7 +251,7 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     releaseThrottleOnFailure = releaseThrottle;
 
     const channels = getUpdateChannel() === 'beta' ? ['beta', 'stable'] : ['stable'];
-    const nativeCode = await getNativeCode();
+    const { code: nativeCode, version: nativeVersion } = await getNativeInfo();
 
     const { data, error } = await (supabase.from('app_bundles' as never) as unknown as {
       select: (c: string) => { in: (c: string, v: string[]) => { eq: (c: string, v: boolean) => { lte: (c: string, v: number) => {
@@ -240,6 +262,9 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     if (error) { releaseThrottle(); return 'error'; }
     if (!data || data.length === 0) return 'up-to-date';
     const target = data[0];
+    // Downgrade guard (2026-12-07): a fresh APK of a newer version must not switch to an older bundle (it did: APK
+    // 1.5.304 took 1.5.302-w46 and lost that day's fixes on the next start).
+    if (isBundleOlderThanApp(target.version, nativeVersion)) return 'up-to-date';
 
     const { u: updater } = await loadUpdater();
     const current = await updater.current();

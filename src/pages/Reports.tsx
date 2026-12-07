@@ -68,10 +68,10 @@ import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/clou
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
 import { computeProfitSummary, realizedProfitToDate, expenseIsCounted } from '@/lib/profit-engine';
-import { invoiceGrossSales, itemNetRevenue, itemProfit, isSalesInvoice, ledgerByDay, ledgerTotal } from '@/lib/report-metrics';
+import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
-import { loadProfitLedgerCloud, loadProfitLedgerLocally, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
+import { loadProfitLedgerCloud, loadProfitLedgerLocally, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -515,85 +515,22 @@ function ReportsContent() {
   }, [cloudProducts]);
 
   const reportData = useMemo(() => {
-    // Helper function to reliably compute invoice profit with cloudProducts costPrice fallback and discounts
-    const getInvoiceCalculatedMetrics = (inv: (typeof cloudInvoices)[0]) => {
-      const discount = Number(inv.discount || (inv as typeof inv & { discountAmount?: number }).discountAmount || 0);
-
-      let itemsProfit = 0;
-      let hasCalculatedItems = false;
-
-      if (Array.isArray(inv.items) && inv.items.length > 0) {
-        inv.items.forEach(item => {
-          const catalogProduct = productLookup(item);
-          const actualCost = item.costPrice !== undefined && item.costPrice !== null
-            ? Number(item.costPrice)
-            : (catalogProduct?.costPrice !== undefined && catalogProduct?.costPrice !== null ? Number(catalogProduct.costPrice) : 0);
-
-          let singleItemProfit: number;
-          // الربح السالب (بيع بخسارة) يُحتسب كما هو ولا يُعاد حسابه كصفر
-          if (item.profit !== undefined && item.profit !== null && Number.isFinite(Number(item.profit)) && Number(item.profit) !== 0) {
-            singleItemProfit = Number(item.profit);
-          } else {
-            const price = Number(item.price || 0);
-            const qty = Number(item.quantity || 1);
-            const taxRate = Number(inv.taxRate || 0);
-            const isInclusive = inv.taxMode === 'inclusive' || (inv as typeof inv & { tax_inclusive?: boolean }).tax_inclusive;
-            const netPrice = (isInclusive && taxRate > 0) ? price / (1 + taxRate / 100) : price;
-            singleItemProfit = (netPrice - actualCost) * qty;
-          }
-          itemsProfit += singleItemProfit;
-          hasCalculatedItems = true;
-        });
-      }
-
-      let profit = 0;
-      // الخسارة تظهر في التقارير بقيمتها السالبة بدلاً من إخفائها كصفر
-      if (inv.profit !== undefined && inv.profit !== null && Number.isFinite(Number(inv.profit)) && Number(inv.profit) !== 0) {
-        profit = Number(inv.profit);
-      } else if (hasCalculatedItems) {
-        profit = itemsProfit - discount;
-      }
-
-      return { profit, discount };
-    };
+    // Invoice profit with the catalog cost fallback and the discount (report-metrics.invoiceReportProfit)
+    const catalogCostOf = (item: Invoice['items'][number]) => productLookup(item)?.costPrice;
+    const getInvoiceCalculatedMetrics = (inv: (typeof cloudInvoices)[0]) => ({ profit: invoiceReportProfit(inv, catalogCostOf) });
 
     // فلاتر التقرير بدون التاريخ: تُطبَّق على الفواتير أياً كان يوم بيعها،
     // لأن ربح الفاتورة الآجلة يُسجَّل في يوم تحصيل كل دفعة وليس في يوم البيع فقط.
-    const passesReportFilters = (inv: (typeof cloudInvoices)[0]) => {
-      const isValidType = inv.type === 'sale' || inv.type === 'maintenance';
-      if (!isValidType) return false;
-      // الفاتورة المعدومة تبقى ضمن المبيعات؛ المستردة والملغاة فقط تُستبعد
-      if (inv.status === 'refunded' || inv.status === 'cancelled') return false;
-      // Apply status filter
-      if (filters.status !== 'all' && inv.status !== filters.status) return false;
-      // Apply cashier filter
-      if (filters.cashierId !== 'all' && (inv.cashierName || (t('reports.unspecified') || 'غير محدد')) !== filters.cashierId) return false;
-      // Apply payment type filter
-      if (filters.paymentType !== 'all' && inv.paymentType !== filters.paymentType) return false;
-      // Apply search filter
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        const matches = (inv.customerName || '').toLowerCase().includes(q) || inv.id.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    };
-    const hasActiveFilter = filters.status !== 'all' || filters.cashierId !== 'all'
-      || filters.paymentType !== 'all' || !!filters.search;
-
-    const filteredInvoices: Invoice[] = [];
-    const passingIds = hasActiveFilter ? new Set<string>() : undefined;
-    for (const inv of cloudInvoices) {
-      if (!passesReportFilters(inv)) continue;
-      passingIds?.add(inv.id);
-      if (isDateInRange(toLocalDateString(inv.createdAt), dateRange.from, dateRange.to)) {
-        filteredInvoices.push(inv);
-      }
-    }
+    // D-12: with the profit snapshots, a sale refunded after the period still belongs to it (also under a cashier filter).
+    const invoicesWithSnapshots = withProfitSnapshots(cloudInvoices, profitLedger);
+    const { inRange: filteredInvoices, passingIds } = reportInvoiceSet(
+      invoicesWithSnapshots,
+      { status: filters.status, cashierId: filters.cashierId, paymentType: filters.paymentType, search: filters.search },
+      dateRange, toLocalDateString, t('reports.unspecified') || 'غير محدد');
 
     // 🎯 تعريف الربح الموحّد (profit-engine): نفس أرقام لوحة التحكم وإقفال الفترة
     const profitSummary = computeProfitSummary({
-      invoices: withProfitSnapshots(cloudInvoices, profitLedger).map(inv => {
+      invoices: invoicesWithSnapshots.map(inv => {
         const stored = Number(inv.profit);
         return {
           id: inv.id,
@@ -602,6 +539,7 @@ function ReportsContent() {
           paymentType: inv.paymentType,
           total: Number(inv.total || 0),
           taxAmount: Number(inv.taxAmount || 0),
+          taxRate: Number(inv.taxRate || 0),
           profit: Number.isFinite(stored) && stored !== 0 ? stored : getInvoiceCalculatedMetrics(inv).profit,
           debtPaid: Number(inv.debtPaid || 0),
           paidAtSale: inv.paidAtSale,
@@ -613,6 +551,8 @@ function ReportsContent() {
       }),
       payments: profitLedger.payments,
       writeoffs: profitLedger.writeoffs,
+      // D-12 / D-38 (2): a partial refund lowers sales and profit on its own day, the sale day keeps the sale (audit 1.5.303 #2)
+      partialRefunds: partialRefundsForEngine(profitLedger),
       range: dateRange.from && dateRange.to ? { from: dateRange.from, to: dateRange.to } : undefined,
       dayOf: toLocalDateString,
       invoiceFilter: passingIds ? (inv => passingIds.has(inv.id)) : undefined,
@@ -625,7 +565,7 @@ function ReportsContent() {
 
     const dailySalesMap: Record<string, { sales: number; profit: number; orders: number; discount: number; badDebtLoss: number }> = {};
     profitSummary.days.forEach(day => {
-      if (day.sales === 0 && day.realizedProfit === 0 && day.orders === 0) return;
+      if (!isReportDay(day)) return;
       dailySalesMap[day.date] = { sales: day.salesWithTax, profit: day.realizedProfit, orders: day.orders, discount: 0, badDebtLoss: day.badDebtLoss };
     });
     filteredInvoices.forEach(inv => {
@@ -636,7 +576,8 @@ function ReportsContent() {
       dailySalesMap[date].discount += discount;
     });
 
-    const totalOrders = filteredInvoices.length;
+    // Invoice count and average from the same set as the sales figure (audit 1.5.303 #3: the count used another set)
+    const totalOrders = profitSummary.orders;
     const avgOrderValue = totalOrders > 0 ? totalSales / totalOrders : 0;
 
     const allDailySales = Object.entries(dailySalesMap)
@@ -644,23 +585,7 @@ function ReportsContent() {
       .sort((a, b) => a.date.localeCompare(b.date));
     const dailySales = allDailySales.slice(-7);
 
-    const productSalesMap: Record<string, { name: string; sales: number; revenue: number; profit: number }> = {};
-    filteredInvoices.forEach(inv => {
-      if (Array.isArray(inv.items)) {
-        inv.items.forEach(item => {
-          const key = item.id || item.name;
-          if (!productSalesMap[key]) productSalesMap[key] = { name: item.name, sales: 0, revenue: 0, profit: 0 };
-          const qty = Number(item.quantity || 1);
-          const catalogProduct = productLookup(item);
-          // الإيراد بدون الضريبة، والتكلفة لحظة البيع، والخسارة تظهر بقيمتها السالبة
-          productSalesMap[key].sales += qty;
-          productSalesMap[key].revenue += itemNetRevenue(item, inv);
-          productSalesMap[key].profit += itemProfit(item, inv, catalogProduct?.costPrice);
-        });
-      }
-    });
-
-    const allProducts = Object.values(productSalesMap).sort((a, b) => b.revenue - a.revenue);
+    const allProducts = productSalesRows(filteredInvoices, catalogCostOf);
     const topProducts = allProducts.slice(0, 5);
 
     const customerPurchasesMap: Record<string, { name: string; orders: number; total: number }> = {};
@@ -685,7 +610,8 @@ function ReportsContent() {
         realizedFromCollections: profitSummary.realizedFromCollections,
       },
       dailySales, allDailySales, topProducts, allProducts, topCustomers, allCustomers,
-      hasData: filteredInvoices.length > 0,
+      // A refund-only or write-off-only day is data too (its day row and the net chart must show, audit 1.5.303 #2/#4)
+      hasData: filteredInvoices.length > 0 || allDailySales.length > 0,
     };
   }, [dateRange, filters.status, filters.cashierId, filters.paymentType, filters.search, cloudInvoices, productLookup, profitLedger, t]);
 

@@ -1,5 +1,6 @@
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { realizedProfitToDate } from '../profit-engine';
+import { storedTaxMode } from '../sale-discount';
 import { getPendingOperations, addToQueue } from '../sync-queue';
 // Cloud Invoices Store - Supabase-backed invoices management
 import {
@@ -82,6 +83,8 @@ export interface CloudInvoice {
   debt_remaining: number;
   /** Amount collected at sale time (Phase 2 column; absent on older databases). */
   paid_at_sale?: number | null;
+  /** Tax included in the prices (`_tax_mode = 'inclusive'` at the sale). */
+  tax_inclusive?: boolean | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -192,6 +195,8 @@ function toInvoice(cloud: CloudInvoice): Invoice {
     discountPercentage,
     taxRate: Number(cloud.tax_rate) || 0,
     taxAmount: Number(cloud.tax_amount) || 0,
+    // F-09: the reports' profit fallback needs it (audit 1.5.303 #1: an inclusive sale was recomputed as exclusive)
+    taxMode: storedTaxMode(cloud.tax_inclusive),
     total,
     totalInCurrency,
     currency: rawCurrency,

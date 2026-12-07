@@ -20,7 +20,7 @@ import { ledgerTotal } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 import { useActionGuard } from '@/hooks/use-action-guard';
 import { computeProfitSummary } from '@/lib/profit-engine';
-import { withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
+import { partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 import type { ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import type { Invoice } from '@/lib/cloud/invoices-cloud';
 import type { Expense } from '@/lib/cloud/expenses-cloud';
@@ -79,6 +79,8 @@ export function PeriodClosingPanel({ invoices, expenses, profitLedger, canClose 
     invoices: withProfitSnapshots(invoices, profitLedger),
     payments: profitLedger.payments,
     writeoffs: profitLedger.writeoffs,
+    // The server close sums the dated invoice events: a partial refund belongs to its own day (D-38 (2))
+    partialRefunds: partialRefundsForEngine(profitLedger),
     expenses: expenses.map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date), isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null })),
     range: from && to && from <= to ? { from, to } : undefined,
     dayOf: toLocalDateString,

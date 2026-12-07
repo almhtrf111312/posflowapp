@@ -11,3 +11,10 @@ export function discountTaxFactor(taxMode: string | undefined, taxRate: number):
 export function lineProfitAfterDiscount(line: { profit: number; total: number }, discountRatio: number, taxFactor: number): number {
   return Math.round((line.profit - line.total * discountRatio * taxFactor) * 1e8) / 1e8;
 }
+
+/** Tax mode of a stored invoice row (`invoices.tax_inclusive`), for the reports' profit fallback (F-09). */
+export function storedTaxMode(taxInclusive: boolean | null | undefined): 'inclusive' | 'exclusive' | undefined {
+  if (taxInclusive === true) return 'inclusive';
+  if (taxInclusive === false) return 'exclusive';
+  return undefined;
+}

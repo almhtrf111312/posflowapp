@@ -38,6 +38,8 @@ export interface ProfitLedger {
     debtReduced?: number | null;
     /** Units returned in invoice-line units (`restored_units`); checks the stock movements below (D-47). */
     restoredUnits?: number | null;
+    /** The lines it returned (`returned_lines`, server since 20261207130000); null on older logs. */
+    returnedLines?: Array<{ lineId: string | null; productId: string | null; productName: string | null; quantity: number; netRevenue: number; profit: number }> | null;
   }>;
   /**
    * Products returned by each partial refund (stock_movements of type partial_refund, same timestamp as the log row): the
@@ -188,6 +190,7 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
       .map(r => {
         const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as {
           invoice_number?: unknown; refund_amount?: unknown; profit_reduction?: unknown; debt_reduced?: unknown; restored_units?: unknown;
+          returned_lines?: unknown;
         };
         const orNull = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
         return {
@@ -196,6 +199,16 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
           profitReduction: orNull(meta.profit_reduction),
           debtReduced: orNull(meta.debt_reduced),
           restoredUnits: orNull(meta.restored_units),
+          returnedLines: Array.isArray(meta.returned_lines)
+            ? (meta.returned_lines as Array<Record<string, unknown>>).map(l => ({
+              lineId: l.line_id == null ? null : String(l.line_id),
+              productId: l.product_id == null ? null : String(l.product_id),
+              productName: l.product_name == null ? null : String(l.product_name),
+              quantity: Number(l.quantity) || 0,
+              netRevenue: Number(l.net_revenue) || 0,
+              profit: Number(l.profit) || 0,
+            }))
+            : null,
         };
       })
       .filter(r => r.invoiceNumber && r.date && r.amountUsd > 0),

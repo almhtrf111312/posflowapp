@@ -175,6 +175,26 @@ export function isBundleOlderThanApp(bundleVersion: string, appVersion: string):
   return false;
 }
 
+/** "1.5.302-w46" -> 46 (the publish run number, higher on every publish); null when the label has none. */
+function publishNumber(label: string): number | null {
+  const m = /-w(\d+)(?:\b|-)/.exec(String(label || ''));
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Is the target bundle OLDER than the one running now? (review of 1.5.305 #4: APK 1.5.304 running 1.5.305-w50 took an
+ * older active row 1.5.304-w47.) Never move below the running bundle. The publish number -wN decides first, because every
+ * publish gets a higher one: a rollback = publishing a NEW bundle built from the good code (higher wN even with an older
+ * version label, docs/PROJECT_NOTES.md) is still taken; re-activating an old row is not. Without wN on both sides the
+ * version decides; 'builtin' (no bundle) and unparseable labels never block.
+ */
+export function isBundleOlderThanCurrent(targetVersion: string, currentVersion: string): boolean {
+  if (!currentVersion || currentVersion === 'builtin') return false;
+  const tw = publishNumber(targetVersion), cw = publishNumber(currentVersion);
+  if (tw !== null && cw !== null) return tw < cw;
+  return isBundleOlderThanApp(targetVersion, currentVersion);
+}
+
 /** يُستدعى فور رسم التطبيق بنجاح: يثبّت الحزمة الحالية ويمنع التراجع التلقائي. */
 export async function markAppReady(): Promise<void> {
   if (!isNative()) return;
@@ -273,6 +293,8 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
     // 'tried' is keyed by APK versionCode: a new APK wipes downloaded bundles (resetWhenUpdate), so it may take the same bundle again.
     const triedKey = `${nativeCode}:${target.version}`;
     if (target.version === currentVersion) return 'up-to-date';
+    // Never move below the running bundle (review of 1.5.305 #4); a real rollback is a new publish (higher -wN).
+    if (isBundleOlderThanCurrent(target.version, currentVersion)) return 'up-to-date';
     if (readTried().includes(triedKey)) {
       // Already staged earlier: remember its id so «apply now» works, and report it on a manual check.
       try {

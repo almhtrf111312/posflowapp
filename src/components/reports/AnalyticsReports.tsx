@@ -16,7 +16,8 @@ import { formatReportAmount, formatNumber, cn } from '@/lib/utils';
 import { toLocalDateString, isDateInRange, getTodayLocal } from '@/lib/date-utils';
 import { useNavigate } from 'react-router-dom';
 import { invoicesLink } from '@/lib/report-links';
-import { isSalesInvoice, invoiceNetSales, invoiceGrossSales, itemNetRevenue, itemProfit, itemUnitCost, returnsReportRows, type ReturnRow } from '@/lib/report-metrics';
+import { isSalesInvoice, invoiceNetSales, invoiceGrossSales, itemNetRevenue, itemProfit, itemUnitCost, returnsReportRows, taxSummaryRows, type ReturnRow } from '@/lib/report-metrics';
+import type { ProfitEngineInput } from '@/lib/profit-engine';
 
 type Range = { from: string; to: string };
 const subtitleOf = (r: Range) => `الفترة من ${r.from} إلى ${r.to}`;
@@ -329,34 +330,13 @@ export function ReturnsDiscountsReport({ invoices, dateRange, partialRefunds }: 
 /* ---------------------------------------------------------------- */
 /* 4) ملخص الضريبة                                                    */
 /* ---------------------------------------------------------------- */
-export function TaxSummaryReport({ invoices, dateRange }: { invoices: Invoice[]; dateRange: Range }) {
+export function TaxSummaryReport({ engineInput, dateRange }: { engineInput: ProfitEngineInput; dateRange: Range }) {
   const navigate = useNavigate();
-  const { byRate, byDay, totals } = useMemo(() => {
-    const rateMap = new Map<string, { rate: string; invoices: number; netSales: number; tax: number }>();
-    const dayMap = new Map<string, { day: string; invoices: number; netSales: number; tax: number }>();
-    invoices.forEach(inv => {
-      if (!isSalesInvoice(inv)) return;
-      const day = toLocalDateString(inv.createdAt);
-      if (!isDateInRange(day, dateRange.from, dateRange.to)) return;
-      const tax = Number(inv.taxAmount || 0);
-      const net = invoiceNetSales(inv);
-      const rate = `${Number(inv.taxRate || 0)}%`;
-      const r = rateMap.get(rate) || { rate, invoices: 0, netSales: 0, tax: 0 };
-      r.invoices += 1; r.netSales += net; r.tax += tax; rateMap.set(rate, r);
-      const d = dayMap.get(day) || { day, invoices: 0, netSales: 0, tax: 0 };
-      d.invoices += 1; d.netSales += net; d.tax += tax; dayMap.set(day, d);
-    });
-    const byRate = Array.from(rateMap.values()).sort((a, b) => b.tax - a.tax);
-    const byDay = Array.from(dayMap.values()).sort((a, b) => a.day.localeCompare(b.day));
-    return {
-      byRate, byDay,
-      totals: {
-        invoices: byDay.reduce((s, d) => s + d.invoices, 0),
-        netSales: byDay.reduce((s, d) => s + d.netSales, 0),
-        tax: byDay.reduce((s, d) => s + d.tax, 0),
-      },
-    };
-  }, [invoices, dateRange.from, dateRange.to]);
+  // Review of 1.5.305: from the profit engine, so a sale's tax stays on its sale day and a refund's tax (partial or full)
+  // comes off on the refund day; a past period keeps the tax it reported (D-47).
+  const { byRate, byDay, totals } = useMemo(
+    () => taxSummaryRows(engineInput, { from: dateRange.from, to: dateRange.to }),
+    [engineInput, dateRange.from, dateRange.to]);
 
   const exportAs = (kind: 'pdf' | 'excel') => runExport(kind, {
     title: 'ملخص الضريبة',

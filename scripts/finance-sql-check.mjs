@@ -5,11 +5,12 @@
  *   npm run finance:sql
  *
  * Builds an in-memory PostgreSQL (PGlite) from supabase/migrations in the real applied order, runs the golden
- * scenarios (debts incl. foreign-currency, expenses, sale+refund, partner withdrawal, shift close) and then the
- * read-only reconciliation queries. It never touches a real database. Exit 1 on any FAIL.
+ * scenarios (debts incl. foreign-currency, expenses, sale+refund, partner withdrawal, shift close), the read-only
+ * reconciliation queries, and the engine <-> server cross-check (src/lib/profit-engine.ts vs invoice_accounting_events). It never touches a real database. Exit 1 on any FAIL.
  */
 import { newWorld, kit } from '../supabase/tests/golden/world.mjs';
 import { runScenarios, runExpenseShares, runPartnerCurrency, runLawFixes, runQaFixes } from '../supabase/tests/golden/scenarios.mjs';
+import { runEngineXcheck } from '../supabase/tests/golden/engine-xcheck.mjs';
 
 const t0 = Date.now();
 const w = await newWorld();
@@ -20,6 +21,8 @@ try {
   await runPartnerCurrency(k, () => newWorld());
   await runLawFixes(k, () => newWorld());
   await runQaFixes(k, () => newWorld());
+  // the client profit engine replays the server's accounting events (review of 1.5.305: durable engine <-> server cross-check)
+  await runEngineXcheck(k, () => newWorld());
 } catch (e) {
   console.error('SCENARIO CRASH:', String(e.message).slice(0, 300), '|', String(e.where || '').slice(0, 200));
   process.exit(1);

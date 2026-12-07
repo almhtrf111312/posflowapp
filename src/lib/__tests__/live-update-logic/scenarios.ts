@@ -167,6 +167,22 @@ ok('version compare is numeric, not text (1.5.99 < 1.5.304; 1.10.0 > 1.9.9)', ty
 ok('suffixes and odd labels: same version not older, unparseable never blocks', typeof older === 'function'
   && !older('1.5.304-w47', '1.5.304') && older('1.5.298-w12-rbtest', '1.5.304') && !older('builtin', '1.5.304') && !older('1.5.302-w46', ''));
 
+// Review of 1.5.305 #4: the target is also compared with the RUNNING bundle. APK 1.5.304 running 1.5.305-w50 was offered
+// an older active row 1.5.304-w47 and took it (only equality was checked), losing the fixes 1.5.305-w50 brought.
+// Rule: never move below the running bundle. Publish number -wN first (every publish gets a higher one), so a rollback =
+// publishing a NEW bundle from the good code (higher wN, even with an older version label) is still taken; re-activating
+// an old row is not.
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__upd.current = { id: 'r', version: '1.5.305-w50' }; g.__rows = [row('1.5.304-w47')];
+ok('an older bundle than the running one is never downloaded (1.5.304-w47 while running 1.5.305-w50)', (await lu.checkForWebUpdate()) === 'up-to-date' && !dl(), g.__calls.join(','));
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__upd.current = { id: 'r', version: '1.5.305-w50' }; g.__rows = [row('1.5.304-w51')];
+ok('a rollback published as a new bundle is taken (1.5.304-w51 while running 1.5.305-w50)', (await lu.checkForWebUpdate()) === 'downloaded', g.__calls.join(','));
+reset(); g.__appVersion = '1.5.304'; g.__build = 692; g.__upd.current = { id: 'r', version: '1.5.305-w50' }; g.__rows = [row('1.5.305-w52')];
+ok('a newer bundle is taken (1.5.305-w52 while running 1.5.305-w50)', (await lu.checkForWebUpdate()) === 'downloaded', g.__calls.join(','));
+const olderRun = (lu as any).isBundleOlderThanCurrent;
+ok('running-bundle compare: wN first, builtin never blocks, no wN falls back to the version', typeof olderRun === 'function'
+  && olderRun('1.5.304-w47', '1.5.305-w50') && !olderRun('1.5.304-w51', '1.5.305-w50') && !olderRun('1.5.302-w46', 'builtin')
+  && olderRun('1.5.298-w12-rbtest', '1.5.298-w15') && olderRun('1.5.300', '1.5.301') && !olderRun('1.5.302', '1.5.302') && !olderRun('weird', '1.5.302-w3'));
+
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
 (globalThis as any).__luResult = { pass, fail };
 if (fail) throw new Error(`${fail} live-update logic scenario(s) failed`);

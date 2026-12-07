@@ -39,6 +39,8 @@ export interface MetricItem {
   costPrice?: number | null;
   profit?: number | null;
   refunded?: boolean;
+  /** Invoice line id (invoice_items.id): matches the server's returned_lines. */
+  lineId?: string;
   /** 'bulk' lines move stock in base units (quantity x conversionFactor). */
   unit?: string;
   conversionFactor?: number;
@@ -103,6 +105,8 @@ export function itemProfit(item: MetricItem, inv: MetricInvoice, catalogCost?: n
 
 export interface ReportInvoice extends MetricInvoice {
   profit?: number | null;
+  /** The sale's profit snapshot (profit_records, withProfitSnapshots); null/undefined = none. */
+  originalProfit?: number | null;
   discountAmount?: number;
   items?: MetricItem[];
 }
@@ -125,7 +129,10 @@ function withLineSubtotal<T extends ReportInvoice>(inv: T): T {
  * (تدقيق 1.5.303 #1: فاتورة تعادل شاملة الضريبة بخصم 11 ظهرت بربح 9، ومع الوضع الشامل −1، والصحيح 0.)
  */
 export function invoiceReportProfit(inv: ReportInvoice, catalogCostOf?: CatalogCostOf): number {
-  if (inv.profit !== undefined && inv.profit !== null && Number.isFinite(Number(inv.profit)) && Number(inv.profit) !== 0) {
+  // Review of 1.5.305: a stored 0 is the server's figure (a sale at cost) when the invoice has a profit snapshot
+  // (profit_records), so it is trusted; only a 0 with no snapshot may be an old row with no stored profit.
+  const hasSnapshot = inv.originalProfit !== undefined && inv.originalProfit !== null;
+  if (inv.profit !== undefined && inv.profit !== null && Number.isFinite(Number(inv.profit)) && (Number(inv.profit) !== 0 || hasSnapshot)) {
     return Number(inv.profit);
   }
   if (!Array.isArray(inv.items) || inv.items.length === 0) return 0;
@@ -135,8 +142,22 @@ export function invoiceReportProfit(inv: ReportInvoice, catalogCostOf?: CatalogC
 
 export type ProductSalesRow = { name: string; sales: number; revenue: number; profit: number };
 
+/** A line a partial refund returned, as the server logs it since migration 20261207130000 (`returned_lines`). */
+export interface ReturnedLine {
+  lineId?: string | null; productId?: string | null; productName?: string | null;
+  /** Units in invoice-line units. */
+  quantity: number;
+  /** Net of tax and of the line's discount share (server: take x price x (1 - discount ratio) x f). */
+  netRevenue: number;
+  /** Server: net revenue - take x cost. */
+  profit: number;
+}
 /** A partial refund as the ledger reads it (activity log `partial_refund`). */
-export interface ProductRefundEvent { invoiceNumber: string; date: string; amountUsd: number; profitReduction?: number | null; restoredUnits?: number | null }
+export interface ProductRefundEvent {
+  invoiceNumber: string; date: string; amountUsd: number; profitReduction?: number | null; restoredUnits?: number | null;
+  /** The lines it returned (server log); null/empty on logs written before 20261207130000. */
+  returnedLines?: ReturnedLine[] | null;
+}
 /** A product returned by a partial refund (stock_movements, same timestamp as its log row). Quantity in base units. */
 export interface ProductRefundMovement { invoiceNumber: string; productId: string; quantity: number; date: string }
 
@@ -146,57 +167,99 @@ export interface DatedProductInput {
   movements?: ProductRefundMovement[];
   range: { from: string; to: string };
   dayOf: DayOf;
-  /** Invoices whose partial refunds in the range count: the profit engine's set (filters passed, counted as of the end). */
-  refundInvoices: Array<ReportInvoice & { id: string }>;
-  /** Name of the row for a return whose products are unknown (no stock movement that explains it). */
+  /** Invoices whose returns in the range count: the profit engine's set (filters passed, a sale or a dated full refund). */
+  refundInvoices: Array<ReportInvoice & { id: string; status?: string; refundedAt?: string | null; originalProfit?: number | null }>;
+  /** Name of the row for a return whose products are unknown (an old log with no lines and no stock movement). */
   unattributedLabel: string;
 }
 
 const sameInstant = (a: string, b: string) => a === b || (Date.parse(a) === Date.parse(b) && !Number.isNaN(Date.parse(a)));
 const lineGross = (it: MetricItem) => (it.total !== undefined && it.total !== null ? num(it.total) : num(it.price) * num(it.quantity ?? 1));
 const lineQty = (it: MetricItem) => (it.quantity === undefined || it.quantity === null ? 1 : num(it.quantity));
+const lineKey = (it: MetricItem) => it.id || it.name || '';
+
+/** One refund's returned value per invoice line (index), or null when its lines are unknown. */
+type EventLines = Map<number, { qty: number; revenue: number; profit: number }> | null;
 
 /**
- * Lines of one invoice as sold, and each partial refund's returned lines (D-47). A refund's products come from its stock
- * movements, accepted only when every product is a line of the invoice, the units match the log's restored_units and the
- * value matches the refunded amount (amount = returned gross x total / subtotal, refund_invoice_partial_atomic); otherwise
- * the refund stays one unattributed amount. Returned units go back on the first line of their product.
+ * Lines of one invoice and what each partial refund returned from them (D-47):
+ *  1. the server's `returned_lines` (exact: line id, units, net revenue, profit);
+ *  2. else its stock movements (same timestamp), accepted only when every product is a line of the invoice, the units equal
+ *     the log's restored_units and the value equals the refunded amount (amount = gross x total / subtotal); valued with
+ *     the line formula on the invoice as sold;
+ *  3. else unknown: the refund stays one unattributed amount.
  */
-function invoiceProductHistory(inv: ReportInvoice & { id: string }, events: ProductRefundEvent[], movements: ProductRefundMovement[]) {
+function invoiceProductHistory(
+  inv: ReportInvoice & { id: string }, events: ProductRefundEvent[], movements: ProductRefundMovement[], catalogCostOf?: CatalogCostOf,
+) {
   const items = Array.isArray(inv.items) ? inv.items : [];
   const total = num(inv.total);
   const sub = num(inv.subtotal) > 0 ? num(inv.subtotal) : items.reduce((s, it) => s + lineGross(it), 0);
   const factor = total > 0 && sub > 0 ? total / sub : null;
   const rate = num(inv.taxRate);
   const taxShare = total > 0 ? Math.min(1, Math.max(0, num(inv.taxAmount) / total)) : (rate > 0 ? rate / (100 + rate) : 0);
-  const returned = items.map(() => 0);
-  const perEvent = events.map(e => {
+  const findLine = (r: ReturnedLine) => {
+    let idx = r.lineId ? items.findIndex(it => it.lineId === r.lineId) : -1;
+    if (idx < 0 && r.productId) idx = items.findIndex(it => it.id === r.productId);
+    if (idx < 0 && r.productName) idx = items.findIndex(it => it.name === r.productName);
+    return idx;
+  };
+
+  // Pass 1: units per line, from the server lines or the checked movements.
+  const units: Array<Map<number, number> | null> = events.map(e => {
+    if (Array.isArray(e.returnedLines) && e.returnedLines.length > 0) {
+      const m = new Map<number, number>();
+      for (const r of e.returnedLines) {
+        const idx = findLine(r);
+        if (idx < 0) return null;
+        m.set(idx, (m.get(idx) || 0) + num(r.quantity));
+      }
+      return m;
+    }
     const moves = movements.filter(m => m.invoiceNumber === inv.id && sameInstant(m.date, e.date));
-    const lines = new Map<number, number>();
-    let units = 0;
+    if (moves.length === 0) return null;
+    const m = new Map<number, number>();
+    let count = 0;
     let gross = 0;
-    let valid = moves.length > 0;
-    for (const m of moves) {
-      const idx = items.findIndex(it => it.id === m.productId);
-      if (idx < 0) { valid = false; break; }
+    for (const mv of moves) {
+      const idx = items.findIndex(it => it.id === mv.productId);
+      if (idx < 0) return null;
       const it = items[idx];
       const f = it.unit === 'bulk' ? Math.max(1, num(it.conversionFactor) || 1) : 1;
-      const q = num(m.quantity) / f;
-      lines.set(idx, (lines.get(idx) || 0) + q);
-      units += q;
+      const q = num(mv.quantity) / f;
+      m.set(idx, (m.get(idx) || 0) + q);
+      count += q;
       gross += q * num(it.price);
     }
-    if (valid && e.restoredUnits !== null && e.restoredUnits !== undefined && Math.abs(units - num(e.restoredUnits)) > 0.0005) valid = false;
-    if (valid && factor !== null && Math.abs(gross * factor - num(e.amountUsd)) > 0.01) valid = false;
-    if (valid) for (const [idx, q] of lines) returned[idx] += q;
-    return { event: e, lines: valid ? lines : null };
+    if (e.restoredUnits !== null && e.restoredUnits !== undefined && Math.abs(count - num(e.restoredUnits)) > 0.0005) return null;
+    if (factor !== null && Math.abs(gross * factor - num(e.amountUsd)) > 0.01) return null;
+    return m;
   });
-  // Sold quantities, the invoice as sold (subtotal and discount before the refunds: the server scales both together).
-  const sold = items.map((it, i) => ({ ...it, quantity: lineQty(it) + returned[i], total: num(it.price) * (lineQty(it) + returned[i]) }));
-  const soldSub = Math.max(sub + returned.reduce((s, q, i) => s + q * num(items[i].price), 0), sold.reduce((s, it) => s + lineGross(it), 0));
-  const discountRatio = sub > 0 ? num(inv.discount) / sub : 0;
-  const soldInv: ReportInvoice = { ...inv, subtotal: soldSub, discount: discountRatio * soldSub };
-  return { items, sold, soldInv, perEvent, taxShare };
+  const returnedUnits = items.map((_, i) => units.reduce((s, m) => s + (m?.get(i) || 0), 0));
+  // The invoice as sold (the server scales subtotal and discount together, so their ratio is the sale's).
+  const soldSub = sub + returnedUnits.reduce((s, q, i) => s + q * num(items[i].price), 0);
+  const soldInv: ReportInvoice = { ...inv, subtotal: soldSub, discount: (sub > 0 ? num(inv.discount) / sub : 0) * soldSub };
+
+  // Pass 2: value per event and line (server values when logged, else the line formula on the invoice as sold).
+  const perEvent = events.map((e, k) => {
+    const m = units[k];
+    if (!m) return { event: e, lines: null as EventLines };
+    const lines: NonNullable<EventLines> = new Map();
+    if (Array.isArray(e.returnedLines) && e.returnedLines.length > 0) {
+      for (const r of e.returnedLines) {
+        const idx = findLine(r);
+        const cur = lines.get(idx) || { qty: 0, revenue: 0, profit: 0 };
+        lines.set(idx, { qty: cur.qty + num(r.quantity), revenue: cur.revenue + num(r.netRevenue), profit: cur.profit + num(r.profit) });
+      }
+    } else {
+      for (const [idx, q] of m) {
+        const v = lineValue(items[idx], q, soldInv, catalogCostOf?.(items[idx]));
+        lines.set(idx, { qty: q, revenue: v.revenue, profit: v.profit });
+      }
+    }
+    return { event: e, lines };
+  });
+  return { items, perEvent, taxShare, base: withLineSubtotal(inv) };
 }
 
 /** Net revenue (after its discount share) and profit of `qty` units of a line, the server's line formula. */
@@ -206,10 +269,18 @@ function lineValue(item: MetricItem, qty: number, base: ReportInvoice, catalogCo
   return { revenue, profit: revenue - itemUnitCost(item, catalogCost) * qty };
 }
 
+/** A line as it stands now: units, net revenue after its discount share, profit (stored when there is one). */
+function currentLine(item: MetricItem, base: ReportInvoice, catalogCost?: number | null) {
+  const qty = lineQty(item);
+  if (item.refunded || qty <= 0) return { qty: 0, revenue: 0, profit: 0 };
+  return { qty, revenue: itemNetRevenue(item, base) - itemDiscountShare(item, base), profit: itemProfit(item, base, catalogCost) };
+}
+
 /**
  * تقرير المنتجات: الوحدات والإيراد بدون الضريبة والربح لكل منتج، مرتبة بالإيراد.
- * With `dated` (D-47): each invoice sold in the range counts as sold (before its partial refunds), and each partial refund
- * made in the range is taken off its products on its own day, so a past period keeps what it sold.
+ * With `dated` (D-47): each invoice sold in the range counts as sold (lines now + what its partial refunds returned), and
+ * each return made in the range (partial, or the full refund of what was left) is taken off its products on its own day,
+ * so a past period keeps what it sold and the list adds up to the sales.
  */
 export function productSalesRows(invoices: ReportInvoice[], catalogCostOf?: CatalogCostOf, dated?: DatedProductInput): ProductSalesRow[] {
   const map: Record<string, ProductSalesRow> = {};
@@ -233,40 +304,29 @@ export function productSalesRows(invoices: ReportInvoice[], catalogCostOf?: Cata
     if (list) list.push(m); else movesByInvoice.set(m.invoiceNumber, [m]);
   }
   const eventsOf = (id: string) => refundsByInvoice.get(id) ?? [];
+  const UNATTRIBUTED = '\u0000unattributed';
   const unattributed = (e: ProductRefundEvent, taxShare: number, sign: 1 | -1) =>
-    add('\u0000unattributed', dated?.unattributedLabel || '', 0, sign * num(e.amountUsd) * (1 - taxShare), sign * num(e.profitReduction));
+    add(UNATTRIBUTED, dated?.unattributedLabel || '', 0, sign * num(e.amountUsd) * (1 - taxShare), sign * num(e.profitReduction));
 
   invoices.forEach(inv => {
     if (!Array.isArray(inv.items)) return;
     const id = (inv as { id?: string }).id;
     const events = dated && id ? eventsOf(id) : [];
-    if (dated && id && events.length > 0) {
-      const h = invoiceProductHistory({ ...inv, id }, events, movesByInvoice.get(id) ?? []);
-      h.sold.forEach((item, i) => {
-        const qty = item.quantity;
-        if (qty <= 0) return;
-        const current = h.items[i];
-        const stored = current.profit;
-        const v = lineValue(item, qty, h.soldInv, catalogCostOf?.(current));
-        // The stored line profit is the server's for the quantity left; the returned part is added back with the same formula.
-        const profit = lineQty(current) > 0 && stored !== undefined && stored !== null && Number(stored) !== 0
-          ? Number(stored) + lineValue(item, qty - lineQty(current), h.soldInv, catalogCostOf?.(current)).profit
-          : v.profit;
-        add(item.id || item.name || '', item.name || '', qty, v.revenue, profit);
-      });
-      h.perEvent.forEach(p => { if (!p.lines) unattributed(p.event, h.taxShare, 1); });
-      return;
-    }
+    const h = dated && id && events.length > 0 ? invoiceProductHistory({ ...inv, id }, events, movesByInvoice.get(id) ?? [], catalogCostOf) : null;
+    // F-08: the line's revenue is net of its share of the invoice discount, so the lines add up to the invoice (audit #5).
+    // A fully returned line sells 0 now (audit 1.5.303 #6); only a line with no stored quantity counts as 1.
     const base = withLineSubtotal(inv);
-    inv.items.forEach(item => {
-      // A fully returned line sold nothing (audit 1.5.303 #6: `quantity || 1` turned its 0 into one unit); only a line with
-      // no stored quantity counts as 1.
-      const qty = lineQty(item);
-      if (item.refunded || qty <= 0) return;
-      // F-08: the line's revenue is net of its share of the invoice discount, so the lines add up to the invoice (audit #5)
-      add(item.id || item.name || '', item.name || '', qty,
-        itemNetRevenue(item, base) - itemDiscountShare(item, base), itemProfit(item, base, catalogCostOf?.(item)));
+    inv.items.forEach((item, i) => {
+      const now = currentLine(item, base, catalogCostOf?.(item));
+      let qty = now.qty, revenue = now.revenue, profit = now.profit;
+      for (const p of h?.perEvent ?? []) {
+        const r = p.lines?.get(i);
+        if (r) { qty += r.qty; revenue += r.revenue; profit += r.profit; }
+      }
+      if (qty <= 0 && Math.abs(revenue) < 1e-9) return;
+      add(lineKey(item), item.name || '', qty, revenue, profit);
     });
+    h?.perEvent.forEach(p => { if (!p.lines) unattributed(p.event, h.taxShare, 1); });
   });
 
   // Returns made in the range, on their own day (the sale may be in an earlier period).
@@ -274,16 +334,25 @@ export function productSalesRows(invoices: ReportInvoice[], catalogCostOf?: Cata
     const inRange = (d: string) => Boolean(d) && d >= dated.range.from && d <= dated.range.to;
     for (const inv of dated.refundInvoices) {
       const events = eventsOf(inv.id);
-      if (events.length === 0 || !events.some(e => inRange(dated.dayOf(e.date)))) continue;
-      const h = invoiceProductHistory(inv, events, movesByInvoice.get(inv.id) ?? []);
+      // The full refund (refund_invoice_atomic, or what the partials left) takes back the lines as they stand now.
+      const fullDay = inv.status === 'refunded' && inv.refundedAt ? dated.dayOf(inv.refundedAt) : '';
+      const fullInRange = inRange(fullDay);
+      if (!fullInRange && !events.some(e => inRange(dated.dayOf(e.date)))) continue;
+      const h = invoiceProductHistory(inv, events, movesByInvoice.get(inv.id) ?? [], catalogCostOf);
       for (const p of h.perEvent) {
         if (!inRange(dated.dayOf(p.event.date))) continue;
         if (!p.lines) { unattributed(p.event, h.taxShare, -1); continue; }
-        for (const [idx, q] of p.lines) {
+        for (const [idx, r] of p.lines) {
           const item = h.items[idx];
-          const v = lineValue(item, q, h.soldInv, catalogCostOf?.(item));
-          add(item.id || item.name || '', item.name || '', -q, -v.revenue, -v.profit);
+          add(lineKey(item), item.name || '', -r.qty, -r.revenue, -r.profit);
         }
+      }
+      if (fullInRange) {
+        h.items.forEach(item => {
+          const now = currentLine(item, h.base, catalogCostOf?.(item));
+          if (now.qty <= 0 && Math.abs(now.revenue) < 1e-9) return;
+          add(lineKey(item), item.name || '', -now.qty, -now.revenue, -now.profit);
+        });
       }
     }
   }
@@ -304,12 +373,44 @@ export function customerSalesRows(
   const nameOf = new Map(invoices.map(inv => [inv.id, inv.customerName || cashLabel]));
   const map: Record<string, { name: string; orders: number; total: number }> = {};
   for (const r of invoiceSales) {
+    if (r.orders === 0 && Math.abs(num(r.salesWithTax)) < 1e-9) continue; // a collection-only share is not a sale
     const name = nameOf.get(r.id) || cashLabel;
     if (!map[name]) map[name] = { name, orders: 0, total: 0 };
     map[name].orders += r.orders;
     map[name].total = round8m(map[name].total + num(r.salesWithTax));
   }
   return Object.values(map).sort((a, b) => b.total - a.total);
+}
+
+/** One cashier's row in the cashier performance report. */
+export interface CashierPerformanceRow {
+  name: string; invoiceCount: number; totalSales: number; totalProfit: number; cashSales: number; debtSales: number;
+}
+
+/**
+ * Cashier performance (review of 1.5.305): from the profit engine's per-invoice figures, so each cashier's invoices,
+ * sales (a sale on its sale day, a refund on its own day) and realized profit add up to the report's cards (D-47).
+ * Was: current totals of the invoices created in the range and their profit to date.
+ */
+export function cashierPerformanceRows(
+  invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>,
+  invoices: Array<{ id: string; cashierName?: string; paymentType?: string }>,
+  unknownLabel: string,
+): CashierPerformanceRow[] {
+  const byId = new Map(invoices.map(inv => [inv.id, inv]));
+  const map: Record<string, CashierPerformanceRow> = {};
+  for (const r of invoiceSales) {
+    const inv = byId.get(r.id);
+    const name = inv?.cashierName || unknownLabel;
+    if (!map[name]) map[name] = { name, invoiceCount: 0, totalSales: 0, totalProfit: 0, cashSales: 0, debtSales: 0 };
+    const row = map[name];
+    row.invoiceCount += r.orders;
+    row.totalSales = round8m(row.totalSales + num(r.salesWithTax));
+    row.totalProfit = round8m(row.totalProfit + num(r.realizedProfit));
+    if (inv?.paymentType === 'cash') row.cashSales = round8m(row.cashSales + num(r.salesWithTax));
+    else row.debtSales = round8m(row.debtSales + num(r.salesWithTax));
+  }
+  return Object.values(map).sort((a, b) => b.totalSales - a.totalSales);
 }
 
 /** Daily closing figures of one day (D-47): every bucket from the profit engine, so partial refunds land on their day. */
@@ -387,6 +488,31 @@ export function reportInvoiceSet<T extends FilterableInvoice>(
       && isCountedAsOf({ ...inv, total: num(inv.total), createdAt: inv.createdAt }, range, dayOf)) inRange.push(inv);
   }
   return { inRange, passingIds };
+}
+
+/** One tax-summary row (per rate or per day): orders, sales net of tax, tax. */
+export interface TaxSummaryRow { invoices: number; netSales: number; tax: number }
+
+/**
+ * Tax summary from the profit engine (review of 1.5.305): a sale's tax on its sale day as sold, a refund's tax taken off on
+ * the refund day (partial or full, D-47), so a past period keeps the tax it reported and the days add up to the period.
+ * Tax = sales with tax - sales. One engine run per rate (the invoice's stored tax rate).
+ */
+export function taxSummaryRows(input: ProfitEngineInput, range: { from: string; to: string }) {
+  const s = computeProfitSummary({ ...input, range });
+  const row = (x: { orders: number; sales: number; salesWithTax: number }): TaxSummaryRow =>
+    ({ invoices: x.orders, netSales: round8m(x.sales), tax: round8m(x.salesWithTax - x.sales) });
+  const byDay = s.days
+    .filter(d => d.orders !== 0 || Math.abs(d.sales) > 1e-9 || Math.abs(d.salesWithTax) > 1e-9)
+    .map(d => ({ day: d.date, ...row(d) }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const base = input.invoiceFilter;
+  const rates = Array.from(new Set(input.invoices.filter(inv => !base || base(inv)).map(inv => num(inv.taxRate))));
+  const byRate = rates
+    .map(rate => ({ rate: `${rate}%`, ...row(computeProfitSummary({ ...input, range, invoiceFilter: inv => (!base || base(inv)) && num(inv.taxRate) === rate })) }))
+    .filter(r => r.invoices !== 0 || Math.abs(r.netSales) > 1e-9 || Math.abs(r.tax) > 1e-9)
+    .sort((a, b) => b.tax - a.tax);
+  return { byRate, byDay, totals: row(s) };
 }
 
 /** هل يظهر اليوم في جدول التقرير ورسم صافي الربح؟ */

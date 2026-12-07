@@ -2092,6 +2092,78 @@ export async function runQaFixes(k, newWorldFn) {
     check('W17 refunding a loss unit writes its +3 row: rows = invoice profit 7', `${rc.gp}/${pc}/${rc.c}`, '7/7/2');
   }
 
+  // RL (migration 20261207130000, review of 1.5.305): the partial_refund log names the lines it returned, so the products
+  // report can date returns of any product (also with no stock tracking, and two lines of one product apart).
+  {
+    const w = await newWorldFn();
+    await w.q(`insert into public.stores(user_id,name,tax_enabled,tax_rate) values ($1,'RL',true,10) on conflict (user_id) do update set tax_enabled=true, tax_rate=10`, [OWNER]);
+    const sh = await w.newShift(100);
+    const P = (await w.one(`insert into public.products(user_id,name,sale_price,cost_price,quantity) values ($1,'RL P',10,5,100) returning id`, [OWNER])).id;
+    const line = (prod, q, price, cost = 5) => ({ product_id: prod, product_name: 'RL P', quantity: q, unit_price: price, amount_usd: q * price, amount_original: q * price, cost_price: cost });
+    const sell = async (lines, sub, disc, taxMode, total) => w.one(`select * from public.process_pos_sale_with_drawer_atomic($1,'cash','RL','',$2,$3,0,0,0,$4,0,'USD',null::uuid,$5::jsonb,0,1,$6,$7::uuid,null,null,'cash')`,
+      [w.op('rl'), sub, disc, total, JSON.stringify(lines), taxMode, sh]);
+    const refund = (n, prod, q) => w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [n, JSON.stringify([{ product_id: prod, quantity: q }]), w.op('rlr'), sh]);
+    const meta = async (n) => (await w.one(`select metadata from public.activity_log where action_type='partial_refund' and entity_name=$1 order by created_at desc, id desc limit 1`, [n])).metadata;
+    const sum = (arr, k) => Math.round(arr.reduce((s, x) => s + Number(x[k]), 0) * 1e8) / 1e8;
+
+    // tax added 10% on 100 with a 10 discount (total 99): refund 2 of 10 -> one line, 2 units, net revenue 18, cost 10, profit 8
+    const a = await sell([line(P, 10, 10)], 100, 10, 'exclusive', 99);
+    await refund(a.invoice_number, P, 2);
+    const ma = await meta(a.invoice_number);
+    const la = ma.returned_lines || [];
+    check('RL tax added: one returned line of 2 units', `${la.length}/${la[0]?.quantity}`, '1/2');
+    check('RL tax added: line net revenue 18 = refund net of tax', sum(la, 'net_revenue'), 18);
+    check('RL tax added: lines profit = profit_reduction (8)', `${sum(la, 'profit')}/${Number(ma.profit_reduction)}`, '8/8');
+    check('RL tax added: cost 10', sum(la, 'cost'), 10);
+
+    // tax-inclusive 10%: 4 x 11 = 44; refund 1 -> net revenue 10
+    const b = await sell([line(P, 4, 11)], 44, 0, 'inclusive', 44);
+    await refund(b.invoice_number, P, 1);
+    check('RL tax-inclusive: net revenue 10 (11 without its tax)', sum((await meta(b.invoice_number)).returned_lines || [], 'net_revenue'), 10);
+
+    // two cart lines of the same product at 10 and 12: the sale stores ONE invoice line per product (merged by product_id).
+    // Migration 20261207140000: that line takes the weighted price 44 / 4 = 11 (it kept the first price 10 with amount 44,
+    // so returning all 4 gave back 40 of the 44 paid). Returning 3 -> one returned line 3 x 11, net revenue 33.
+    await w.q(`update public.stores set tax_enabled=false, tax_rate=0 where user_id=$1`, [OWNER]);
+    const saleMd5 = async () => (await w.one(`select md5(replace(pg_get_functiondef('public.process_pos_sale_atomic'::regproc), E'\r','')) m`)).m;
+    const saleItem = async (n) => w.one(`select count(*)::int c, max(quantity)::float8 q, max(unit_price)::float8 p, max(amount_usd)::float8 a from public.invoice_items where invoice_id=(select id from public.invoices where invoice_number=$1)`, [n]);
+    const c = await sell([line(P, 2, 10), line(P, 2, 12)], 44, 0, null, 44);
+    const ic = await saleItem(c.invoice_number);
+    check('RL merged lines: one line 4 x 11 = 44 (weighted price)', `${ic.c}/${ic.q}x${ic.p}=${ic.a}`, '1/4x11=44');
+    await refund(c.invoice_number, P, 3);
+    const lc = (await meta(c.invoice_number)).returned_lines || [];
+    check('RL merged lines: returning 3 -> one entry 3 x 11, net revenue 33', `${lc.map(x => `${Number(x.quantity)}x${Number(x.unit_price)}`).join(',')}/${sum(lc, 'net_revenue')}`, '3x11/33');
+    await refund(c.invoice_number, P, 1);
+    const rc = await w.one(`select coalesce(sum((metadata->>'refund_amount')::numeric),0)::float8 r from public.activity_log where action_type='partial_refund' and entity_name=$1`, [c.invoice_number]);
+    check('RL merged lines: returning all 4 gives back the 44 paid', rc.r, 44);
+    // red proof: the pre-image (rollback) keeps the first price -> 4 x 10 with amount 44
+    const salePatched = await saleMd5();
+    await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/rollbacks/ROLLBACK_20261207140000_sale_merged_line_weighted_price.sql', import.meta.url), 'utf8'));
+    check('RL sale rollback restores the live pre-image md5 9ddcf70b…', await saleMd5(), '9ddcf70b07c72fd4f95d0e58a29f8fb7');
+    const c0 = await sell([line(P, 2, 10), line(P, 2, 12)], 44, 0, null, 44);
+    const i0 = await saleItem(c0.invoice_number);
+    check('RL red proof: before the fix the merged line read 4 x 10 with amount 44', `${i0.q}x${i0.p}=${i0.a}`, '4x10=44');
+    await w.db.exec(fs.readFileSync(new URL('../../migrations/20261207140000_sale_merged_line_weighted_price.sql', import.meta.url), 'utf8'));
+    check('RL re-applying 20261207140000 gives the patched sale function again', await saleMd5(), salePatched);
+
+    // a store with no stock tracking (restaurant) writes no stock movement, but the log still names the line
+    await w.q(`update public.stores set store_type='restaurant' where user_id=$1`, [OWNER]);
+    const d = await sell([line(P, 3, 10)], 30, 0, null, 30);
+    await refund(d.invoice_number, P, 1);
+    const moves = (await w.one(`select count(*)::int c from public.stock_movements where invoice_number=$1 and movement_type='partial_refund'`, [d.invoice_number])).c;
+    const ld = (await meta(d.invoice_number)).returned_lines || [];
+    check('RL no stock tracking: no movement, one returned line of 1 unit', `${moves}/${ld.length}/${Number(ld[0]?.quantity)}`, '0/1/1');
+
+    // rollback restores the pre-image (md5 = live before the migration), and re-applying gives the patched function again
+    const md5 = async () => (await w.one(`select md5(replace(pg_get_functiondef('public.refund_invoice_partial_atomic'::regproc), E'\r','')) m`)).m;
+    const patched = await md5();
+    const rb = fs.readFileSync(new URL('../../live-snapshots/rollbacks/ROLLBACK_20261207130000_partial_refund_logs_returned_lines.sql', import.meta.url), 'utf8');
+    await w.db.exec(rb);
+    check('RL rollback restores the pre-image md5 036cf60a…', await md5(), '036cf60ad5571e1a7c7f1b5177de210a');
+    await w.db.exec(fs.readFileSync(new URL('../../migrations/20261207130000_partial_refund_logs_returned_lines.sql', import.meta.url), 'utf8'));
+    check('RL re-applying the migration gives the patched function again', await md5(), patched);
+  }
+
   // Q10 (migration 20261207110000, owner decision 2026-12-07 «نعم، تتبع الربح النهائي»): after a refund a partner's share of
   // an invoice follows the invoice's FINAL profit at the ratio he got at the sale, also below zero (F-21).
   {

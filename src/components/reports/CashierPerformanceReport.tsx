@@ -1,20 +1,21 @@
 import { useMemo } from 'react';
-import { realizedProfitToDate } from '@/lib/profit-engine';
 import { FileText, Download, Users, DollarSign, TrendingUp, ShoppingCart } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatReportAmount, formatNumber } from '@/lib/utils';
 import { Invoice } from '@/lib/cloud/invoices-cloud';
-import { isSalesInvoice, invoiceGrossSales } from '@/lib/report-metrics';
+import { cashierPerformanceRows } from '@/lib/report-metrics';
+import type { ProfitSummary } from '@/lib/profit-engine';
 import { exportToExcel } from '@/lib/excel-export';
 import { exportToPDF } from '@/lib/pdf-export';
 import { toast } from '@/lib/sonner-bridge';
-import { toLocalDateString, isDateInRange } from '@/lib/date-utils';
 import { useLanguage } from '@/hooks/language-context';
 
 interface Props {
   dateRange: { from: string; to: string };
   invoices: Invoice[];
+  /** The profit engine's per-invoice figures for the report's range and filters (Reports' profit summary). */
+  invoiceSales: ProfitSummary['invoiceSales'];
   isLoading: boolean;
   hideInternalExport?: boolean;
   displayMode?: 'smart' | 'professional';
@@ -23,45 +24,16 @@ interface Props {
 export function CashierPerformanceReport({
   dateRange,
   invoices,
+  invoiceSales,
   isLoading,
   hideInternalExport = false,
   displayMode = 'smart',
 }: Props) {
   const { t } = useLanguage();
 
-  const data = useMemo(() => {
-    const filtered = invoices.filter(inv => {
-      const d = toLocalDateString(inv.createdAt);
-      if (!isDateInRange(d, dateRange.from, dateRange.to)) return false;
-      // نفس قاعدة المبيعات الموحّدة: المعدومة ضمن المبيعات، المستردة والملغاة لا
-      if (!isSalesInvoice(inv)) return false;
-      return true;
-    });
-
-    const cashierMap: Record<string, {
-      name: string;
-      invoiceCount: number;
-      totalSales: number;
-      totalProfit: number;
-      cashSales: number;
-      debtSales: number;
-    }> = {};
-
-    filtered.forEach(inv => {
-      const name = inv.cashierName || 'غير محدد';
-      if (!cashierMap[name]) {
-        cashierMap[name] = { name, invoiceCount: 0, totalSales: 0, totalProfit: 0, cashSales: 0, debtSales: 0 };
-      }
-      cashierMap[name].invoiceCount += 1;
-      const net = invoiceGrossSales(inv); // شاملة الضريبة، مثل الإغلاق اليومي
-      cashierMap[name].totalSales += net;
-      cashierMap[name].totalProfit += realizedProfitToDate(inv);
-      if (inv.paymentType === 'cash') cashierMap[name].cashSales += net;
-      else cashierMap[name].debtSales += net;
-    });
-
-    return Object.values(cashierMap).sort((a, b) => b.totalSales - a.totalSales);
-  }, [invoices, dateRange]);
+  // Review of 1.5.305: rows from the profit engine's per-invoice figures (a sale on its sale day, a refund on its own day,
+  // realized profit in the range), the same figures as the report's cards (D-47); was current totals and profit to date.
+  const data = useMemo(() => cashierPerformanceRows(invoiceSales, invoices, 'غير محدد'), [invoiceSales, invoices]);
 
   const totalSales = data.reduce((s, c) => s + c.totalSales, 0);
   const totalProfit = data.reduce((s, c) => s + c.totalProfit, 0);

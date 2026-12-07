@@ -7,8 +7,8 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 
 | file | role | exports | local deps | rpc · tables |
 |---|---|---|---|---|
-| `AnalyticsReports.tsx` | Analytics reports: product profit, receivables aging, returns/discounts, tax summary, slow stock. | ProductProfitReport, ReceivablesAgingReport, ReturnsDiscountsReport, TaxSummaryReport, SlowMovingStockReport | ReportShell, lib/date-utils, lib/report-links, lib/report-metrics, lib/reports/dataset-builder, ui/* | — |
-| `CashierPerformanceReport.tsx` | Cashier performance report. | CashierPerformanceReport | hooks/language-context, lib/cloud/invoices-cloud, lib/date-utils, lib/excel-export, lib/pdf-export, lib/profit-engine, lib/report-metrics, lib/sonner-bridge (+1) | — |
+| `AnalyticsReports.tsx` | Analytics reports: product profit, receivables aging, returns/discounts, tax summary (dated, from the profit engine), slow stock. | ProductProfitReport, ReceivablesAgingReport, ReturnsDiscountsReport, TaxSummaryReport, SlowMovingStockReport | ReportShell, lib/date-utils, lib/report-links, lib/report-metrics, lib/reports/dataset-builder, ui/* | — |
+| `CashierPerformanceReport.tsx` | Cashier performance report (rows from the profit engine per-invoice figures, D-47). | CashierPerformanceReport | hooks/language-context, lib/cloud/invoices-cloud, lib/excel-export, lib/pdf-export, lib/report-metrics, lib/sonner-bridge, ui/* | — |
 | `DailyClosingReport.tsx` | Daily closing report (revenue split and profit from the engine: partial refunds on their own day, D-47). | DailyClosingReport | ReportCurrencyBanner, hooks/language-context, lib/cloud/debts-cloud, lib/cloud/expenses-cloud, lib/cloud/invoices-cloud, lib/cloud/profit-ledger-cloud, lib/date-utils, lib/excel-export (+5) | — |
 | `DebtWriteoffsReport.tsx` | Debt write-offs report. | DebtWriteoffsReport | hooks/language-context, lib/cloud/accounting-admin-cloud, lib/date-utils, ui/* | — |
 | `DebtsReport.tsx` | Debts report. | DebtsReport | hooks/language-context, hooks/use-currency, lib/cloud/debts-cloud, lib/date-utils, lib/excel-export, lib/pdf-export, lib/report-links, lib/sonner-bridge (+1) | — |

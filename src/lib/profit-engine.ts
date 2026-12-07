@@ -83,20 +83,18 @@ export interface ProfitExpenseInput {
 }
 
 /**
- * An invoice refunded after the period end is still a sale of that period, valued with its original profit.
- * (audit F5, 2026-11-24). Only refunds with a known refund day and original profit are changed.
+ * A refunded invoice whose refund day and original profit are known (profit_records): it is a sale on its sale day and a
+ * refund on its refund day, like the server's accounting events (D-12, D-38 (2); review of 1.5.305 #1: the refund day
+ * showed 0 instead of the refund, so the days did not add up to the period). Without them it stays out (KD-10).
  */
-function asOfRangeEnd(inv: ProfitInvoiceInput, range: ProfitRange | undefined, dayOf: (value: string) => string): ProfitInvoiceInput {
-  if (!range?.to) return inv;
-  if (inv.status !== 'refunded') return inv;
-  if (inv.originalProfit === null || inv.originalProfit === undefined || !inv.refundedAt) return inv;
-  if (dayOf(inv.refundedAt) <= range.to) return inv;
-  return { ...inv, status: 'completed', profit: inv.originalProfit };
+export function hasDatedFullRefund(inv: { status?: string; refundedAt?: string | null; originalProfit?: number | null }): boolean {
+  return inv.status === 'refunded' && Boolean(inv.refundedAt) && inv.originalProfit !== null && inv.originalProfit !== undefined;
 }
 
-/** Does the invoice count in the period, as of its end? (a sale refunded after the end still counts there, D-12) */
-export function isCountedAsOf(inv: ProfitInvoiceInput, range: ProfitRange | undefined, dayOf: (value: string) => string = defaultDayOf): boolean {
-  return isCountedInvoice(asOfRangeEnd(inv, range, dayOf));
+/** Is the invoice a sale of its sale day? (a refunded one with a dated refund is: its refund lands on its own day, D-12) */
+export function isCountedAsOf(inv: ProfitInvoiceInput, _range?: ProfitRange, _dayOf: (value: string) => string = defaultDayOf): boolean {
+  if (inv.type && inv.type !== 'sale' && inv.type !== 'maintenance') return false;
+  return isCountedInvoice(inv) || hasDatedFullRefund(inv);
 }
 
 /**
@@ -177,8 +175,10 @@ export interface ProfitSummary {
   /**
    * Each invoice's share of `sales` / `salesWithTax` / `orders` in the range: its sale when sold in the range, minus its
    * partial refunds made in the range (D-47). Lists grouped by customer add these up, so they match the sales card.
+   * `realizedProfit` = its share of the realized profit in the range (sale day, collections, refunds; review of 1.5.305),
+   * so lists grouped by cashier add up to the profit card.
    */
-  invoiceSales: { id: string; sales: number; salesWithTax: number; orders: number }[];
+  invoiceSales: { id: string; sales: number; salesWithTax: number; orders: number; realizedProfit: number }[];
 }
 
 export interface InvoiceProfitTimeline {
@@ -283,7 +283,7 @@ export function buildInvoiceProfitTimeline(
   const revenue = total - num(invoice.taxAmount);
   const isCredit = invoice.paymentType === 'debt';
 
-  const datedRefunds = datedPartialRefunds(invoice, partialRefunds, dayOf);
+  const datedRefunds = datedPartialRefunds(invoice, partialRefunds, dayOf, hasDatedFullRefund(invoice) ? String(invoice.refundedAt) : null);
   if (isCredit && datedRefunds) return creditTimelineWithRefunds(invoice, datedRefunds, payments, writeoffs, dayOf);
 
   if (!isCredit) {
@@ -361,7 +361,8 @@ interface DatedRefunds {
   originalRevenue: number;
   originalProfit: number;
   taxShare: number;
-  events: { day: string; at: string; amount: number; reduction: number; debtReduced: number | null }[];
+  /** `full`: the full refund, after which nothing is left on the invoice (D-12). */
+  events: { day: string; at: string; amount: number; reduction: number; debtReduced: number | null; full: boolean }[];
   refunds: InvoiceProfitTimeline['refunds'];
 }
 
@@ -449,6 +450,14 @@ function creditTimelineWithRefunds(
         collections.push({ day: ev.day, amount, profit: realized() - before });
       } else {
         const e = dated.events[ev.index];
+        if (e.full) {
+          // Full refund: the debt is cancelled and what was collected is paid back; nothing stays realized or pending.
+          // (refund_invoice_atomic keeps debt_paid, so this pay-back is not added to paidOut: it is still in `paidNow`.)
+          T = 0; P = 0; C = 0;
+          refunds.push({ day: e.day, revenue: -e.amount * (1 - dated.taxShare), revenueWithTax: -e.amount, profit: realized() - before });
+          steps.push({ day: ev.day, total: T, profit: P, paid: C });
+          continue;
+        }
         const debtCut = e.debtReduced !== null ? clamp(e.debtReduced, 0, e.amount) : Math.min(e.amount, Math.max(0, T - C));
         const paidCut = e.amount - debtCut;
         paidOut += paidCut;
@@ -519,6 +528,7 @@ function datedPartialRefunds(
   invoice: ProfitInvoiceInput,
   partialRefunds: ProfitPartialRefundInput[],
   dayOf: (value: string) => string,
+  fullRefundAt: string | null = null,
 ): DatedRefunds | null {
   const events = partialRefunds
     .map(r => ({ day: dayOf(r.date), at: r.date, amount: Math.max(0, num(r.amountWithTax)),
@@ -526,7 +536,7 @@ function datedPartialRefunds(
       debtReduced: r.debtReduced === null || r.debtReduced === undefined || !Number.isFinite(Number(r.debtReduced)) ? null : Math.max(0, Number(r.debtReduced)) }))
     .filter(e => e.day && e.amount > 0)
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  if (events.length === 0) return null;
+  if (events.length === 0 && !fullRefundAt) return null;
 
   const total = num(invoice.total);
   const profit = num(invoice.profit);
@@ -549,17 +559,27 @@ function datedPartialRefunds(
   };
 
   const originalWithTax = total + refunded;
+  const out: DatedRefunds['events'] = events.map((e, i) => ({
+    day: e.day, at: e.at, amount: e.amount, reduction: reductionOf(e, i === events.length - 1), debtReduced: e.debtReduced, full: false,
+  }));
+  // The full refund (refund_invoice_atomic, or the last item through the partial RPC) takes back what was left: the
+  // current total (0 when the partials already took everything) and the profit not yet taken back by the partials.
+  if (fullRefundAt && dayOf(fullRefundAt)) {
+    const takenBack = out.reduce((s, e) => s + e.reduction, 0);
+    out.push({ day: dayOf(fullRefundAt), at: fullRefundAt, amount: Math.max(0, total), reduction: originalProfit - takenBack, debtReduced: null, full: true });
+    out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  }
   return {
     originalWithTax,
     originalRevenue: originalWithTax * (1 - taxShare),
     originalProfit,
     taxShare,
-    events: events.map((e, i) => ({ day: e.day, at: e.at, amount: e.amount, reduction: reductionOf(e, i === events.length - 1), debtReduced: e.debtReduced })),
-    refunds: events.map((e, i) => ({
+    events: out,
+    refunds: out.map(e => ({
       day: e.day,
       revenueWithTax: -e.amount,
       revenue: -e.amount * (1 - taxShare),
-      profit: -reductionOf(e, i === events.length - 1),
+      profit: -e.reduction,
     })),
   };
 }
@@ -640,9 +660,9 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
   const knownInvoiceIds = new Set<string>();
   const invoiceSales: ProfitSummary['invoiceSales'] = [];
   for (const rawInvoice of input.invoices) {
-    const invoice = asOfRangeEnd(rawInvoice, range, dayOf);
+    const invoice = rawInvoice;
     knownInvoiceIds.add(invoice.id);
-    if (!isCountedInvoice(invoice)) continue;
+    if (!isCountedAsOf(invoice)) continue;
     if (filter && !filter(invoice)) continue;
 
     const timeline = buildInvoiceProfitTimeline(
@@ -653,11 +673,12 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       refundsByInvoice.get(invoice.id),
     );
 
-    const share = { id: invoice.id, sales: 0, salesWithTax: 0, orders: 0 };
+    const share = { id: invoice.id, sales: 0, salesWithTax: 0, orders: 0, realizedProfit: 0 };
     if (inRange(timeline.saleDay, range)) {
       share.sales += timeline.revenue;
       share.salesWithTax += timeline.revenueWithTax;
       share.orders += 1;
+      share.realizedProfit += timeline.saleDayProfit;
       sales += timeline.revenue;
       salesWithTax += timeline.revenueWithTax;
       orders += 1;
@@ -676,6 +697,7 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       if (!inRange(r.day, range)) continue;
       share.sales += r.revenue;
       share.salesWithTax += r.revenueWithTax;
+      share.realizedProfit += r.profit;
       sales += r.revenue;
       salesWithTax += r.revenueWithTax;
       // A credit refund changes collected-based profit (D-47): it adjusts the collections part, never the cash part.
@@ -686,14 +708,15 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       row.realizedProfit += r.profit;
     }
 
-    if (share.orders > 0 || share.salesWithTax !== 0) {
-      invoiceSales.push({ id: share.id, sales: round8(share.sales), salesWithTax: round8(share.salesWithTax), orders: share.orders });
-    }
-
     for (const c of timeline.collections) {
       if (!inRange(c.day, range)) continue;
+      share.realizedProfit += c.profit;
       realizedFromCollections += c.profit;
       dayRow(c.day).realizedProfit += c.profit;
+    }
+
+    if (share.orders > 0 || share.salesWithTax !== 0 || share.realizedProfit !== 0) {
+      invoiceSales.push({ id: share.id, sales: round8(share.sales), salesWithTax: round8(share.salesWithTax), orders: share.orders, realizedProfit: round8(share.realizedProfit) });
     }
 
     if (timeline.writeoff && inRange(timeline.writeoff.day, range)) {

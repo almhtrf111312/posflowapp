@@ -12,7 +12,7 @@ Build, release, maintenance and test scripts. Role per file.
 | `e2e/flowpos-e2e.mjs` | Playwright end-to-end check of purchases and sales against the database. |
 | `e2e/flowpos-stress.mjs` | Strict stress test (~1000 interleaved operations) over an open Chrome session. |
 | `finance-check.mjs` | Finance gate G1: runs every registered financial test; fails on any failure or unclassified test. |
-| `finance-sql-check.mjs` | Finance SQL gate (part of G1; npm run finance:sql): builds in-memory Postgres from migrations, runs golden scenarios + reconciliation queries |
+| `finance-sql-check.mjs` | Finance SQL gate (part of G1; npm run finance:sql): builds in-memory Postgres from migrations, runs golden scenarios + reconciliation queries + the engine <-> server cross-check |
 | `gen-maps.mjs` | Generates and checks all MAP.md files (npm run maps / maps:check). |
 | `generate-icons.ps1` | Generates app icons from resources/icon.png (PowerShell). |
 | `sign-bundle.mjs` | Ed25519 key generation and bundle manifest signing for Live Update (used by publish-web-bundle.yml). |

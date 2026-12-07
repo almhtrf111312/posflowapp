@@ -132,7 +132,8 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       netProfit,
       fxDifference: selectedDate ? dayFxDifference : 0,
       inventoryAdjustment: dayInventoryAdjustment,
-      invoiceCount: dayInvoices.length,
+      // the engine's count for the day (a sale refunded later still counts on its sale day, D-47 (11)); was the current list
+      invoiceCount: selectedDate ? day.orders : 0,
       expenseCount: dayExpenses.length,
     };
   }, [invoices, expenses, debts, selectedDate, debtPaymentsTotal, profitLedger]);

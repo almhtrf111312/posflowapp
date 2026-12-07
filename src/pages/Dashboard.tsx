@@ -37,6 +37,7 @@ import { EVENTS } from '@/lib/events';
 import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
+import { ledgerTotal } from '@/lib/report-metrics';
 import { loadProfitLedgerCloud, partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
@@ -173,7 +174,6 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
       // 🎯 تعريف الربح الموحّد (profit-engine): نفس الأرقام في لوحة التحكم والتقارير وإقفال الفترة
       // المبيعات شاملة الضريبة، والربح (بدون الضريبة) المحقق بحسب المبالغ المحصّلة فعلياً في يوم تحصيلها.
       // المبيعات المعروضة شاملة الضريبة (قرار المالك 2026-11-26)، مثل الإغلاق اليومي والتقارير
-      const grossSales = (inv: { total: number }) => Number(inv.total) || 0;
       // D-12: a sale refunded on a later day keeps its profit on the sale day (same as Reports and Daily Closing)
       const profitInputs = {
         invoices: withProfitSnapshots(invoices, profitLedger),
@@ -206,7 +206,9 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
       const todayFxDifference = (profitLedger.fxDifferences || [])
         .filter(f => toLocalDateString(f.date) === todayLocalYMD)
         .reduce((sum, f) => sum + f.amountUsd, 0);
-      const netProfit = todaySummary.netProfit + todayFxDifference;
+      // ACC-08 (review of 1.5.305): today's inventory valuation adjustment is in the net, like Reports and the daily closing
+      const todayInventoryAdjustment = ledgerTotal(profitLedger.inventoryAdjustments, todayLocalYMD, todayLocalYMD, toLocalDateString);
+      const netProfit = todaySummary.netProfit + todayFxDifference + todayInventoryAdjustment;
       const pendingProfit = todaySummary.pendingProfit;
       const todayBadDebtLoss = todaySummary.badDebtLoss;
 
@@ -221,16 +223,14 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
       });
 
       const uniqueCustomers = new Set(monthInvoices.map(inv => inv.customerName)).size;
-      const monthSales = monthInvoices.reduce((sum, inv) => sum + grossSales(inv), 0);
+      // Review of 1.5.305: month/week sales from the same engine as Reports (sale on its day, refunds on theirs, D-47)
+      const monthSales = computeProfitSummary({ ...profitInputs, range: { from: `${thisMonthPrefix}-01`, to: todayLocalYMD } }).salesWithTax;
 
       const oneWeekAgo = new Date();
       oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
       const oneWeekAgoYMD = toLocalDateString(oneWeekAgo);
 
-      const weekInvoices = invoices.filter(inv =>
-        dayOfInvoice(inv.createdAt) >= oneWeekAgoYMD && isActiveInvoice(inv)
-      );
-      const weekSales = weekInvoices.reduce((sum, inv) => sum + grossSales(inv), 0);
+      const weekSales = computeProfitSummary({ ...profitInputs, range: { from: oneWeekAgoYMD, to: todayLocalYMD } }).salesWithTax;
 
       const inventoryValue = noInventory ? 0 : products.reduce((sum, p) => sum + (p.costPrice * p.quantity), 0);
 

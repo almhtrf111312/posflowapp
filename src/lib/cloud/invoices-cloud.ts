@@ -53,6 +53,8 @@ export interface InvoiceItem {
   refunded?: boolean; // ✅ بند مُسترد بالكامل (كمية 0 بعد استرداد جزئي)
   unit?: string;
   conversionFactor?: number;
+  /** invoice_items.id: names the line a partial refund returned (server `returned_lines`, D-47). */
+  lineId?: string;
 }
 
 export interface CloudInvoice {
@@ -596,6 +598,7 @@ const fetchInvoicesFromCloud = async (userId: string): Promise<Invoice[]> => {
             // Bulk lines: stock moves in base units (qty x factor); the products report converts returns back (D-47)
             unit: item.unit == null ? undefined : String(item.unit),
             conversionFactor: item.conversion_factor == null ? undefined : Number(item.conversion_factor) || undefined,
+            lineId: item.id == null ? undefined : String(item.id),
           };
         });
 

@@ -98,7 +98,9 @@ const thenFull = { ...partialInv, status: 'refunded', profit: 0, refundedAt: '20
 r = sum2(both, thenFull);
 ok('2k partial refund then a full refund after the period: 50 / 20 for 12-01..12-02 (the recorded reduction is kept)', near(r.salesWithTax, 50) && near(r.realizedProfit, 20) && r.orders === 1, `got ${r.salesWithTax}/${r.realizedProfit}/${r.orders}`);
 r = sum2({ from: '2026-12-01', to: '2026-12-05' }, thenFull);
-ok('2l ... and a period that holds the full refund drops the invoice', near(r.salesWithTax, 0) && near(r.realizedProfit, 0) && r.orders === 0, `got ${r.salesWithTax}/${r.realizedProfit}/${r.orders}`);
+// Rule changed with the review of 1.5.305 #1 (D-47 (11)): the full refund is an event on its own day like the server's, so
+// the invoice stays a sale of 12-01 (1 invoice) and the period nets to 0 (was: the invoice dropped, 0 invoices).
+ok('2l ... a period that holds the full refund nets to 0 (sale on its day, refunds on theirs; 1 invoice sold)', near(r.salesWithTax, 0) && near(r.realizedProfit, 0) && r.orders === 1, `got ${r.salesWithTax}/${r.realizedProfit}/${r.orders}`);
 const noEvents = computeProfitSummary({ invoices: [{ ...partialInv, total: 100, profit: 40 }], range: day1 });
 ok('2j an invoice with no partial refund is unchanged', near(noEvents.salesWithTax, 100) && near(noEvents.realizedProfit, 40));
 
@@ -121,7 +123,11 @@ s3 = sum3(setAll.passingIds);
 ok('3d no filter: the invoice count and the sales come from the same set (1 invoice, average 100)', setAll.inRange.length === s3.orders && s3.orders === 1 && near(s3.salesWithTax / s3.orders, 100), `got ${setAll.inRange.length}/${s3.orders}`);
 const refundedInside = { ...refundedLater, refundedAt: '2026-12-01T18:00:00' };
 const setIn = reportInvoiceSet([refundedInside], filtersA, day1, dayOf, '-');
-ok('3e a sale refunded inside the period is not one of its invoices', setIn.inRange.length === 0 && computeProfitSummary({ invoices: [asEngine(refundedInside)], range: day1 }).orders === 0);
+// Rule changed with the review of 1.5.305 #1 (D-47 (11)): a sale refunded inside the period is still one of its invoices
+// (sold that day), and its refund nets the period to 0 (was: not one of its invoices).
+const s3e = computeProfitSummary({ invoices: [asEngine(refundedInside)], range: day1 });
+ok('3e a sale refunded inside the period: one of its invoices, sales and profit net 0', setIn.inRange.length === 1 && s3e.orders === 1 && near(s3e.salesWithTax, 0) && near(s3e.realizedProfit, 0),
+  `got ${setIn.inRange.length}/${s3e.orders}/${s3e.salesWithTax}/${s3e.realizedProfit}`);
 ok('3f a cancelled invoice never counts', reportInvoiceSet([{ ...refundedLater, status: 'cancelled' }], filtersAll, day1, dayOf, '-').inRange.length === 0);
 ok('3g another cashier is still filtered out', !reportInvoiceSet([refundedLater], { ...filtersA, cashierId: 'B' }, day1, dayOf, '-').passingIds?.has('R'));
 

@@ -67,8 +67,8 @@ import { loadPartnersCloud, loadPartnersLocally, Partner } from '@/lib/cloud/par
 import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/cloud/categories-cloud';
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
-import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf } from '@/lib/profit-engine';
-import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows } from '@/lib/report-metrics';
+import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf, type ProfitEngineInput } from '@/lib/profit-engine';
+import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
 import { loadProfitLedgerCloud, loadProfitLedgerLocally, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
@@ -529,9 +529,9 @@ function ReportsContent() {
       dateRange, toLocalDateString, t('reports.unspecified') || 'غير محدد');
 
     // 🎯 تعريف الربح الموحّد (profit-engine): نفس أرقام لوحة التحكم وإقفال الفترة
-    const profitSummary = computeProfitSummary({
+    // One engine input (no range) for this period, the previous period (growth) and the tax summary (review of 1.5.305)
+    const engineBase: ProfitEngineInput = {
       invoices: invoicesWithSnapshots.map(inv => {
-        const stored = Number(inv.profit);
         return {
           id: inv.id,
           type: inv.type,
@@ -540,7 +540,8 @@ function ReportsContent() {
           total: Number(inv.total || 0),
           taxAmount: Number(inv.taxAmount || 0),
           taxRate: Number(inv.taxRate || 0),
-          profit: Number.isFinite(stored) && stored !== 0 ? stored : getInvoiceCalculatedMetrics(inv).profit,
+          // stored profit (also 0 when the server has a snapshot), else the lines (report-metrics.invoiceReportProfit)
+          profit: getInvoiceCalculatedMetrics(inv).profit,
           debtPaid: Number(inv.debtPaid || 0),
           paidAtSale: inv.paidAtSale,
           createdAt: inv.createdAt,
@@ -553,9 +554,12 @@ function ReportsContent() {
       writeoffs: profitLedger.writeoffs,
       // D-12 / D-38 (2): a partial refund lowers sales and profit on its own day, the sale day keeps the sale (audit 1.5.303 #2)
       partialRefunds: partialRefundsForEngine(profitLedger),
-      range: dateRange.from && dateRange.to ? { from: dateRange.from, to: dateRange.to } : undefined,
       dayOf: toLocalDateString,
       invoiceFilter: passingIds ? (inv => passingIds.has(inv.id)) : undefined,
+    };
+    const profitSummary = computeProfitSummary({
+      ...engineBase,
+      range: dateRange.from && dateRange.to ? { from: dateRange.from, to: dateRange.to } : undefined,
     });
 
     // المبيعات شاملة الضريبة في يوم البيع (قرار المالك)، والربح المحقق في يوم تحصيله (نقدي، دفعة أولى، أو دفعة دين لاحقة)
@@ -613,7 +617,8 @@ function ReportsContent() {
         badDebtLoss: profitSummary.badDebtLoss,
         realizedFromCollections: profitSummary.realizedFromCollections,
       },
-      dailySales, allDailySales, topProducts, allProducts, topCustomers, allCustomers,
+      dailySales, allDailySales, topProducts, allProducts, topCustomers, allCustomers, engineBase,
+      invoiceSales: profitSummary.invoiceSales,
       // A refund-only or write-off-only day is data too (its day row and the net chart must show, audit 1.5.303 #2/#4)
       hasData: filteredInvoices.length > 0 || allDailySales.length > 0,
     };
@@ -780,17 +785,12 @@ function ReportsContent() {
       const prevFromStr = toLocalDateString(prevFromDate);
       const prevToStr = toLocalDateString(prevToDate);
 
-      return cloudInvoices
-        .filter(inv => {
-          const invDate = toLocalDateString(inv.createdAt);
-          // نفس قاعدة الفترة الحالية: شاملة الضريبة، والمعدومة ضمن المبيعات
-          return isSalesInvoice(inv) && isDateInRange(invDate, prevFromStr, prevToStr);
-        })
-        .reduce((sum, inv) => sum + invoiceGrossSales(inv), 0);
+      // نفس قاعدة الفترة الحالية ونفس الفلاتر (مراجعة 1.5.305): محرك الربح نفسه، البيع في يومه والمرتجع في يومه
+      return computeProfitSummary({ ...reportData.engineBase, range: { from: prevFromStr, to: prevToStr } }).salesWithTax;
     } catch {
       return 0;
     }
-  }, [dateRange, cloudInvoices]);
+  }, [dateRange, reportData.engineBase]);
 
   const salesTrend = useMemo(() => {
     if (previousPeriodSales <= 0) {
@@ -1358,7 +1358,17 @@ function ReportsContent() {
         const targetDate = selectedDayDate || dateRange.to || getTodayLocal();
         const dayData = reportData.allDailySales.find(d => d.date === targetDate);
         const dSales = dayData?.sales || 0;
-        const dProfit = dayData?.profit || 0;
+        const dRealized = dayData?.profit || 0;
+        // Review of 1.5.305: «صافي ربح اليوم» = the same net as the daily closing report and the period cards:
+        // realized − the day's counted expenses − bad-debt loss + FX difference + inventory adjustment (was the realized profit)
+        const dExpenses = cloudExpenses
+          .filter(exp => toLocalDateString(exp.date) === targetDate && expenseIsCounted(exp, targetDate, toLocalDateString))
+          .reduce((sum, exp) => sum + exp.amount, 0);
+        const dFx = (profitLedger.fxDifferences || [])
+          .filter(f => toLocalDateString(f.date) === targetDate)
+          .reduce((sum, f) => sum + f.amountUsd, 0);
+        const dInventory = ledgerTotal(profitLedger.inventoryAdjustments, targetDate, targetDate, toLocalDateString);
+        const dProfit = round8(dRealized - dExpenses - (dayData?.badDebtLoss || 0) + dFx + dInventory);
         const dOrders = dayData?.orders || 0;
         const dAvg = dOrders > 0 ? dSales / dOrders : 0;
         return [
@@ -1398,16 +1408,9 @@ function ReportsContent() {
       }
 
       case 'cashier-performance': {
-        const invs = getFilteredInvoicesForReport();
-        const cMap = new Map<string, { count: number; total: number; profit: number }>();
-        invs.forEach(inv => {
-          const name = inv.cashierName || (isEn ? 'General Cashier' : 'كاشير عام');
-          const cur = cMap.get(name) || { count: 0, total: 0, profit: 0 };
-          cur.count += 1;
-          cur.total += invoiceGrossSales(inv); // شاملة الضريبة كما في الشاشة
-          cur.profit += realizedProfitToDate(inv);
-          cMap.set(name, cur);
-        });
+        // Review of 1.5.305: the engine's per-invoice figures (sale day, refunds on their day, realized profit in the range)
+        const cMap = new Map(cashierPerformanceRows(reportData.invoiceSales, cloudInvoices, isEn ? 'General Cashier' : 'كاشير عام')
+          .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit }] as const));
         const sorted = Array.from(cMap.entries()).sort((a, b) => b[1].total - a[1].total);
         const topC = sorted[0];
         const topCName = topC ? topC[0] : (isEn ? 'None' : 'لا يوجد');
@@ -1533,6 +1536,7 @@ function ReportsContent() {
     activeReport,
     reportData,
     profitLedger,
+    cloudExpenses,
     profitMargin,
     salesTrend,
     getFilteredProductsForReport,
@@ -1545,7 +1549,6 @@ function ReportsContent() {
     selectedDayDate,
     dateRange,
     cloudInvoices,
-    getFilteredInvoicesForReport,
     isEn,
     isRTL,
     t,
@@ -1708,17 +1711,10 @@ function ReportsContent() {
           break;
         }
         case 'cashier-performance': {
-          const invoicesInRange = getFilteredInvoicesForReport();
-          if (invoicesInRange.length === 0) { toast.error(t('reports.noDataToExport')); return; }
-          const cashierMap = new Map<string, { count: number; total: number; profit: number }>();
-          invoicesInRange.forEach(inv => {
-            const name = inv.cashierName || (isEn ? 'General Cashier' : 'كاشير عام');
-            const cur = cashierMap.get(name) || { count: 0, total: 0, profit: 0 };
-            cur.count += 1;
-            cur.total += invoiceGrossSales(inv); // شاملة الضريبة كما في الشاشة
-            cur.profit += realizedProfitToDate(inv);
-            cashierMap.set(name, cur);
-          });
+          // Review of 1.5.305: the engine's per-invoice figures (sale day, refunds on their day, realized profit in the range)
+          const cashierMap = new Map(cashierPerformanceRows(reportData.invoiceSales, cloudInvoices, isEn ? 'General Cashier' : 'كاشير عام')
+            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit }] as const));
+          if (cashierMap.size === 0) { toast.error(t('reports.noDataToExport')); return; }
           await exportToPDF({
             title: 'تقرير أداء موظفي الكاشير',
             subtitle: `الفترة من ${dateRange.from} إلى ${dateRange.to}`,
@@ -2023,17 +2019,10 @@ function ReportsContent() {
           break;
         }
         case 'cashier-performance': {
-          const invoicesInRange = getFilteredInvoicesForReport();
-          if (invoicesInRange.length === 0) { toast.error(t('reports.noDataToExport')); return; }
-          const cashierMap = new Map<string, { count: number; total: number; profit: number }>();
-          invoicesInRange.forEach(inv => {
-            const name = inv.cashierName || (isEn ? 'General Cashier' : 'كاشير عام');
-            const cur = cashierMap.get(name) || { count: 0, total: 0, profit: 0 };
-            cur.count += 1;
-            cur.total += invoiceGrossSales(inv); // شاملة الضريبة كما في الشاشة
-            cur.profit += realizedProfitToDate(inv);
-            cashierMap.set(name, cur);
-          });
+          // Review of 1.5.305: the engine's per-invoice figures (sale day, refunds on their day, realized profit in the range)
+          const cashierMap = new Map(cashierPerformanceRows(reportData.invoiceSales, cloudInvoices, isEn ? 'General Cashier' : 'كاشير عام')
+            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit }] as const));
+          if (cashierMap.size === 0) { toast.error(t('reports.noDataToExport')); return; }
           await exportToExcel({
             title: 'تقرير أداء موظفي الكاشير',
             sheetName: 'أداء الكاشير',
@@ -3283,6 +3272,7 @@ function ReportsContent() {
             <CashierPerformanceReport
               dateRange={dateRange}
               invoices={cloudInvoices}
+              invoiceSales={reportData.invoiceSales}
               isLoading={isLoading}
               hideInternalExport={true}
               displayMode={reportDisplayMode}
@@ -3506,7 +3496,7 @@ function ReportsContent() {
         )}
         {activeReport === 'tax-summary' && (
           <Suspense fallback={<div className="p-8 text-center text-muted-foreground"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div>}>
-            <TaxSummaryReport invoices={cloudInvoices} dateRange={dateRange} />
+            <TaxSummaryReport engineInput={reportData.engineBase} dateRange={dateRange} />
           </Suspense>
         )}
         {activeReport === 'receivables-aging' && (

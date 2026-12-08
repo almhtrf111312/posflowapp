@@ -141,6 +141,9 @@ async function real() {
     const q1 = fxOps();
     ok('C2 ...one shift_fx with its operation id and drawer, no RPC sent',
       q1.length === 1 && q1[0].data._operation_id === 'fx-op-000002' && q1[0].data._shift_id === sh.id && st.__rpc.length === 0);
+    const at = Date.parse(String(q1[0]?.data._occurred_at));
+    ok('C2 ...carrying the time the exchange happened (_occurred_at, now), so the server dates it then, not at sync',
+      Number.isFinite(at) && Math.abs(Date.now() - at) < 60_000, String(q1[0]?.data._occurred_at));
     eq('C2 pressing again with the same id does not queue it twice', (await fx('USD', 20, 20, 'TRY', 680, 20, 'fx-op-000002'), fxOps().length), 1);
     // The dialog mirrors the exchange in the local shift (fx_out USD 20, fx_in TRY 680).
     cs.addWithdrawalFromShift(20, 'USD', 20);
@@ -158,6 +161,8 @@ async function real() {
     ok('C3 the server refusal is shown, not queued', !!e2 && e2.includes('(D-44)') && fxOps().length === 2, e2 || '');
     st.__rpcError = undefined;
     eq('C3 online success', await fx('USD', 1, 1, 'TRY', 34, 1, 'fx-op-000005'), 'done');
+    const onlineCall = st.__rpc.filter((c: { fn: string; args: Record<string, unknown> }) => c.args?._operation_id === 'fx-op-000005').pop();
+    ok('C3 ...an online exchange sends no time (the server time is the exchange time)', !!onlineCall && !('_occurred_at' in onlineCall.args), JSON.stringify(onlineCall));
 
     // ---- C4. replay ----
     st.__rpc.length = 0;
@@ -167,6 +172,7 @@ async function real() {
     ok('C4 ...through record_shift_fx_atomic with the original arguments (no queue key)',
       call?.fn === 'record_shift_fx_atomic' && call.args._operation_id === 'fx-op-000002' && call.args._from_ccy === 'USD'
       && call.args._to_amount === 680 && call.args._shift_id === sh.id && !('uniqueKey' in call.args), JSON.stringify(call));
+    ok('C4 ...and with the time it happened, not the sync time', call?.args?._occurred_at === op.data._occurred_at && !!op.data._occurred_at, JSON.stringify(call?.args));
     st.__rpcError = 'لا توجد وردية مفتوحة';
     const e3 = await rejects(sop.processGenericQueuedOperation(op));
     ok('C4 a drawer closed before the exchange synced is parked with (F-20)', !!e3 && e3.includes('(F-20)'), e3 || '');

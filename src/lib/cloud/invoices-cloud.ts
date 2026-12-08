@@ -411,8 +411,12 @@ const getNextInvoiceNumber = async (): Promise<string> => {
 };
 
 let bgFetchingInvoices = false;
-const refreshInvoicesInBackground = async (userId: string) => {
-  if (bgFetchingInvoices || (typeof navigator !== 'undefined' && isLocalDataMode())) return;
+// Q-3: a request that arrives while a fetch is running is not dropped — that fetch may have started before the new
+// invoice was saved on the server, so exactly one more fetch runs after it.
+let bgRefreshAgain = false;
+const refreshInvoicesInBackground = async (userId: string): Promise<void> => {
+  if (typeof navigator !== 'undefined' && isLocalDataMode()) return;
+  if (bgFetchingInvoices) { bgRefreshAgain = true; return; }
   bgFetchingInvoices = true;
   try {
     const oldCache = invoicesCache || loadInvoicesFromLocalCache() || [];
@@ -429,7 +433,17 @@ const refreshInvoicesInBackground = async (userId: string) => {
     console.warn('[InvoicesCloud] Background refresh failed:', err);
   } finally {
     bgFetchingInvoices = false;
+    if (bgRefreshAgain) { bgRefreshAgain = false; void refreshInvoicesInBackground(userId); }
   }
+};
+
+/**
+ * Q-3: the server says an invoice row changed (realtime, e.g. a cashier's sale on another device). The cached list is
+ * kept on screen, but its age is reset so the next loadInvoicesCloud fetches from the server at once instead of
+ * waiting out the 30-second cache window (before this, a change inside that window was not shown until a later event).
+ */
+export const markInvoicesCacheStale = () => {
+  cacheTimestamp = 0;
 };
 
 // Load invoices — Cache-First / Zero-Wait pattern (0ms local return + silent SWR background sync)

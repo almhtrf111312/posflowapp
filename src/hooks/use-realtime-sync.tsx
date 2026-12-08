@@ -7,14 +7,17 @@ import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isGuestDemoMode } from '@/lib/demo-data';
 import { pullStoreSettingsWithGuard } from '@/lib/store-settings-sync';
 import { isLocalOnlyMode } from '@/lib/subscription-lock';
+import { markInvoicesCacheStale } from '@/lib/cloud/invoices-cloud';
 
 const SETTINGS_STORAGE_KEY = 'posflow_settings_v1';
 
-// Unified tables list for easier management and consistent owner-scoping
-const SYNC_TABLES = [
+// Unified tables list for easier management and consistent owner-scoping.
+// onChange runs as soon as the server reports a change, before the (debounced) event: Q-3 — a cashier's invoice must
+// make the owner's next invoices load go to the server instead of serving a cache refreshed under 30 seconds ago.
+export const SYNC_TABLES: { name: string; event: string; onChange?: () => void }[] = [
   { name: 'products', event: EVENTS.PRODUCTS_UPDATED },
   { name: 'categories', event: EVENTS.CATEGORIES_UPDATED },
-  { name: 'invoices', event: EVENTS.INVOICES_UPDATED },
+  { name: 'invoices', event: EVENTS.INVOICES_UPDATED, onChange: markInvoicesCacheStale },
   { name: 'debts', event: EVENTS.DEBTS_UPDATED },
   { name: 'customers', event: EVENTS.CUSTOMERS_UPDATED },
   { name: 'partners', event: EVENTS.PARTNERS_UPDATED },
@@ -101,6 +104,7 @@ export function useRealtimeSync() {
           filter: `user_id=eq.${ownerId}`
         }, (payload) => {
           console.log(`[Realtime] ${table.name} changed (${payload.eventType})`);
+          table.onChange?.();
           // ✅ تحديث الجدول الذي تغير فقط بهدوء مع تخميد التكرار السريع
           emitDebouncedEvent(table.name, table.event);
         });

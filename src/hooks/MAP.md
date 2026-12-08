@@ -36,7 +36,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `use-notifications.tsx` | In-app notifications provider (context, hook and types in notifications-context). | NotificationsProvider | auth-context, notifications-context, lib/cloud/debts-cloud, lib/cloud/products-cloud, lib/toast-config | tbl: user_notifications |
 | `use-product-limits.ts` | Product count limits for the current plan. | useProductLimits · 1 types | auth-context, license-context, lib/cloud/products-cloud | tbl: products |
 | `use-push-registration.ts` | Push token registration. | usePushRegistration | auth-context | rpc: register_push_token |
-| `use-realtime-sync.tsx` | Supabase realtime subscriptions that refresh local data. | useRealtimeSync | auth-context, lib/demo-data, lib/events, lib/store-settings-sync, lib/subscription-lock, lib/supabase-store | — |
+| `use-realtime-sync.tsx` | Supabase realtime subscriptions that refresh local data; SYNC_TABLES (an invoices change marks the invoices cache stale, Q-3). | SYNC_TABLES, useRealtimeSync | auth-context, lib/cloud/invoices-cloud, lib/demo-data, lib/events, lib/store-settings-sync, lib/subscription-lock, lib/supabase-store | — |
 | `use-scroll-visibility.ts` | Scroll-direction visibility for floating controls; sidebar open state. | useScrollDirectionVisibility, useSidebarOpenState | contexts/page-activity-context | — |
 | `use-settings.tsx` | Fast local settings hook. | useFastSettings, default · 1 types | use-network-status, lib/events, lib/store-settings-sync | — |
 | `use-smart-toast.ts` | Dynamic-Island in-app toast: show/hide API and listener. | isSmartToastActive, showSmartToast, hideSmartToastById, hideSmartToast, useSmartToastListener · 1 types | lib/notification-events-config | — |

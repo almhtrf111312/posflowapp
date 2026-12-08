@@ -581,7 +581,10 @@ export async function recordShiftFxCloud(p: {
     const { activeShiftCurrencyRefusal } = await import('../cashbox-store');
     const refusal = activeShiftCurrencyRefusal(p.shiftId, p.fromCode, p.fromAmount);
     if (refusal) throw new Error(refusal);
-    addToQueueIfNotExists('shift_fx', { ...args }, `shift_fx:${args._operation_id}`, 10);
+    // The time the exchange HAPPENED (owner 2026-12-08, migration 20261208030000): the server dates the replayed rows with it
+    // (was: the sync time, so an exchange made before midnight and synced after it landed on the next day). Online calls send
+    // none: the server time is the exchange time.
+    addToQueueIfNotExists('shift_fx', { ...args, _occurred_at: new Date().toISOString() }, `shift_fx:${args._operation_id}`, 10);
     return 'queued';
   };
   if (isLocalDataMode()) return enqueue();

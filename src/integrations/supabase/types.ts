@@ -4375,6 +4375,7 @@ export type Database = {
           _from_amount: number
           _from_ccy: string
           _from_usd: number
+          _occurred_at?: string
           _operation_id: string
           _shift_id: string
           _to_amount: number

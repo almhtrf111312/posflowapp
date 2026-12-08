@@ -2280,6 +2280,36 @@ export async function runQaFixes(k, newWorldFn) {
     check('FXCACHE cache = opening + movements (R-07 drift 0)', await cache(), await recomputed(), 1e-9);
   }
 
+  // FXTIME (owner 2026-12-08, migration 20261208030000): an exchange queued offline keeps the time it HAPPENED (_occurred_at):
+  // never later than now, never before the shift opened, a closed period takes the posting time; NULL = now (older queues).
+  // Was: always the insert time, so an exchange made before midnight and synced after it moved to the next day.
+  {
+    const w = await newWorldFn();
+    const days = (n) => `now() - interval '${n} days'`;
+    // A closed period 10..6 days ago (closed before the shift opens), then a shift opened 20 days ago.
+    await w.one(`select public.close_accounting_period_atomic((current_date - 10)::date, (current_date - 6)::date, 'UTC') r`);
+    const sh = await w.newShift(100);
+    await w.q(`update public.cash_shifts set opened_at = ${days(20)} where id=$1`, [sh]);
+    const fxAt = (op, at) => w.one(`select public.record_shift_fx_atomic($1::uuid,'USD',10,10,'TRY',340,10,$2,${at}) r`, [sh, op]);
+    const ageDays = async (op) => Number((await w.one(`select extract(epoch from (now() - min(created_at)))/86400 d from public.shift_transactions where shift_id=$1 and reference_id=$2`, [sh, op])).d);
+    const rows = async (op) => (await w.one(`select count(*)::int n, count(distinct created_at)::int t from public.shift_transactions where shift_id=$1 and reference_id=$2`, [sh, op]));
+    const o1 = w.op('fxt1'); await fxAt(o1, `(${days(1)})::timestamptz`);
+    check('FXTIME made yesterday, synced now: dated yesterday (age 1 day)', await ageDays(o1), 1, 0.001);
+    check('FXTIME both rows (out/in) carry the same time', JSON.stringify(await rows(o1)), '{"n":2,"t":1}');
+    const o2 = w.op('fxt2'); await fxAt(o2, `(now() + interval '2 days')::timestamptz`);
+    check('FXTIME a future time is capped at now', await ageDays(o2), 0, 0.001);
+    const o3 = w.op('fxt3'); await fxAt(o3, 'null');
+    check('FXTIME no time (online, older queues) = now, as before', await ageDays(o3), 0, 0.001);
+    const o4 = w.op('fxt4'); await fxAt(o4, `(${days(30)})::timestamptz`);
+    check('FXTIME before the shift opened: the shift opening time (20 days)', await ageDays(o4), 20, 0.001);
+    const o5 = w.op('fxt5'); await fxAt(o5, `(${days(8)})::timestamptz`);
+    check('FXTIME inside a closed period: the posting time', await ageDays(o5), 0, 0.001);
+    const o6 = w.op('fxt6');
+    await w.one(`select public.record_shift_fx_atomic($1::uuid,'USD',10,10,'TRY',340,10,$2) r`, [sh, o6]);
+    check('FXTIME the 8-argument call of older app versions still works (now)', await ageDays(o6), 0, 0.001);
+    check('FXTIME the cache is unchanged by same-value exchanges (100)', await w.expected(sh), 100, 1e-9);
+  }
+
   // D44 (migration 20261207120000, owner decision 2026-12-07 «رفض + صرف عملة»): a cash-out never takes a currency below zero
   // in an open drawer; a currency exchange (fx_out + fx_in, one operation) gives the drawer the currency first.
   {

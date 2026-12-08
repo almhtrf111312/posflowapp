@@ -122,4 +122,21 @@ ok('Account change during refresh: only the active refresh is published and save
   && heardAfterSwitch[0].coreStatus === 'fresh' && JSON.parse(g.localStorage.getItem('posflow_profit_ledger_v1')).userId === 'next-user');
 stop();
 
+// D-50 (owner 2026-12-08): the Dashboard toast stays silent during a normal offline period; a failure while online is
+// announced once per state; back to fresh clears it so the next failure is announced again.
+{
+  const decide = (mod as any).ledgerToastDecision;
+  const has = typeof decide === 'function';
+  const seq = (steps: Array<[string | undefined, boolean]>) => {
+    let last: string | null = null; const shown: Array<string | null> = [];
+    for (const [st, off] of steps) { const d = decide(st, off, last); last = d.last; shown.push(d.show); }
+    return JSON.stringify(shown);
+  };
+  ok('T1 offline with a saved copy: no toast', has && seq([['cached', true]]) === '[null]');
+  ok('T2 offline first open (no copy): no toast', has && seq([['unavailable', true]]) === '[null]');
+  ok('T3 online fetch failure: one toast per state (cached, cached again silent)', has && seq([['cached', false], ['cached', false]]) === '["cached",null]');
+  ok('T4 offline then online failure: the online failure is announced', has && seq([['cached', true], ['cached', false]]) === '[null,"cached"]');
+  ok('T5 fresh clears: the next online failure is announced again', has && seq([['unavailable', false], ['fresh', false], ['unavailable', false]]) === '["unavailable",null,"unavailable"]');
+}
+
 g.__ledgerResult = { pass, fail };

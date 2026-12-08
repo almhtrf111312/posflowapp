@@ -38,7 +38,8 @@ import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
 import { ledgerTotal, netWithAdjustments } from '@/lib/report-metrics';
-import { loadProfitLedgerCloud, onProfitLedgerChange, partialRefundsForEngine, withProfitSnapshots, type LedgerCoreStatus } from '@/lib/cloud/profit-ledger-cloud';
+import { ledgerToastDecision, loadProfitLedgerCloud, onProfitLedgerChange, partialRefundsForEngine, withProfitSnapshots, type LedgerCoreStatus } from '@/lib/cloud/profit-ledger-cloud';
+import { isAppOffline } from '@/hooks/use-network-status';
 import { showSmartToast } from '@/hooks/use-smart-toast';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
@@ -70,9 +71,11 @@ const getCapitalSettings = () => {
 // (a dated saved copy, or none at all) the owner is told once per state instead of seeing a silent, possibly incomplete figure.
 let lastLedgerWarning: LedgerCoreStatus | null = null;
 function warnIfLedgerIncomplete(status: LedgerCoreStatus | undefined): void {
-  if (!status || status === 'fresh') { lastLedgerWarning = null; return; }
-  if (lastLedgerWarning === status) return;
-  lastLedgerWarning = status;
+  // D-50: silent during a normal offline period (owner 2026-12-08); a failed fetch while online is announced once per state.
+  const decision = ledgerToastDecision(status, isAppOffline(), lastLedgerWarning);
+  lastLedgerWarning = decision.last;
+  if (!decision.show) return;
+  status = decision.show;
   showSmartToast({
     type: 'warning',
     title: status === 'unavailable' ? 'أرقام الربح غير مكتملة' : 'تُعرض نسخة محفوظة من التحصيلات',

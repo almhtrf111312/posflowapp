@@ -109,6 +109,19 @@ export function markFetchFailure(saved: ProfitLedger): ProfitLedger {
   return saved.fetchedAt > 0 ? { ...saved, coreStatus: 'cached' } : { ...EMPTY_LEDGER, coreStatus: 'unavailable' };
 }
 
+/**
+ * Whether the Dashboard announces the ledger state (one in-app toast per state). Owner decision 2026-12-08 (D-50): no toast
+ * during a normal offline period (offline-first: the saved copy is expected; Reports still shows its dated notice); a fetch
+ * that FAILED while online is announced, once per state. `last` = the state already announced; 'fresh' clears it.
+ */
+export function ledgerToastDecision(
+  status: LedgerCoreStatus | undefined, offline: boolean, last: LedgerCoreStatus | null,
+): { show: LedgerCoreStatus | null; last: LedgerCoreStatus | null } {
+  if (!status || status === 'fresh') return { show: null, last: null };
+  if (offline || last === status) return { show: null, last };
+  return { show: status, last: status };
+}
+
 interface CachedLedger extends ProfitLedger { userId: string }
 
 export function loadProfitLedgerLocally(): ProfitLedger {

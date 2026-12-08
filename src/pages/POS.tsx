@@ -20,6 +20,7 @@ import { LoanQuickDialog } from '@/components/pos/LoanQuickDialog';
 
 import { Sidebar } from '@/components/layout/Sidebar';
 import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED, OPEN_BOTTOM_NAV_OPTIONS_EVENT } from '@/components/layout/BottomNav';
+import { useQuickNavMode } from '@/lib/quick-nav-mode';
 
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 
@@ -317,7 +318,8 @@ let memoryPosCategoriesCache: string[] = [];
 export default function POS() {
 
   const isMobile = useIsMobile();
-  const usesBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED;
+  const quickNavMode = useQuickNavMode();
+  const usesBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED && quickNavMode === 'bottom';
 
   const isTablet = useIsTablet();
 

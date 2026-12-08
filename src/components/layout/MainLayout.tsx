@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { useUserRole } from '@/hooks/user-role-context';
 import { registerBackHandler } from '@/lib/back-button';
 import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED } from './BottomNav';
+import { useQuickNavMode } from '@/lib/quick-nav-mode';
 
 interface MainLayoutProps {
   children?: ReactNode;
@@ -19,7 +20,8 @@ export function MainLayout({ children }: MainLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isMobile = useIsMobile();
   // Phones use the bottom bar instead of the side menu (switch: MOBILE_BOTTOM_NAV_ENABLED in BottomNav.tsx).
-  const useBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED;
+  const quickNavMode = useQuickNavMode();
+  const useBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED && quickNavMode === 'bottom';
   const { isOwner } = useUserRole();
 
   // Owner alert (once per app session): shifts closed with a difference that waits for the owner's decision.

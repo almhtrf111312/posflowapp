@@ -202,6 +202,7 @@
   "src/hooks/use-users-management.tsx": "Store users management (list/create/update).",
   "src/hooks/use-warehouse.tsx": "Default-warehouse provider and hook (active; POS depends on it).",
   "src/integrations/supabase/": "Supabase client and generated types.ts (stale vs live DB).",
+  "src/lib/quick-nav-mode.ts": "Phone menu style setting (bottom bar or side menu), stored per device, with a React hook.",
   "src/lib/account-encryption-key.ts": "Per-account AES-GCM-256 key lifecycle: generate, load, encrypt/decrypt.",
   "src/lib/activity-log.ts": "Local activity/audit log of user actions with field-level diffs.",
   "src/lib/app-font-config.ts": "App font choice: ids, storage keys, apply to DOM.",

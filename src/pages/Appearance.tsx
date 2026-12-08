@@ -1,6 +1,7 @@
 import { capsuleOuter, capsuleOuterScroll, capsuleItem, capsuleActive, capsuleIdle } from '@/components/ui/SegmentedCapsule';
 import { useState, useEffect, useRef } from 'react';
-import { Palette, Type, Maximize2 } from 'lucide-react';
+import { Palette, Type, Maximize2, PanelBottom, PanelLeft, Check } from 'lucide-react';
+import { useQuickNavMode, setQuickNavMode, QuickNavMode } from '@/lib/quick-nav-mode';
 import { ThemeSection, PendingTheme } from '@/components/settings/ThemeSection';
 import { UIScaleSelector } from '@/components/settings/UIScaleSelector';
 import { FontSelector } from '@/components/settings/FontSelector';
@@ -17,7 +18,7 @@ import { applyUIScaleToDOM, UIScaleId } from '@/lib/ui-scale-config';
 import { saveUnifiedStoreSettings } from '@/lib/store-settings-sync';
 import { usePageActivity } from '@/contexts/page-activity-context';
 
-export type AppearanceTab = 'theme' | 'fonts' | 'scale';
+export type AppearanceTab = 'theme' | 'fonts' | 'scale' | 'nav';
 
 export default function Appearance() {
   const { t, isRTL } = useLanguage();
@@ -26,6 +27,7 @@ export default function Appearance() {
   const { mode, color, blurEnabled, transparencyLevel, themeStyle, setFullTheme, previewTheme, revertTheme } = useTheme();
   const { currentFont, setFont } = useAppFont();
   const { currentScale, setScale } = useUIScale();
+  const quickNavMode = useQuickNavMode();
 
   // Baseline stored settings captured upon entering Appearance
   const savedThemeRef = useRef({ mode, color, blur: blurEnabled, transparency: transparencyLevel, style: themeStyle });
@@ -162,6 +164,7 @@ export default function Appearance() {
     { id: 'theme' as AppearanceTab, label: isRTL ? 'المظهر العام' : 'Appearance & Theme', icon: Palette },
     { id: 'fonts' as AppearanceTab, label: t('appearance.fonts'), icon: Type },
     { id: 'scale' as AppearanceTab, label: t('appearance.uiScale'), icon: Maximize2 },
+    { id: 'nav' as AppearanceTab, label: t('appearance.quickNav'), icon: PanelBottom },
   ];
 
   return (
@@ -230,6 +233,38 @@ export default function Appearance() {
             draftScale={draftScale}
             onDraftChange={handleDraftScaleChange}
           />
+        </div>
+
+        <div className={activeTab === 'nav' ? 'block space-y-3' : 'hidden'}>
+          <p className="text-sm text-muted-foreground">{t('appearance.quickNavDesc')}</p>
+          {([
+            { id: 'bottom', title: t('appearance.quickNavBottom'), desc: t('appearance.quickNavBottomDesc'), icon: PanelBottom },
+            { id: 'side', title: t('appearance.quickNavSide'), desc: t('appearance.quickNavSideDesc'), icon: PanelLeft },
+          ] as { id: QuickNavMode; title: string; desc: string; icon: typeof PanelBottom }[]).map((opt) => {
+            const selected = quickNavMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`quick-nav-${opt.id}`}
+                aria-pressed={selected}
+                onClick={() => setQuickNavMode(opt.id)}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-2xl border p-3 text-start transition-colors',
+                  selected ? 'border-primary bg-primary/10' : 'border-border/60 hover:bg-muted/50'
+                )}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-muted text-primary">
+                  <opt.icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{opt.title}</span>
+                  <span className="block text-xs text-muted-foreground">{opt.desc}</span>
+                </span>
+                {selected && <Check className="h-5 w-5 shrink-0 text-primary" />}
+              </button>
+            );
+          })}
         </div>
       </div>
 

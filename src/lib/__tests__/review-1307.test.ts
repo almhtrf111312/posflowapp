@@ -45,24 +45,25 @@ const base: Omit<ProfitEngineInput, 'range'> = {
 const run = (from: string, to: string, extra: Partial<ProfitEngineInput> = {}) => computeProfitSummary({ ...base, ...extra, range: { from, to } });
 
 // ---------- A. export rows ----------
+// Since D-50 the export rows are built from the engine's per-movement entries (invoiceMovements); expected values unchanged.
 const rowsOf = fn('periodInvoiceRows');
 const sum = (rows: any[], k: string) => rows.reduce((s, r) => s + Number(r[k] || 0), 0);
 for (const [from, to] of [['2026-12-07', '2026-12-07'], ['2026-12-08', '2026-12-08'], ['2026-12-07', '2026-12-08']]) {
   const s = run(from, to);
-  const rows = typeof rowsOf === 'function' ? rowsOf(s.invoiceSales, invoices) : [];
+  const rows = typeof rowsOf === 'function' ? rowsOf(s.invoiceMovements, invoices) : [];
   ok(`A1 ${from}..${to}: export total = sales card (${s.salesWithTax}), profit = realized card (${s.realizedProfit}), invoices = orders (${s.orders})`,
     rows.length > 0 && near(sum(rows, 'total'), s.salesWithTax) && near(sum(rows, 'profit'), s.realizedProfit) && sum(rows, 'orders') === s.orders,
     `rows=${JSON.stringify(rows.map((r: any) => [r.id, r.total, r.profit, r.orders]))}`);
 }
 {
-  const rows = typeof rowsOf === 'function' ? rowsOf(run('2026-12-08', '2026-12-08').invoiceSales, invoices) : [];
+  const rows = typeof rowsOf === 'function' ? rowsOf(run('2026-12-08', '2026-12-08').invoiceMovements, invoices) : [];
   const s1 = rows.find((r: any) => r.id === '20261207-00001');
   const d1 = rows.find((r: any) => r.id === '20261207-00003');
   const f1 = rows.find((r: any) => r.id === '20261207-00004');
   ok('A2 refund day: the partial refund is a refund row (-50 / -20, no discount, 0 invoices)', !!s1 && s1.movement === 'refund' && near(s1.total, -50) && near(s1.profit, -20) && s1.discount === 0 && s1.orders === 0, JSON.stringify(s1));
   ok('A3 refund day: the full refund of a past sale is a refund row (-20 / -4)', !!f1 && f1.movement === 'refund' && near(f1.total, -20) && near(f1.profit, -4), JSON.stringify(f1));
   ok('A4 collection day: the credit collection is a collection row (0 sales, profit 15)', !!d1 && d1.movement === 'collection' && near(d1.total, 0) && near(d1.profit, 15), JSON.stringify(d1));
-  const all = typeof rowsOf === 'function' ? rowsOf(run('2026-12-07', '2026-12-07').invoiceSales, invoices) : [];
+  const all = typeof rowsOf === 'function' ? rowsOf(run('2026-12-07', '2026-12-07').invoiceMovements, invoices) : [];
   const s1Sale = all.find((r: any) => r.id === '20261207-00001');
   const m1 = all.find((r: any) => r.id === '20261207-00005');
   ok('A5 sale day: S1 as sold (100 / 40 / discount 5 / 1 invoice / full number kept)', !!s1Sale && s1Sale.movement === 'sale' && near(s1Sale.total, 100) && near(s1Sale.profit, 40) && s1Sale.discount === 5 && s1Sale.orders === 1 && s1Sale.id === '20261207-00001', JSON.stringify(s1Sale));

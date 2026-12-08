@@ -68,10 +68,10 @@ import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/clou
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
 import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf, type ProfitEngineInput } from '@/lib/profit-engine';
-import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows, periodInvoiceRows, dailyClosingResult, previousPeriodRange, salesGrowthPercent, matchesDebtStatusFilter, type PeriodInvoiceRow } from '@/lib/report-metrics';
+import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows, dailyClosingResult, previousPeriodRange, salesGrowthPercent, matchesDebtStatusFilter, periodHasMoney, salesExportRows } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
-import { loadProfitLedgerCloud, loadProfitLedgerLocally, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
+import { loadProfitLedgerCloud, loadProfitLedgerLocally, onProfitLedgerChange, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -313,6 +313,9 @@ function ReportsContent() {
       setIsLoading(false);
     }
   }, [t, isRTL, activeReport]);
+
+  // A background ledger fetch (fresh, or failed → the saved copy marked) reaches the open page (audit 2026-12-08)
+  useEffect(() => onProfitLedgerChange(setProfitLedger), []);
 
   // 🚀 المرحلة 9.1: التحميل المجزأ الهادئ حسب التبويب النشط (Lazy Tab Fetching)
   useEffect(() => {
@@ -623,6 +626,8 @@ function ReportsContent() {
       },
       dailySales, allDailySales, topProducts, allProducts, topCustomers, allCustomers, engineBase,
       invoiceSales: profitSummary.invoiceSales,
+      // One row per movement on its own day (sale / refund / collection) for the export and the detailed list (audit 2026-12-08)
+      invoiceMovements: profitSummary.invoiceMovements,
       // A refund-only or write-off-only day is data too (its day row and the net chart must show, audit 1.5.303 #2/#4)
       hasData: filteredInvoices.length > 0 || allDailySales.length > 0,
     };
@@ -821,18 +826,13 @@ function ReportsContent() {
     return { name: 'PosFlow' };
   };
 
-  // Sales/profit export rows (review of 1.5.307, Gemini A): the engine's per-invoice figures of the range with the report's
-  // filters, so the export adds up to the cards (a sale on its day, a refund or a collection on its own day). Was: invoices
-  // CREATED in the range with their current total and profit to date, refunded ones dropped.
-  const getExportInvoiceRows = useCallback(() => {
-    const paymentLabel: Record<PeriodInvoiceRow['paymentKind'], string> = { cash: 'نقدي', digital: 'رقمي', debt: 'آجل' };
-    const movementLabel: Record<PeriodInvoiceRow['movement'], string> = { sale: 'بيع', maintenance: 'صيانة', refund: 'مرتجع', collection: 'تحصيل دين' };
-    return periodInvoiceRows(reportData.invoiceSales, cloudInvoices).map(r => ({
-      id: r.id, customerName: r.customerName || 'عميل نقدي', total: r.total, discount: r.discount, profit: r.profit,
-      paymentType: r.paymentType || '', paymentLabel: paymentLabel[r.paymentKind], movement: movementLabel[r.movement],
-      type: r.type || 'sale', createdAt: r.createdAt, cashierName: r.cashierName || '-',
-    }));
-  }, [reportData.invoiceSales, cloudInvoices]);
+  // Sales/profit export rows: one row per movement from the engine (report-metrics.periodInvoiceRows) with the report's
+  // filters — the sale on its day, each refund and each collection on its own day — so the rows add up to the cards and keep
+  // their own dates (audit 2026-12-08; was one row per invoice with the period net and the invoice's creation date).
+  const getExportInvoiceRows = useCallback(
+    () => salesExportRows(reportData.invoiceMovements, cloudInvoices),
+    [reportData.invoiceMovements, cloudInvoices],
+  );
 
   const getFilteredProductsForReport = useCallback(() => {
     return cloudProducts.filter(p => {
@@ -892,6 +892,30 @@ function ReportsContent() {
     });
   }, [expenseReportData.expenses, filters]);
 
+  // FX difference (F-27 / D-06) and inventory adjustment (ACC-08) of the range: lines of the net result, shared by the cards
+  // and the export check (periodHasMoney)
+  const periodAdjustments = useMemo(() => ({
+    fxDifference: round8(
+      (profitLedger.fxDifferences || [])
+        .filter(f => isDateInRange(toLocalDateString(f.date), dateRange.from, dateRange.to))
+        .reduce((sum, f) => sum + f.amountUsd, 0)
+    ),
+    inventoryAdjustment: ledgerTotal(profitLedger.inventoryAdjustments, dateRange.from, dateRange.to, toLocalDateString),
+  }), [profitLedger.fxDifferences, profitLedger.inventoryAdjustments, dateRange.from, dateRange.to]);
+
+  // Sales/profit export: a period with money but no invoice row (only an expense, a write-off, FX or inventory) is exported
+  // with its summary (audit 2026-12-08; was refused as «no data»)
+  const salesExportHasData = useCallback((rows: number) => periodHasMoney({
+    rows,
+    sales: reportData.summary.totalSales,
+    realizedProfit: reportData.summary.totalProfit,
+    orders: reportData.summary.totalOrders,
+    expenses: expenseReportData.totalExpenses || 0,
+    badDebtLoss: reportData.summary.badDebtLoss || 0,
+    fxDifference: periodAdjustments.fxDifference,
+    inventoryAdjustment: periodAdjustments.inventoryAdjustment,
+  }), [reportData.summary, expenseReportData.totalExpenses, periodAdjustments]);
+
   // ========== DYNAMIC SUMMARY CARDS ==========
   const summaryCards = useMemo(() => {
     // فصل مجمل الربح (Gross Profit) عن صافي الربح (Net Profit) بعد خصم المصروفات التشغيلية
@@ -901,13 +925,8 @@ function ReportsContent() {
     const badDebtLoss = reportData.summary.badDebtLoss || 0;
     const pendingProfit = reportData.summary.pendingProfit || 0;
     // F-27 / D-06: FX difference of foreign-currency debt payments — its own line, added at the bottom of the net result
-    const fxDifference = round8(
-      (profitLedger.fxDifferences || [])
-        .filter(f => isDateInRange(toLocalDateString(f.date), dateRange.from, dateRange.to))
-        .reduce((sum, f) => sum + f.amountUsd, 0)
-    );
     // ACC-08: inventory valuation adjustment — its own line, added to the net exactly like the official period close
-    const inventoryAdjustment = ledgerTotal(profitLedger.inventoryAdjustments, dateRange.from, dateRange.to, toLocalDateString);
+    const { fxDifference, inventoryAdjustment } = periodAdjustments;
     const netProfit = round8(grossProfit - totalExpenses - badDebtLoss + fxDifference + inventoryAdjustment);
     const netProfitMargin = reportData.summary.totalSales > 0
       ? ((netProfit / reportData.summary.totalSales) * 100).toFixed(1)
@@ -1528,6 +1547,7 @@ function ReportsContent() {
     activeReport,
     reportData,
     profitLedger,
+    periodAdjustments,
     cloudExpenses,
     profitMargin,
     salesTrend,
@@ -1555,7 +1575,7 @@ function ReportsContent() {
         case 'sales':
         case 'profits': {
           const exportRows = getExportInvoiceRows();
-          if (exportRows.length === 0) { toast.error(t('reports.noDataToExport')); return; }
+          if (!salesExportHasData(exportRows.length)) { toast.error(t('reports.noDataToExport')); return; }
           await exportInvoicesToPDF(exportRows, storeInfo, { start: dateRange.from, end: dateRange.to }, currentSummary);
           break;
         }
@@ -1862,6 +1882,7 @@ function ReportsContent() {
     t,
     summaryCards,
     getExportInvoiceRows,
+    salesExportHasData,
     getFilteredProductsForReport,
     getFilteredCustomersForReport,
     getFilteredDebtsForReport,
@@ -1877,7 +1898,7 @@ function ReportsContent() {
         case 'sales':
         case 'profits': {
           const exportRows = getExportInvoiceRows();
-          if (exportRows.length === 0) { toast.error(t('reports.noDataToExport')); return; }
+          if (!salesExportHasData(exportRows.length)) { toast.error(t('reports.noDataToExport')); return; }
           await exportInvoicesToExcel(exportRows, { start: dateRange.from, end: dateRange.to }, currentSummary);
           break;
         }
@@ -2157,6 +2178,7 @@ function ReportsContent() {
     t,
     summaryCards,
     getExportInvoiceRows,
+    salesExportHasData,
     getFilteredProductsForReport,
     getFilteredCustomersForReport,
     getFilteredDebtsForReport,
@@ -2708,6 +2730,23 @@ function ReportsContent() {
               : 'تعذّر تحديث جزء من بيانات التقارير (المرتجعات / تسويات المخزون)؛ تُعرض آخر نسخة محفوظة.'}</span>
           </div>
         )}
+        {/* Audit 2026-12-08: the debts / collections / write-offs of the ledger could not be read — a dated saved copy, or none */}
+        {profitLedger.coreStatus === 'cached' && (
+          <div className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{isEn
+              ? `Debt collections and write-offs could not be refreshed; the copy saved on ${new Date(profitLedger.fetchedAt).toLocaleString()} is shown.`
+              : `تعذّر تحديث تحصيلات الديون والشطب؛ تُعرض النسخة المحفوظة بتاريخ ${new Date(profitLedger.fetchedAt).toLocaleString('ar')}.`}</span>
+          </div>
+        )}
+        {profitLedger.coreStatus === 'unavailable' && (
+          <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{isEn
+              ? 'Debt collections and write-offs could not be loaded and no saved copy exists: profit figures are INCOMPLETE until the connection returns.'
+              : 'تعذّر تحميل تحصيلات الديون والشطب ولا توجد نسخة محفوظة: أرقام الربح غير مكتملة حتى يعود الاتصال.'}</span>
+          </div>
+        )}
 
 
         {/* Sales Report (Summary vs Detailed vs Comprehensive) */}
@@ -2717,7 +2756,7 @@ function ReportsContent() {
               <SalesDetailedReport
                 invoices={cloudInvoices}
                 dateRange={dateRange}
-                invoiceSales={reportData.invoiceSales}
+                invoiceMovements={reportData.invoiceMovements}
                 hideExportToolbar={true}
                 hideHeaderCard={true}
               />
@@ -3103,7 +3142,7 @@ function ReportsContent() {
           <SalesDetailedReport
             invoices={cloudInvoices}
             dateRange={dateRange}
-            invoiceSales={reportData.invoiceSales}
+            invoiceMovements={reportData.invoiceMovements}
             hideExportToolbar={true}
             hideHeaderCard={true}
           />

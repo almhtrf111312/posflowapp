@@ -21,11 +21,11 @@ interface Props {
   invoices: Invoice[];
   dateRange: { from: string; to: string };
   /**
-   * The profit engine's per-invoice figures of the range with the report's filters (Reports reportData.invoiceSales).
-   * Review of 1.5.307: the list, its totals and its export come from these rows, so they add up to the report's cards
-   * (a sale on its day, a refund or a collection on its own day). Was: invoices created in the range, current totals.
+   * The profit engine's movements of the range with the report's filters (Reports reportData.invoiceMovements): one row per
+   * sale, refund and collection on its own day, so the list, its totals and its export add up to the report's cards and
+   * keep each movement's date (audit 2026-12-08). Was one row per invoice with the period net.
    */
-  invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>;
+  invoiceMovements: Parameters<typeof periodInvoiceRows>[0];
   hideExportToolbar?: boolean;
   hideHeaderCard?: boolean;
 }
@@ -38,7 +38,7 @@ const MOVEMENT_LABEL: Record<PeriodInvoiceRow['movement'], string> = { sale: 'ب
 export function SalesDetailedReport({ 
   invoices, 
   dateRange, 
-  invoiceSales,
+  invoiceMovements,
   hideExportToolbar = false,
   hideHeaderCard = false
 }: Props) {
@@ -47,8 +47,8 @@ export function SalesDetailedReport({
   const [scope, setScope] = useState<ScopeMode>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // The report's filters are already applied to invoiceSales (reportInvoiceSet -> engine invoiceFilter)
-  const baseFiltered: PeriodInvoiceRow[] = useMemo(() => periodInvoiceRows(invoiceSales, invoices), [invoiceSales, invoices]);
+  // The report's filters are already applied to invoiceMovements (reportInvoiceSet -> engine invoiceFilter)
+  const baseFiltered: PeriodInvoiceRow[] = useMemo(() => periodInvoiceRows(invoiceMovements, invoices), [invoiceMovements, invoices]);
 
   const customers: PickableEntity[] = useMemo(() => {
     const m = new Map<string, { name: string; total: number; count: number }>();
@@ -79,12 +79,18 @@ export function SalesDetailedReport({
   }, [baseFiltered]);
 
   const invoicePicks: PickableEntity[] = useMemo(() => {
-    return baseFiltered
-      .map(inv => ({
-        id: inv.id,
-        name: `فاتورة #${inv.id}`,
-        subtitle: `${inv.customerName || 'نقدي'} • ${formatReportAmount(inv.total)} • ${toLocalDateString(inv.createdAt)}`,
-      }));
+    // One pick per invoice (an invoice can have several movement rows): its net in the range, dated on the sale
+    const m = new Map<string, { customer?: string; total: number; date: string }>();
+    baseFiltered.forEach(inv => {
+      const cur = m.get(inv.id) || { customer: inv.customerName, total: 0, date: inv.invoiceDate };
+      cur.total = round8(cur.total + inv.total);
+      m.set(inv.id, cur);
+    });
+    return Array.from(m.entries()).map(([id, v]) => ({
+      id,
+      name: `فاتورة #${id}`,
+      subtitle: `${v.customer || 'نقدي'} • ${formatReportAmount(v.total)} • ${toLocalDateString(v.date)}`,
+    }));
   }, [baseFiltered]);
 
   // Apply scope filtering

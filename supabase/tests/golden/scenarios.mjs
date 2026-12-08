@@ -1425,10 +1425,10 @@ export async function runQaFixes(k, newWorldFn) {
     // R-07 drift −100 on a live general drawer). Replays and duplicate references above added nothing.
     const cache = async () => Number((await w.one(`select expected_balance e from public.cash_shifts where id=$1`, [sh])).e);
     check('MOVE/Q-11 the cache follows its movements: 20 + 7.12345679 + 5 − 3', await cache(), 29.12345679, 1e-9);
-    // The live type check allows digital_sale; the repo migration 20261120130000 is a stub (body applied live only), so the
-    // in-memory database gets the live constraint here (read from production 2026-12-08).
-    await w.q(`alter table public.shift_transactions drop constraint if exists shift_transactions_type_check`);
-    await w.q(`alter table public.shift_transactions add constraint shift_transactions_type_check check (type = any (array['sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover','debt_payment','expense','expense_refund','refund','writeoff','withdrawal','surplus','shortage','transfer_in','transfer_out','fx_in','fx_out','supplier_payment','supplier_refund','store_credit_refund','digital_sale']))`);
+    // Audit 2026-12-08 item 5: the database built from the migrations alone accepts digital_sale (migration 20261208020000;
+    // the repo migration 20261120130000 is a stub). The scenario no longer replaces the constraint itself.
+    const con = await w.one(`select pg_get_constraintdef(oid) d from pg_constraint where conname='shift_transactions_type_check'`);
+    truthy('MOVE/FRESH the type check built from the migrations allows digital_sale', con && String(con.d).includes('digital_sale'), con ? con.d : 'no constraint');
     check('MOVE/Q-11 a digital sale is recorded', (await mv('66666666-6666-4666-8666-00000000000a', 'digital_sale', 4, 'dg-1')).r.status, 'inserted');
     check('MOVE/Q-11 ...and does not move the drawer cache', await cache(), 29.12345679, 1e-9);
     await mv('66666666-6666-4666-8666-00000000000b', 'deposit_capital', 100, 'cap-1');
@@ -2251,6 +2251,33 @@ export async function runQaFixes(k, newWorldFn) {
     await w.q(`update public.partners set share_percentage=20 where id=$1`, [H]);
     await w.one(`select public.refund_invoice_partial_atomic($1,$2::jsonb,$3,$4::uuid,null,null,null,'drawer') r`, [s.invoice_number, JSON.stringify([{ product_id: P, quantity: 1 }]), w.op('q10br'), sh]);
     check('Q10b refund of half after the percentages changed: category partner 3, general partner 3.5', `${await bal(K)}/${await bal(H)}`, '3/3.5');
+  }
+
+  // FXCACHE (audit 2026-12-08 item 4, migration 20261208020000): a currency exchange moves the shift's cached expected_balance
+  // by its net USD (to_usd - from_usd) for the rows it inserts; a replay adds nothing. Was: never touched (open drawer 100,
+  // exchange out 10 / in 11 -> movements 101, cache 100).
+  {
+    const w = await newWorldFn();
+    const sh = await w.newShift(100);
+    const cache = async () => Number((await w.one(`select expected_balance e from public.cash_shifts where id=$1`, [sh])).e);
+    const fxu = (fromUsd, toUsd, op) => w.one(`select public.record_shift_fx_atomic($1::uuid,'USD',$2,$2,'TRY',$3,$4,$5) r`, [sh, fromUsd, toUsd * 34, toUsd, op]);
+    const recomputed = async () => Number((await w.one(`select s.opening_balance + coalesce(sum(case
+        when t.type in ('sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover','debt_payment','surplus','expense_refund','supplier_refund','fx_in','transfer_in') then t.amount
+        when t.type in ('expense','refund','withdrawal','supplier_payment','store_credit_refund','shortage','fx_out','transfer_out') then -t.amount else 0 end), 0) n
+      from public.cash_shifts s left join public.shift_transactions t on t.shift_id = s.id where s.id=$1 group by s.opening_balance`, [sh])).n);
+    const op1 = w.op('fxc1');
+    await fxu(10, 11, op1);
+    check('FXCACHE out 10 / in 11 USD: cache 100 -> 101 (net +1)', await cache(), 101, 1e-9);
+    await fxu(10, 11, op1);
+    check('FXCACHE replaying the same exchange adds nothing (101)', await cache(), 101, 1e-9);
+    await fxu(10, 9, w.op('fxc2'));
+    check('FXCACHE out 10 / in 9 USD: net -1 -> 100', await cache(), 100, 1e-9);
+    await fxu(5, 5, w.op('fxc3'));
+    check('FXCACHE out 5 / in 5: net 0 -> 100', await cache(), 100, 1e-9);
+    await w.one(`select public.record_shift_movement_atomic($1::uuid,$2::uuid,'deposit_capital',7,'fxc-dep','t','USD',7,1) r`, [crypto.randomUUID(), sh]);
+    await fxu(3, 3.25, w.op('fxc4'));
+    check('FXCACHE with a deposit in between: 100 + 7 + 0.25 = 107.25', await cache(), 107.25, 1e-9);
+    check('FXCACHE cache = opening + movements (R-07 drift 0)', await cache(), await recomputed(), 1e-9);
   }
 
   // D44 (migration 20261207120000, owner decision 2026-12-07 «رفض + صرف عملة»): a cash-out never takes a currency below zero

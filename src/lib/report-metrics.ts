@@ -543,23 +543,34 @@ export function matchesDebtStatusFilter(status: string | undefined, filter: stri
 /** What a row of the sales export / detailed sales list is in the range. */
 export type MovementKind = 'sale' | 'maintenance' | 'refund' | 'collection';
 export interface PeriodInvoiceRow {
-  id: string; createdAt: string; customerName?: string; cashierName?: string; paymentType?: string; paymentKind: PaymentKind;
+  /** Unique per row (an invoice can have a sale, refunds and collections in one range). */
+  key: string;
+  id: string;
+  /** The MOVEMENT's date: the sale's own time; a refund or a collection = its day (local noon, same day in any zone). */
+  createdAt: string;
+  /** The invoice's own creation time (the sale). */
+  invoiceDate: string;
+  customerName?: string; cashierName?: string; paymentType?: string; paymentKind: PaymentKind;
   type?: string; movement: MovementKind;
-  /** 1 on the sale day, 0 for a refund or a collection of an earlier sale. */
+  /** 1 for the sale, 0 for a refund or a collection. */
   orders: number;
   itemsCount: number;
-  /** Sales with tax in the range (negative for a refund), realized profit in the range, discount (sale day only). */
+  /** Sales with tax of the movement (negative for a refund), its realized profit, discount (sale row only). */
   total: number; profit: number; discount: number;
+  /** Collection row: the amount collected; 0 otherwise. */
+  collected: number;
 }
 
 /**
- * Rows of the sales/profit export and the detailed sales list (review of 1.5.307, Gemini A): one row per invoice from the
- * engine's per-invoice figures of the range, so the rows add up to the cards (sales, realized profit, invoices). A sale
- * refunded later stays on its sale day; a refund or a collection in the range is its own row. Was: invoices CREATED in the
- * range with their current total and profit to date, refunded ones dropped.
+ * Rows of the sales/profit export and the detailed sales list: ONE ROW PER MOVEMENT from the engine
+ * (`ProfitSummary.invoiceMovements`), each on its own day — the sale on its sale day, every refund (partial or full) and
+ * every dated collection on its day. The rows add up to the cards (sales, realized profit, invoices) and a refund or a
+ * collection of an earlier sale keeps its own date. Was (review of 1.5.307, audit 2026-12-08): one row per invoice with the
+ * period's net and the invoice's creation date (a sale + refund in the range = one «sale» row of the net; a refund-only
+ * range = a refund row dated on the sale day; two collections = one row).
  */
 export function periodInvoiceRows(
-  invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>,
+  movements: Array<{ id: string; kind: 'sale' | 'refund' | 'collection'; day: string; salesWithTax: number; orders: number; realizedProfit: number; collected?: number }>,
   invoices: Array<{
     id: string; createdAt: string; type?: string; paymentType?: string; paymentMethod?: string; customerName?: string;
     cashierName?: string; discount?: number; items?: unknown[];
@@ -567,21 +578,55 @@ export function periodInvoiceRows(
 ): PeriodInvoiceRow[] {
   const byId = new Map(invoices.map(inv => [inv.id, inv]));
   const rows: PeriodInvoiceRow[] = [];
-  for (const r of invoiceSales) {
-    const inv = byId.get(r.id);
-    if (!inv) continue;
-    const total = round8m(num(r.salesWithTax));
-    const movement: MovementKind = r.orders > 0
-      ? (inv.type === 'maintenance' ? 'maintenance' : 'sale')
-      : (Math.abs(total) > 1e-9 ? 'refund' : 'collection');
+  movements.forEach((m, i) => {
+    const inv = byId.get(m.id);
+    if (!inv) return;
+    const isSale = m.kind === 'sale';
+    const movement: MovementKind = isSale ? (inv.type === 'maintenance' ? 'maintenance' : 'sale') : m.kind;
     rows.push({
-      id: inv.id, createdAt: inv.createdAt, customerName: inv.customerName, cashierName: inv.cashierName,
+      key: `${m.id}:${m.kind}:${m.day}:${i}`,
+      id: inv.id,
+      createdAt: isSale ? inv.createdAt : `${m.day}T12:00:00`,
+      invoiceDate: inv.createdAt,
+      customerName: inv.customerName, cashierName: inv.cashierName,
       paymentType: inv.paymentType, paymentKind: invoicePaymentKind(inv), type: inv.type, movement,
-      orders: r.orders, itemsCount: Array.isArray(inv.items) ? inv.items.length : 0,
-      total, profit: round8m(num(r.realizedProfit)), discount: r.orders > 0 ? num(inv.discount) : 0,
+      orders: m.orders, itemsCount: isSale && Array.isArray(inv.items) ? inv.items.length : 0,
+      total: round8m(num(m.salesWithTax)), profit: round8m(num(m.realizedProfit)), discount: isSale ? num(inv.discount) : 0,
+      collected: round8m(num(m.collected)),
     });
-  }
+  });
   return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+/** Labels of the sales/profit export (PDF and Excel): payment kind and movement, as shown in the detailed list. */
+export const PAYMENT_KIND_LABEL: Record<PaymentKind, string> = { cash: 'نقدي', digital: 'رقمي', debt: 'آجل' };
+export const MOVEMENT_LABEL: Record<MovementKind, string> = { sale: 'بيع', maintenance: 'صيانة', refund: 'مرتجع', collection: 'تحصيل دين' };
+
+/** The rows handed to exportInvoicesToPDF / exportInvoicesToExcel: one per movement, dated on the movement (periodInvoiceRows). */
+export function salesExportRows(
+  movements: Parameters<typeof periodInvoiceRows>[0], invoices: Parameters<typeof periodInvoiceRows>[1],
+): Array<{ id: string; customerName: string; total: number; discount: number; profit: number; paymentType: string; paymentLabel: string;
+  movement: string; type: string; createdAt: string; cashierName: string }> {
+  return periodInvoiceRows(movements, invoices).map(r => ({
+    id: r.id, customerName: r.customerName || 'عميل نقدي', total: r.total, discount: r.discount, profit: r.profit,
+    paymentType: r.paymentType || '', paymentLabel: PAYMENT_KIND_LABEL[r.paymentKind], movement: MOVEMENT_LABEL[r.movement],
+    type: r.type || 'sale', createdAt: r.createdAt, cashierName: r.cashierName || '-',
+  }));
+}
+
+/**
+ * Does the sales/profit report of a period have anything to export (audit 2026-12-08)? Any money movement counts, not only
+ * invoice rows: a day with only an expense, only a bad-debt write-off, an FX difference or an inventory adjustment has a
+ * net result (e.g. −15) and is exported with 0 invoices. Only a period where every figure is 0 has nothing to export.
+ * Was: no invoice row → «no data to export», even with a non-zero net.
+ */
+export function periodHasMoney(p: {
+  rows: number; sales?: number; realizedProfit?: number; orders?: number; expenses?: number; badDebtLoss?: number;
+  fxDifference?: number; inventoryAdjustment?: number;
+}): boolean {
+  if (p.rows > 0) return true;
+  return [p.sales, p.realizedProfit, p.orders, p.expenses, p.badDebtLoss, p.fxDifference, p.inventoryAdjustment]
+    .some(v => Math.abs(num(v)) > 1e-9);
 }
 
 export interface ReportFilters { status: string; cashierId: string; paymentType: string; search?: string }

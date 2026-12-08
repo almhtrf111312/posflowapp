@@ -38,7 +38,8 @@ import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
 import { ledgerTotal, netWithAdjustments } from '@/lib/report-metrics';
-import { loadProfitLedgerCloud, partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
+import { loadProfitLedgerCloud, onProfitLedgerChange, partialRefundsForEngine, withProfitSnapshots, type LedgerCoreStatus } from '@/lib/cloud/profit-ledger-cloud';
+import { showSmartToast } from '@/hooks/use-smart-toast';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
 
@@ -65,10 +66,29 @@ const getCapitalSettings = () => {
   }
 };
 
+// Audit 2026-12-08: today's profit uses the debt collections and write-offs of the profit ledger. When they could not be read
+// (a dated saved copy, or none at all) the owner is told once per state instead of seeing a silent, possibly incomplete figure.
+let lastLedgerWarning: LedgerCoreStatus | null = null;
+function warnIfLedgerIncomplete(status: LedgerCoreStatus | undefined): void {
+  if (!status || status === 'fresh') { lastLedgerWarning = null; return; }
+  if (lastLedgerWarning === status) return;
+  lastLedgerWarning = status;
+  showSmartToast({
+    type: 'warning',
+    title: status === 'unavailable' ? 'أرقام الربح غير مكتملة' : 'تُعرض نسخة محفوظة من التحصيلات',
+    description: status === 'unavailable'
+      ? 'تعذّر تحميل تحصيلات الديون والشطب ولا توجد نسخة محفوظة؛ ربح اليوم قد يكون ناقصاً حتى يعود الاتصال.'
+      : 'تعذّر تحديث تحصيلات الديون والشطب؛ الأرقام من آخر نسخة محفوظة.',
+  });
+}
+
 export default function Dashboard({ embedded }: { embedded?: boolean }) {
   const [dashboardDesign, setDashboardDesign] = useState<'classic' | 'unified_pro'>(() => {
     return (localStorage.getItem('posflow_dashboard_design_v1') as 'classic' | 'unified_pro') || 'classic';
   });
+
+  // A background ledger fetch that failed after the saved copy was shown (audit 2026-12-08)
+  useEffect(() => onProfitLedgerChange(l => warnIfLedgerIncomplete(l.coreStatus)), []);
 
   useEffect(() => {
     const handler = () => {
@@ -152,6 +172,7 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
         loadPurchaseInvoicesCloud(),
         loadProfitLedgerCloud()
       ]);
+      warnIfLedgerIncomplete(profitLedger.coreStatus);
 
       const todayDate = new Date();
       const todayLocalYMD = toLocalDateString(todayDate);

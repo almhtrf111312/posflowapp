@@ -179,6 +179,25 @@ export interface ProfitSummary {
    * so lists grouped by cashier add up to the profit card.
    */
   invoiceSales: { id: string; sales: number; salesWithTax: number; orders: number; realizedProfit: number }[];
+  /**
+   * The same figures one row per MOVEMENT, on its own day (audit of 2026-12-08): the sale on its sale day, each refund
+   * (partial or full) and each dated collection on its day. Per invoice they add up to `invoiceSales`, so to the cards.
+   * The sales export and the detailed list use these rows (a refund of an earlier sale is its own dated row).
+   */
+  invoiceMovements: InvoiceMovement[];
+}
+
+export interface InvoiceMovement {
+  id: string;
+  kind: 'sale' | 'refund' | 'collection';
+  day: string;
+  sales: number;
+  salesWithTax: number;
+  /** 1 for the sale, 0 otherwise. */
+  orders: number;
+  realizedProfit: number;
+  /** Collection: the amount collected; 0 otherwise. */
+  collected: number;
 }
 
 export interface InvoiceProfitTimeline {
@@ -659,6 +678,7 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
 
   const knownInvoiceIds = new Set<string>();
   const invoiceSales: ProfitSummary['invoiceSales'] = [];
+  const invoiceMovements: InvoiceMovement[] = [];
   for (const rawInvoice of input.invoices) {
     const invoice = rawInvoice;
     knownInvoiceIds.add(invoice.id);
@@ -690,6 +710,8 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       row.salesWithTax += timeline.revenueWithTax;
       row.orders += 1;
       row.realizedProfit += timeline.saleDayProfit;
+      invoiceMovements.push({ id: invoice.id, kind: 'sale', day: timeline.saleDay, sales: round8(timeline.revenue),
+        salesWithTax: round8(timeline.revenueWithTax), orders: 1, realizedProfit: round8(timeline.saleDayProfit), collected: 0 });
     }
 
     // Partial refunds land on their own day: sales and profit go down there, not on the sale day.
@@ -706,6 +728,8 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       row.sales += r.revenue;
       row.salesWithTax += r.revenueWithTax;
       row.realizedProfit += r.profit;
+      invoiceMovements.push({ id: invoice.id, kind: 'refund', day: r.day, sales: round8(r.revenue), salesWithTax: round8(r.revenueWithTax),
+        orders: 0, realizedProfit: round8(r.profit), collected: 0 });
     }
 
     for (const c of timeline.collections) {
@@ -713,6 +737,10 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
       share.realizedProfit += c.profit;
       realizedFromCollections += c.profit;
       dayRow(c.day).realizedProfit += c.profit;
+      if (num(c.amount) !== 0 || c.profit !== 0) {
+        invoiceMovements.push({ id: invoice.id, kind: 'collection', day: c.day, sales: 0, salesWithTax: 0, orders: 0,
+          realizedProfit: round8(c.profit), collected: round8(num(c.amount)) });
+      }
     }
 
     if (share.orders > 0 || share.salesWithTax !== 0 || share.realizedProfit !== 0) {
@@ -786,5 +814,6 @@ export function computeProfitSummary(input: ProfitEngineInput): ProfitSummary {
     undatedCollections: round8(undatedCollections),
     days: sortedDays,
     invoiceSales,
+    invoiceMovements,
   };
 }

@@ -52,4 +52,55 @@ const other = await mod.loadProfitLedgerCloud();
 ok('L8 another user: a failed section is empty and stale, never the other user\'s refunds', (other.partialRefunds ?? []).length === 0
   && (other.staleSections ?? []).includes('partialRefunds'), JSON.stringify({ pr: other.partialRefunds, st: other.staleSections }));
 
+// ---- Audit 2026-12-08: a CORE section (debts / payments / write-offs) that cannot be read is said out loud ----
+// 5. first open of a user with no saved copy: each core table on its own
+for (const [i, table] of ['debt_payments', 'debts', 'debt_writeoffs'].entries()) {
+  g.__userId = `nocache${i}`;
+  g.__fail = [table];
+  const r = await mod.loadProfitLedgerCloud();
+  ok(`L9.${i + 1} first open, ${table} unreadable, no saved copy: marked unavailable (was: a silent empty ledger)`,
+    r?.coreStatus === 'unavailable' && r.payments.length === 0, JSON.stringify({ st: r?.coreStatus, p: r?.payments?.length, f: r?.fetchedAt }));
+}
+// 6. user u1 has a saved copy (L7): the memory copy is invalidated, the server fails -> the DISK copy with its real date
+g.__userId = 'u1';
+g.__fail = [];
+mod.invalidateProfitLedgerCache();
+const good = await mod.loadProfitLedgerCloud();
+const savedAt = good.fetchedAt;
+const savedPayments = good.payments.length;
+for (const table of ['debt_payments', 'debts', 'debt_writeoffs']) {
+  g.__fail = [table];
+  mod.invalidateProfitLedgerCache();
+  const r = await mod.loadProfitLedgerCloud();
+  ok(`L10 ${table} unreadable with a saved copy: marked cached, dated on the saved copy (${savedAt}), its payments kept`,
+    r?.coreStatus === 'cached' && r.fetchedAt === savedAt && r.payments.length === savedPayments,
+    JSON.stringify({ st: r?.coreStatus, f: r?.fetchedAt, p: r?.payments?.length }));
+}
+const disk = JSON.parse(g.localStorage.getItem('posflow_profit_ledger_v1') || '{}');
+ok('L11 the copy saved on the device is unchanged by the failures (not marked, same date)', disk.fetchedAt === savedAt
+  && disk.coreStatus !== 'cached' && disk.coreStatus !== 'unavailable', JSON.stringify({ f: disk.fetchedAt, st: disk.coreStatus }));
+// 7. the instant-open path: the saved copy is shown at once, the background fetch fails -> the open screen is told
+const realNow = Date.now;
+g.__fail = [];
+mod.invalidateProfitLedgerCache();
+await mod.loadProfitLedgerCloud();                       // fresh copy in memory
+Date.now = () => realNow() + 60_000;                     // older than the cache TTL
+g.__fail = ['debt_payments'];
+const heard: any[] = [];
+const sub = typeof mod.onProfitLedgerChange === 'function' ? mod.onProfitLedgerChange((l: any) => heard.push(l)) : null;
+const shown = await mod.loadProfitLedgerCloud();
+for (let i = 0; i < 50 && heard.length === 0; i++) await new Promise(r => setTimeout(r, 10));
+ok('L12 instant open: the saved copy is shown at once', (shown?.coreStatus ?? 'fresh') === 'fresh' && shown.payments.length > 0);
+ok('L13 ...and the failed background fetch reaches the open screen marked cached (was: never told)',
+  heard.length === 1 && heard[0].coreStatus === 'cached' && heard[0].payments.length > 0, JSON.stringify(heard.map(h => h.coreStatus)));
+// 8. recovery: the next fetch is fresh and the screen hears it
+g.__fail = [];
+heard.length = 0;
+mod.invalidateProfitLedgerCache();
+const back = await mod.loadProfitLedgerCloud();
+ok('L14 recovery: fresh again, and the listener hears the fresh ledger', back?.coreStatus === 'fresh' && heard.some(h => h.coreStatus === 'fresh'),
+  JSON.stringify({ st: back?.coreStatus, heard: heard.map(h => h.coreStatus) }));
+sub?.();
+Date.now = realNow;
+
 g.__ledgerResult = { pass, fail };

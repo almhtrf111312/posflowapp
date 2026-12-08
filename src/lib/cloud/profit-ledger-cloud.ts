@@ -55,7 +55,16 @@ export interface ProfitLedger {
    * same user (or nothing if none), never a silent empty list. The reports show a notice while this is not empty.
    */
   staleSections?: LedgerOptionalSection[];
+  /**
+   * The CORE sections (debts, debt payments, write-offs) of this ledger (audit 2026-12-08). 'fresh' (or absent) = read from
+   * the server; 'cached' = the server could not be read and this is the saved copy of `fetchedAt`; 'unavailable' = could not
+   * be read and there is no saved copy: collections and write-offs are missing, the profit figures are incomplete. The
+   * reports and the dashboard say so (was: a silent empty list on a first open, an old copy shown as current).
+   */
+  coreStatus?: LedgerCoreStatus;
 }
+
+export type LedgerCoreStatus = 'fresh' | 'cached' | 'unavailable';
 
 /** Sections read apart from the payments and write-offs: a failure in one never blocks the ledger. */
 export type LedgerOptionalSection = 'profitSnapshots' | 'inventoryAdjustments' | 'partialRefunds' | 'refundMovements';
@@ -73,12 +82,42 @@ const EMPTY_LEDGER: ProfitLedger = { payments: [], writeoffs: [], fxDifferences:
 let memoryLedger: ProfitLedger | null = null;
 let memoryUserId: string | null = null;
 let inflight: Promise<ProfitLedger> | null = null;
+const listeners = new Set<(ledger: ProfitLedger) => void>();
+
+/**
+ * Called with every ledger a background fetch produces: the fresh one, or the saved copy marked 'cached' / 'unavailable'
+ * when the fetch failed — so a screen that opened on the saved copy learns about it (audit 2026-12-08). Returns unsubscribe.
+ */
+export function onProfitLedgerChange(listener: (ledger: ProfitLedger) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function notifyLedger(ledger: ProfitLedger): void {
+  for (const l of [...listeners]) {
+    try { l(ledger); } catch (e) { console.warn('[ProfitLedger] listener failed:', e); }
+  }
+}
+
+/**
+ * The ledger to serve when the server fetch failed: the same user's copy SAVED ON THE DEVICE marked 'cached' (with its real
+ * `fetchedAt`; the memory copy may have been invalidated to 0), or an empty ledger marked 'unavailable' when there is none.
+ * Kept in memory only (the saved copy on disk is unchanged).
+ */
+export function markFetchFailure(saved: ProfitLedger): ProfitLedger {
+  return saved.fetchedAt > 0 ? { ...saved, coreStatus: 'cached' } : { ...EMPTY_LEDGER, coreStatus: 'unavailable' };
+}
 
 interface CachedLedger extends ProfitLedger { userId: string }
 
 export function loadProfitLedgerLocally(): ProfitLedger {
   const userId = getCurrentUserId();
   if (memoryLedger && memoryUserId === userId) return memoryLedger;
+  return readSavedLedger(userId);
+}
+
+/** The copy saved on this device for this user (never another user's), or the empty ledger. */
+function readSavedLedger(userId: string | null): ProfitLedger {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return EMPTY_LEDGER;
@@ -95,6 +134,7 @@ export function loadProfitLedgerLocally(): ProfitLedger {
       refundMovements: Array.isArray(parsed.refundMovements) ? parsed.refundMovements : [],
       fetchedAt: Number(parsed.fetchedAt) || 0,
       staleSections: Array.isArray(parsed.staleSections) ? parsed.staleSections : [],
+      coreStatus: parsed.coreStatus === 'cached' || parsed.coreStatus === 'unavailable' ? parsed.coreStatus : 'fresh',
     };
   } catch {
     return EMPTY_LEDGER;
@@ -246,6 +286,7 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
       }))
       .filter(m => m.invoiceNumber && m.productId && m.date && m.quantity > 0),
     fetchedAt: Date.now(),
+    coreStatus: 'fresh',
   };
 
   // Same user's saved copy (loadProfitLedgerLocally checks the user) for any section that failed above
@@ -269,9 +310,15 @@ export async function loadProfitLedgerCloud(): Promise<ProfitLedger> {
   if (!inflight) {
     inflight = fetchLedger(userId)
       .catch(err => {
+        // A core section (debts / payments / write-offs) could not be read: serve the saved copy said out loud, or an
+        // empty ledger marked unavailable (audit 2026-12-08; was the same copy with no mark, a silent empty first open).
         console.warn('[ProfitLedger] fetch failed, serving cache:', err);
-        return local;
+        const marked = markFetchFailure(readSavedLedger(userId));
+        memoryLedger = marked;
+        memoryUserId = userId;
+        return marked;
       })
+      .then(ledger => { notifyLedger(ledger); return ledger; })
       .finally(() => { inflight = null; });
   }
   // Instant open on a weak network: a saved ledger is shown at once and the fresh one is saved in the background

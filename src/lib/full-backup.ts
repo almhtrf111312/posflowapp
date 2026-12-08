@@ -18,7 +18,21 @@ const OWNER_TABLES = [
   'profit_records', 'cash_shifts', 'shift_transactions', 'purchase_invoices', 'purchase_returns',
   'supplier_ledger_entries', 'partner_ledger_entries', 'stock_counts', 'stock_damages', 'stock_movements',
   'stock_transfers', 'maintenance_services', 'accounting_period_closures', 'invoice_sequences', 'activity_log',
+  'inventory_valuation_adjustments',
 ] as const;
+
+// W-15 (2026-12-08): the money tables. A backup that could not read one of them is refused (was: saved as an empty list,
+// indistinguishable from a store with no rows). Other tables that fail are listed in `readFailures`.
+// Not in the file (no read permission from the app; a server export is part of the atomic restore, W-15):
+// invoice_accounting_events, sales_refund_allocations.
+const CORE_TABLES = new Set<string>([
+  'customers', 'suppliers', 'partners', 'products', 'store_settings', 'invoices', 'invoice_items', 'debts', 'debt_payments',
+  'debt_writeoffs', 'customer_credit_ledger', 'expenses', 'profit_records', 'cash_shifts', 'shift_transactions',
+  'purchase_invoices', 'purchase_invoice_items', 'purchase_returns', 'purchase_return_items', 'supplier_ledger_entries',
+  'partner_ledger_entries', 'stock_movements', 'accounting_period_closures', 'inventory_valuation_adjustments',
+]);
+const coreReadError = (table: string, e: unknown) =>
+  new Error(`تعذّرت قراءة جدول مالي أساسي (${table}) فلم تُحفظ نسخة ناقصة. أعد المحاولة عند استقرار الاتصال. ${e instanceof Error ? e.message : ''}`.trim());
 
 // جداول فرعية بلا user_id: تُجلب عبر الجدول الأب
 const CHILD_TABLES: Array<{ table: string; parent: string; fk: string }> = [
@@ -57,6 +71,8 @@ export interface FullBackup {
   tables: Record<string, Row[]>;
   images: Record<string, BackupImage>;
   counts: Record<string, number>;
+  /** Tables (outside CORE_TABLES) that could not be read and are empty in this file; absent in files before W-15. */
+  readFailures?: string[];
 }
 
 const PAGE = 1000;
@@ -103,14 +119,17 @@ export async function buildFullBackup(onProgress?: (msg: string) => void): Promi
   const uid = user.id;
 
   const tables: Record<string, Row[]> = {};
+  const readFailures: string[] = [];
   for (const t of OWNER_TABLES) {
     onProgress?.(t);
     try {
       tables[t] = await fetchAll(t, (q) => q.eq('user_id', uid));
     } catch (e) {
-      // جدول غير متاح لهذا الحساب: نتركه فارغاً بدل إفشال النسخة كلها
+      // جدول مالي أساسي: لا نسخة ناقصة (W-15). غيره: نتركه فارغاً ونسجّله في readFailures
+      if (CORE_TABLES.has(t)) throw coreReadError(t, e);
       console.warn('[FullBackup] skip table', t, e);
       tables[t] = [];
+      readFailures.push(t);
     }
   }
   for (const c of CHILD_TABLES) {
@@ -119,8 +138,10 @@ export async function buildFullBackup(onProgress?: (msg: string) => void): Promi
     try {
       tables[c.table] = ids.length ? await fetchByParent(c.table, c.fk, ids) : [];
     } catch (e) {
+      if (CORE_TABLES.has(c.table)) throw coreReadError(c.table, e);
       console.warn('[FullBackup] skip table', c.table, e);
       tables[c.table] = [];
+      readFailures.push(c.table);
     }
   }
 
@@ -150,6 +171,7 @@ export async function buildFullBackup(onProgress?: (msg: string) => void): Promi
     tables,
     images,
     counts,
+    readFailures,
   };
 }
 

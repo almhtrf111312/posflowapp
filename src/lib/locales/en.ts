@@ -2998,6 +2998,8 @@ const en: TranslationDict = {
   'settings.about.tagline': 'Integrated Point of Sale System',
   'settings.about.versionInfo': 'Version Info',
   'settings.backupSummaryTemplate': 'Products: {products} • Invoices: {invoices} • Expenses: {expenses} • Customers: {customers} • Images: {images}',
+  'settings.restorePausedTitle': 'Valid file — restore is paused',
+  'settings.restorePausedDesc': 'Nothing was written: your current cloud data is unchanged. Keep this file; it can be restored once the safe full restore is available.',
   'settings.clearSearch': 'Clear search',
   'settings.contactSupportSubtitle': 'Contact the support team',
   'settings.currencyDisplay.both': 'Both',

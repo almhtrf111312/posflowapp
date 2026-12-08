@@ -7,8 +7,8 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 
 | file | role | exports | local deps |
 |---|---|---|---|
-| `ar.ts` | Arabic translation dictionary (lazy-loaded). | default | — |
-| `en.ts` | English translation dictionary (lazy-loaded). | default | — |
-| `fa.ts` | Persian translation dictionary (lazy-loaded). | default | — |
-| `ku.ts` | Kurdish translation dictionary (lazy-loaded). | default | — |
-| `tr.ts` | Turkish translation dictionary (lazy-loaded). | default | — |
+| `ar.ts` | Arabic translation dictionary — ENABLED, default and fallback (complete: 3036 keys, 2026-12-08). | default | — |
+| `en.ts` | English translation dictionary — ENABLED (lazy-loaded; same keys as ar, 2026-12-08). | default | — |
+| `fa.ts` | Persian translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release. | default | — |
+| `ku.ts` | Kurdish translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release. | default | — |
+| `tr.ts` | Turkish translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release. | default | — |

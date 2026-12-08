@@ -2987,6 +2987,8 @@ const ar = {
   'settings.about.tagline': 'نظام نقطة البيع المتكامل',
   'settings.about.versionInfo': 'معلومات الإصدار',
   'settings.backupSummaryTemplate': 'منتجات: {products} • فواتير: {invoices} • مصاريف: {expenses} • عملاء: {customers} • صور: {images}',
+  'settings.restorePausedTitle': 'الملف صالح — الاستعادة موقوفة مؤقتاً',
+  'settings.restorePausedDesc': 'لم يُكتب أي شيء: بياناتك الحالية على السحابة كما هي. احتفظ بهذا الملف؛ ستعمل استعادته عند توفر الاستعادة الكاملة الآمنة.',
   'settings.clearSearch': 'مسح البحث',
   'settings.contactSupportSubtitle': 'تواصل مع فريق الدعم الفني',
   'settings.currencyDisplay.both': 'كلاهما',

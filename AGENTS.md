@@ -6,7 +6,7 @@
 ## Stack
 Offline-first POS. React 18 + Vite 7 + TypeScript + Tailwind/shadcn(Radix); Supabase (Postgres, RLS, RPC,
 Edge Functions); Capacitor 8 (Android) and Electron (Windows). App id `com.posflow.app`. Base currency USD.
-Local state: `src/lib/*-store.ts` + IndexedDB + `sync-queue.ts` (+ Capacitor SQLite). Arabic RTL UI (+EN/TR/FA/KU).
+Local state: `src/lib/*-store.ts` + IndexedDB + `sync-queue.ts` (+ Capacitor SQLite). Arabic RTL UI + English; the ONLY enabled languages are `ar`, `en` (`ENABLED_LANGUAGE_CODES`, `src/lib/i18n.ts`). TR/FA/KU files are kept but disabled until translated — add them later.
 
 ## Commands
 - `npm ci` · `npm run dev` · `npm run lint` · `npm run build` (must exit 0 before any commit).

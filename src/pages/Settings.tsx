@@ -1642,8 +1642,16 @@ export default function Settings() {
   const importBackupFile = async (file: File) => {
     setIsImporting(true);
     try {
-      const { decodeBackupFile, parseBackup, restoreFullBackup } = await import('@/lib/full-backup');
-      await restoreFullBackup(await parseBackup(await decodeBackupFile(file)));
+      // W-15: restoring to the cloud is paused (no partial writes). The file is still read and checked, so the owner knows
+      // it is a valid backup worth keeping; nothing is written.
+      const { decodeBackupFile, parseBackup } = await import('@/lib/full-backup');
+      const parsed = await parseBackup(await decodeBackupFile(file));
+      const c = parsed.counts || {};
+      const summary = t('settings.backupSummaryTemplate' as Parameters<typeof t>[0]).replace('{products}', String(c.products ?? 0)).replace('{invoices}', String(c.invoices ?? 0)).replace('{expenses}', String(c.expenses ?? 0)).replace('{customers}', String(c.customers ?? 0)).replace('{images}', String(Object.keys(parsed.images || {}).length));
+      toast({
+        title: t('settings.restorePausedTitle' as Parameters<typeof t>[0]),
+        description: `${summary}\n${t('settings.restorePausedDesc' as Parameters<typeof t>[0])}`,
+      });
     } catch (error) {
       console.error('Import error:', error);
       toast({

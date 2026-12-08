@@ -149,6 +149,7 @@ where x.balance < -0.005;
 -- R-07 [F-18] INFORMATION ONLY — NOT a gate (KD-06). cash_shifts.expected_balance is a best-effort cache during an open shift:
 -- cash sales, client deposits, quick purchases and FX conversions write drawer movements without updating it. The
 -- authoritative balance is the sum of shift_transactions, recomputed when the shift closes. Non-zero drift here is expected.
+-- Since D-49 (2026-12-08) the app's own movements (record_shift_movement_atomic: sales, deposits, refunds) update the cache too.
 with tx as (
   select shift_id,
          sum(case

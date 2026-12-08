@@ -1421,7 +1421,21 @@ export async function runQaFixes(k, newWorldFn) {
     truthy('MOVE an expense movement is refused (its RPC writes it)', (await w.fails(mv('66666666-6666-4666-8666-000000000007', 'expense', 3, 'e1'))) !== null);
     truthy('MOVE a zero amount is refused', (await w.fails(mv('66666666-6666-4666-8666-000000000008', 'sale', 0, 'z'))) !== null);
     truthy('MOVE an unknown shift is refused', (await w.fails(mv('66666666-6666-4666-8666-000000000009', 'sale', 1, 'u', '66666666-6666-4666-8666-0000000000ff'))) !== null);
-    check('MOVE the shift expected balance is not touched (cache, F-18)', Number((await w.one(`select expected_balance::float8 e from public.cash_shifts where id=$1`, [sh])).e), 20);
+    // Q-11 (owner 2026-12-08, migration 20261208010000): the cache follows the movements this RPC writes (was: not touched,
+    // R-07 drift −100 on a live general drawer). Replays and duplicate references above added nothing.
+    const cache = async () => Number((await w.one(`select expected_balance e from public.cash_shifts where id=$1`, [sh])).e);
+    check('MOVE/Q-11 the cache follows its movements: 20 + 7.12345679 + 5 − 3', await cache(), 29.12345679, 1e-9);
+    // The live type check allows digital_sale; the repo migration 20261120130000 is a stub (body applied live only), so the
+    // in-memory database gets the live constraint here (read from production 2026-12-08).
+    await w.q(`alter table public.shift_transactions drop constraint if exists shift_transactions_type_check`);
+    await w.q(`alter table public.shift_transactions add constraint shift_transactions_type_check check (type = any (array['sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover','debt_payment','expense','expense_refund','refund','writeoff','withdrawal','surplus','shortage','transfer_in','transfer_out','fx_in','fx_out','supplier_payment','supplier_refund','store_credit_refund','digital_sale']))`);
+    check('MOVE/Q-11 a digital sale is recorded', (await mv('66666666-6666-4666-8666-00000000000a', 'digital_sale', 4, 'dg-1')).r.status, 'inserted');
+    check('MOVE/Q-11 ...and does not move the drawer cache', await cache(), 29.12345679, 1e-9);
+    await mv('66666666-6666-4666-8666-00000000000b', 'deposit_capital', 100, 'cap-1');
+    check('MOVE/Q-11 a general-drawer style capital deposit raises the cache', await cache(), 129.12345679, 1e-9);
+    const rec = await w.one(`select coalesce(sum(case when type in ('sale','deposit','deposit_capital','deposit_revenue','deposit_purchase_cover') then amount
+                                                     when type = 'refund' then -amount else 0 end), 0) n from public.shift_transactions where shift_id=$1`, [sh]);
+    check('MOVE/Q-11 cache = opening + movements (R-07 drift 0)', await cache(), 20 + Number(rec.n), 1e-9);
   }
   // Direct-write step 2 (W-2): opening a shift through open_cash_shift_atomic.
   {

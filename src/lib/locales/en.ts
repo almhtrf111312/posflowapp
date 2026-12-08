@@ -602,6 +602,7 @@ const en: TranslationDict = {
   'auth.loginSuccess': 'Logged in successfully',
   'auth.signupSuccess': 'Account created successfully',
   'auth.logoutSuccess': 'Logged out',
+  'auth.logoutConfirm': 'You will be logged out. Are you sure?',
   'auth.invalidCredentials': 'Invalid credentials',
   'auth.passwordMismatch': 'Passwords do not match',
   'auth.welcome': 'Welcome to PosFlow',

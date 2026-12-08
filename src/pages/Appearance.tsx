@@ -1,4 +1,4 @@
-import { capsuleOuter, capsuleOuterScroll, capsuleItem, capsuleActive, capsuleIdle } from '@/components/ui/SegmentedCapsule';
+import { capsuleOuterScroll, capsuleScrollItem, capsuleActive, capsuleIdle } from '@/components/ui/SegmentedCapsule';
 import { useState, useEffect, useRef } from 'react';
 import { Palette, Type, Maximize2, PanelBottom, PanelLeft, Check } from 'lucide-react';
 import { useQuickNavMode, setQuickNavMode, QuickNavMode } from '@/lib/quick-nav-mode';
@@ -174,7 +174,7 @@ export default function Appearance() {
         icon={<Palette className="w-5 h-5" />}
       />
       {/* شريط تبويبات الإعدادات (المظهر والثيم، الخطوط، حجم الواجهة، والتخطيط) — كبسولة موحدة */}
-      <div className={capsuleOuter + " sm:w-full"}>
+      <div className={capsuleOuterScroll + " sm:w-full"}>
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -182,9 +182,9 @@ export default function Appearance() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={(e) => { setActiveTab(tab.id); e.currentTarget.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' }); }}
               className={cn(
-                capsuleItem,
+                capsuleScrollItem,
                 isActive
                   ? capsuleActive
                   : capsuleIdle

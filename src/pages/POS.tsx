@@ -2265,7 +2265,7 @@ export default function POS() {
 
   return (
 
-    <div className={cn("flex h-[100dvh] bg-background", usesBottomNav && "pb-[calc(var(--bottom-nav-offset,0px)+env(safe-area-inset-bottom,0px))]")}>
+    <div className="flex h-[100dvh] bg-background">
 
       {/* Sidebar - Always visible, collapsed by default on non-mobile */}
 

@@ -217,7 +217,7 @@ export function MainLayout({ children }: MainLayoutProps) {
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         className={cn(
-          "min-h-screen overflow-x-hidden max-w-full pt-[calc(1rem+var(--app-safe-top,0px))] pb-[calc(env(safe-area-inset-bottom,0px)+var(--bottom-nav-offset,0px))] md:pb-[env(safe-area-inset-bottom,0px)]",
+          "min-h-screen overflow-x-hidden max-w-full pt-[calc(1rem+var(--app-safe-top,0px))] pb-[calc(env(safe-area-inset-bottom,0px)+var(--bottom-nav-space,0px))] md:pb-[env(safe-area-inset-bottom,0px)]",
           "ms-0 md:ms-[calc(var(--sidebar-offset,0px)+0.75rem)] me-0 transition-[margin] duration-300 ease-in-out"
         )}
       >

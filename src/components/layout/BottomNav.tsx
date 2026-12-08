@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { LogOut, MoreHorizontal, X } from 'lucide-react';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/auth-context';
 import { useLanguage } from '@/hooks/language-context';
@@ -51,6 +54,7 @@ export function BottomNav() {
   const supportUnread = useSupportUnread();
   const scrollVisible = useScrollDirectionVisibility(8);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   const { barItems, optionItems } = useMemo(() => {
     const byPath = new Map(items.map(i => [i.path, i]));
@@ -85,14 +89,18 @@ export function BottomNav() {
     return () => window.removeEventListener(OPEN_BOTTOM_NAV_OPTIONS_EVENT, open);
   }, []);
 
-  // Tell floating buttons how much room the bar takes.
+  const visible = scrollVisible || optionsOpen;
+
+  // --bottom-nav-space: constant room kept at the END of page content (scrolls away, never reserved while scrolling).
+  // --bottom-nav-offset: how far floating buttons sit above the bottom; drops to 0 while the bar is hidden.
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty('--bottom-nav-offset', BOTTOM_NAV_HEIGHT);
-    return () => { root.style.removeProperty('--bottom-nav-offset'); };
+    root.style.setProperty('--bottom-nav-space', BOTTOM_NAV_HEIGHT);
+    return () => { root.style.removeProperty('--bottom-nav-space'); root.style.removeProperty('--bottom-nav-offset'); };
   }, []);
-
-  const visible = scrollVisible || optionsOpen;
+  useEffect(() => {
+    document.documentElement.style.setProperty('--bottom-nav-offset', visible ? BOTTOM_NAV_HEIGHT : '0px');
+  }, [visible]);
   const displayName = profile?.full_name || user?.email?.split('@')[0] || 'User';
   const optionsActive = optionItems.some(i => i.path === pathname);
 
@@ -101,6 +109,7 @@ export function BottomNav() {
   const totalOptionsBadge = optionItems.reduce((n, i) => n + (badgeFor(i.path) || 0), 0);
 
   const handleLogout = async () => {
+    setConfirmLogout(false);
     await signOut();
     toast.success(t('auth.logoutSuccess'));
     navigate('/login');
@@ -152,31 +161,14 @@ export function BottomNav() {
         {...(!optionsOpen ? { inert: '' } : {})}
         className={cn(
           'fixed inset-x-0 z-[86] mx-auto max-w-[440px] px-3 transition-all duration-200',
-          'bottom-[calc(var(--bottom-nav-offset,5.25rem)+env(safe-area-inset-bottom,0px))]',
+          'bottom-[calc(var(--bottom-nav-space,5.25rem)+env(safe-area-inset-bottom,0px))]',
           optionsOpen ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0'
         )}
       >
         <div className="flex max-h-[58vh] flex-col overflow-hidden rounded-3xl border border-sidebar-border bg-sidebar shadow-2xl">
-          <div className="flex items-center justify-between gap-2 border-b border-sidebar-border px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-gradient-primary">
-                <span className="text-xs font-bold text-primary-foreground">{displayName.charAt(0).toUpperCase()}</span>
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-[13px] font-medium text-sidebar-foreground">{displayName}</p>
-                <NetworkStatusIndicator showLabel />
-              </div>
-            </div>
+          <div className={cn('flex items-center justify-between gap-2 border-b border-sidebar-border px-3 py-2', !isRTL && 'flex-row-reverse')}>
             <div className="flex flex-shrink-0 items-center gap-1">
               <SyncStatusMenu onOpenChange={(open) => { if (open) setOptionsOpen(false); }} />
-              <button
-                type="button"
-                onClick={handleLogout}
-                title={t('auth.logout')}
-                className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
               <button
                 type="button"
                 onClick={() => setOptionsOpen(false)}
@@ -185,6 +177,25 @@ export function BottomNav() {
               >
                 <X className="h-4 w-4" />
               </button>
+            </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => { setOptionsOpen(false); setConfirmLogout(true); }}
+                title={t('auth.logout')}
+                aria-label={t('auth.logout')}
+                className="flex-shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-medium text-sidebar-foreground">{displayName}</p>
+                {user?.email && <p className="truncate text-[10px] text-muted-foreground">{user.email}</p>}
+                <NetworkStatusIndicator showLabel />
+              </div>
+              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-gradient-primary">
+                <span className="text-xs font-bold text-primary-foreground">{displayName.charAt(0).toUpperCase()}</span>
+              </div>
             </div>
           </div>
           <ul className="flex-1 overflow-y-auto p-2">
@@ -289,6 +300,19 @@ export function BottomNav() {
           </button>
         </div>
       </nav>
+
+      <AlertDialog open={confirmLogout} onOpenChange={setConfirmLogout}>
+        <AlertDialogContent dir={isRTL ? 'rtl' : 'ltr'}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('auth.logout')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('auth.logoutConfirm')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={handleLogout}>{t('common.confirm')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

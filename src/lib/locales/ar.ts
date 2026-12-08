@@ -674,6 +674,7 @@ const ar = {
   'auth.loginSuccess': 'تم تسجيل الدخول بنجاح',
   'auth.signupSuccess': 'تم إنشاء الحساب بنجاح',
   'auth.logoutSuccess': 'تم تسجيل الخروج',
+  'auth.logoutConfirm': 'سيتم تسجيل الخروج، هل أنت متأكد؟',
   'auth.invalidCredentials': 'بيانات الدخول غير صحيحة',
   'auth.passwordMismatch': 'كلمات المرور غير متطابقة',
   'auth.welcome': 'مرحباً بك في PosFlow',

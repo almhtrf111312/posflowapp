@@ -7,7 +7,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 
 | file | role | exports | local deps | rpc · tables |
 |---|---|---|---|---|
-| `BottomNav.tsx` | Phone bottom navigation bar (products, invoices, POS dome, expenses, options sheet); MOBILE_BOTTOM_NAV_ENABLED is the rollback switch. | MOBILE_BOTTOM_NAV_ENABLED, OPEN_BOTTOM_NAV_OPTIONS_EVENT, BOTTOM_NAV_HEIGHT, BottomNav | NetworkStatusIndicator, Sidebar, SyncStatusMenu, hooks/auth-context, hooks/language-context, hooks/notifications-context, hooks/use-scroll-visibility, hooks/use-support-unread (+3) | — |
+| `BottomNav.tsx` | Phone bottom navigation bar (products, invoices, POS dome, expenses, options sheet); MOBILE_BOTTOM_NAV_ENABLED is the rollback switch. | MOBILE_BOTTOM_NAV_ENABLED, OPEN_BOTTOM_NAV_OPTIONS_EVENT, BOTTOM_NAV_HEIGHT, BottomNav | NetworkStatusIndicator, Sidebar, SyncStatusMenu, hooks/auth-context, hooks/language-context, hooks/notifications-context, hooks/use-scroll-visibility, hooks/use-support-unread (+4) | — |
 | `MainLayout.tsx` | Main app layout. | MainLayout | BottomNav, Sidebar, hooks/language-context, hooks/use-app-lifecycle, hooks/use-mobile, hooks/user-role-context, lib/back-button, lib/quick-nav-mode (+3) | — |
 | `NativeTabKeepAlive.tsx` | Keep-alive tab host that keeps pages mounted for instant navigation. | KeepAliveTab, NativeTabHost · 1 types | components/auth/RoleGuard, components/debug/FeatureErrorBoundary, tab-paths, contexts/PageActivityContext, hooks/auth-context, lib/performance-metrics, pages/Appearance*, pages/Customers* (+7) | — |
 | `NetworkStatusIndicator.tsx` | Offline/online status indicator. | NetworkStatusIndicator | hooks/language-context, providers/CloudSyncProvider | — |

@@ -9,6 +9,7 @@ import { useCloudSyncContext } from '@/providers/CloudSyncProvider';
 import { cn } from '@/lib/utils';
 import { useUserRole } from '@/hooks/user-role-context';
 import { registerBackHandler } from '@/lib/back-button';
+import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED } from './BottomNav';
 
 interface MainLayoutProps {
   children?: ReactNode;
@@ -17,6 +18,8 @@ interface MainLayoutProps {
 export function MainLayout({ children }: MainLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isMobile = useIsMobile();
+  // Phones use the bottom bar instead of the side menu (switch: MOBILE_BOTTOM_NAV_ENABLED in BottomNav.tsx).
+  const useBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED;
   const { isOwner } = useUserRole();
 
   // Owner alert (once per app session): shifts closed with a difference that waits for the owner's decision.
@@ -72,7 +75,7 @@ export function MainLayout({ children }: MainLayoutProps) {
 
   // Edge Swipe to open sidebar
   useEffect(() => {
-    if (!isMobile || sidebarOpen) return;
+    if (!isMobile || sidebarOpen || useBottomNav) return;
 
     let startX = 0;
     const EDGE_THRESHOLD = 30; // pixels from edge
@@ -102,7 +105,7 @@ export function MainLayout({ children }: MainLayoutProps) {
       window.removeEventListener('touchstart', handleTouchStart);
       window.removeEventListener('touchend', handleTouchEnd);
     };
-  }, [isMobile, sidebarOpen, isRTL, openSidebar]);
+  }, [isMobile, sidebarOpen, isRTL, openSidebar, useBottomNav]);
 
   // Touch handlers for Pull-to-Refresh
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -168,10 +171,11 @@ export function MainLayout({ children }: MainLayoutProps) {
 
   return (
     <div className="min-h-screen bg-background overflow-x-hidden max-w-full relative">
-      <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} defaultCollapsed={isTablet} />
+      {!useBottomNav && <Sidebar isOpen={sidebarOpen} onToggle={toggleSidebar} defaultCollapsed={isTablet} />}
+      {useBottomNav && <BottomNav />}
       
       {/* Mobile menu trigger - positioned to not overlap with notification bar */}
-      {isMobile && !sidebarOpen && (
+      {isMobile && !useBottomNav && !sidebarOpen && (
         <MobileMenuTrigger onClick={openSidebar} />
       )}
 
@@ -211,7 +215,7 @@ export function MainLayout({ children }: MainLayoutProps) {
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         className={cn(
-          "min-h-screen overflow-x-hidden max-w-full pt-[calc(1rem+var(--app-safe-top,0px))] pb-[env(safe-area-inset-bottom,0px)]",
+          "min-h-screen overflow-x-hidden max-w-full pt-[calc(1rem+var(--app-safe-top,0px))] pb-[calc(env(safe-area-inset-bottom,0px)+var(--bottom-nav-offset,0px))] md:pb-[env(safe-area-inset-bottom,0px)]",
           "ms-0 md:ms-[calc(var(--sidebar-offset,0px)+0.75rem)] me-0 transition-[margin] duration-300 ease-in-out"
         )}
       >

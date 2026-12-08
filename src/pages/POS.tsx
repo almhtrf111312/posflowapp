@@ -19,6 +19,7 @@ import { VariantPickerDialog } from '@/components/pos/VariantPickerDialog';
 import { LoanQuickDialog } from '@/components/pos/LoanQuickDialog';
 
 import { Sidebar } from '@/components/layout/Sidebar';
+import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED, OPEN_BOTTOM_NAV_OPTIONS_EVENT } from '@/components/layout/BottomNav';
 
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 
@@ -316,6 +317,7 @@ let memoryPosCategoriesCache: string[] = [];
 export default function POS() {
 
   const isMobile = useIsMobile();
+  const usesBottomNav = isMobile && MOBILE_BOTTOM_NAV_ENABLED;
 
   const isTablet = useIsTablet();
 
@@ -2261,9 +2263,11 @@ export default function POS() {
 
   return (
 
-    <div className="flex h-[100dvh] bg-background">
+    <div className={cn("flex h-[100dvh] bg-background", usesBottomNav && "pb-[calc(var(--bottom-nav-offset,0px)+env(safe-area-inset-bottom,0px))]")}>
 
       {/* Sidebar - Always visible, collapsed by default on non-mobile */}
+
+      {usesBottomNav ? <BottomNav /> : (
 
       <Sidebar
 
@@ -2274,6 +2278,8 @@ export default function POS() {
         defaultCollapsed={!isMobile}
 
       />
+
+      )}
 
 
 
@@ -2301,7 +2307,7 @@ export default function POS() {
 
           hideMaintenance={hideMaintenanceSection}
 
-          onMenuClick={() => setSidebarOpen(true)}
+          onMenuClick={() => (usesBottomNav ? window.dispatchEvent(new Event(OPEN_BOTTOM_NAV_OPTIONS_EVENT)) : setSidebarOpen(true))}
 
         />
 
@@ -2599,7 +2605,7 @@ export default function POS() {
 
           onClick={() => handleSetCartOpen(true)}
 
-          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] inset-x-0 mx-auto z-40 
+          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom)+var(--bottom-nav-offset,0px))] inset-x-0 mx-auto z-40 
 
                      w-16 h-16 rounded-full 
 

@@ -3066,3 +3066,8 @@ body::before {
   z-index: 2147483000;
   pointer-events: none;
 }
+
+/* Bottom navigation bar (phones): it steps aside while a modal dialog/sheet is open so it never covers the sheet's buttons. */
+body[data-scroll-locked] [data-bottom-nav] {
+  transform: translateY(130%) !important;
+}

@@ -48,7 +48,7 @@ import { NetworkStatusIndicator } from './NetworkStatusIndicator';
 import { getVisibleSections, isNoInventoryMode } from '@/lib/store-type-config';
 import { isGuestDemoMode } from '@/lib/demo-data';
 
-interface NavItem {
+export interface NavItem {
   icon: React.ElementType;
   translationKey: TranslationKey;
   dynamicKey?: string;
@@ -66,7 +66,8 @@ interface NavItem {
   labelOverride?: string;
 }
 
-const navItems: NavItem[] = [
+// eslint-disable-next-line react-refresh/only-export-components
+export const navItems: NavItem[] = [
   { icon: ShoppingCart, translationKey: 'nav.pos', path: '/', tourId: 'pos', tooltipKey: 'tooltip.pos' as TranslationKey },
   { icon: FileText, translationKey: 'nav.invoices', path: '/invoices', tourId: 'invoices', tooltipKey: 'tooltip.invoices' as TranslationKey },
   { icon: Package, translationKey: 'nav.products', path: '/products', adminOnly: true, dynamicKey: 'products', tourId: 'products', tooltipKey: 'tooltip.products' as TranslationKey },
@@ -115,6 +116,70 @@ function StoreTypeBadge({ storeType, t }: { storeType: string; t: ReturnType<typ
       <span className="text-[10px] font-medium text-primary leading-tight truncate">{label}</span>
     </div>
   );
+}
+
+/** Shared by the side menu and the mobile bottom bar so both apply the same permissions. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useVisibleNavItems() {
+  const { profile } = useAuth();
+  const { storeType } = useLanguage();
+  const { isBoss, isAdmin, canAccessSettings, isCashier } = useUserRole();
+  const license = useLicense();
+  const licenseState = (license as typeof license & { licenseState?: typeof license })?.licenseState || license;
+  const shouldShowContactDueToLicense = !!licenseState?.isExpired || (licenseState?.remainingDays !== null && licenseState?.remainingDays !== undefined && licenseState?.remainingDays <= 30);
+  const isContactUrgent = !!licenseState?.isExpired || (licenseState?.remainingDays !== null && licenseState?.remainingDays !== undefined && licenseState?.remainingDays <= 10);
+
+  const visibleSections = getVisibleSections(storeType);
+  const noInventory = isNoInventoryMode(storeType);
+  const allowedPages = profile?.allowed_pages as string[] | null;
+
+  const [showContactInSidebar, setShowContactInSidebar] = useState(() => {
+    try { return localStorage.getItem('posflow_contact_sidebar') === 'true'; } catch { return false; }
+  });
+  useEffect(() => {
+    if (isGuestDemoMode()) return; // 100% offline in guest demo mode - no Supabase calls
+    let cancelled = false;
+    supabase.from('app_settings').select('value').eq('key', 'contact_links').maybeSingle().then(({ data }) => {
+      if (cancelled || !data?.value) return;
+      try {
+        const show = JSON.parse(data.value)._show_in_sidebar === 'true';
+        setShowContactInSidebar(show);
+        localStorage.setItem('posflow_contact_sidebar', String(show));
+      } catch { /* ignore */ }
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // المستخدم التجريبي: التقارير مخفية من القائمة (تظهر رسالة الاشتراك عند فتحها مباشرة)
+  const isTrialLocked = !!licenseState?.isTrial && !isBoss;
+
+  const filteredNavItems = navItems.filter(item => {
+    if (isTrialLocked && item.path === '/reports') return false;
+    // In guest demo mode, allow exploring the full system locally for trial
+    if (isGuestDemoMode()) {
+      if (item.requiresContactSidebar && !showContactInSidebar) return false;
+      return true;
+    }
+    if (item.adminOnly && !(isBoss || isAdmin || canAccessSettings)) {
+      if (allowedPages && allowedPages.length > 0) {
+        const pageKey = item.path.replace('/', '') || 'pos';
+        if (allowedPages.includes(pageKey)) return true;
+      }
+      return false;
+    }
+    if (item.requiresMaintenance && !visibleSections.maintenance) return false;
+    if (item.requiresPurchases && !visibleSections.purchases) return false;
+    if (item.hideInNoInventory && noInventory) return false;
+    if (item.requiresBakeryMode && !noInventory) return false;
+    if (item.requiresBookstore && storeType !== 'bookstore') return false;
+    // التواصل مع المطور متاح دائماً بدون حجب
+    // Cashiers never see developer support (owner decision 2026-11-27).
+    if (item.path === '/contact') return !isCashier;
+    if (item.requiresContactSidebar && !showContactInSidebar && !shouldShowContactDueToLicense) return false;
+    return true;
+  });
+
+  return { items: filteredNavItems, isContactUrgent };
 }
 
 export function Sidebar({ isOpen, onToggle, defaultCollapsed = false }: SidebarProps) {
@@ -183,60 +248,7 @@ export function Sidebar({ isOpen, onToggle, defaultCollapsed = false }: SidebarP
     }
   }, [isMobile, effectiveCollapsed]);
 
-  const license = useLicense();
-  const licenseState = (license as typeof license & { licenseState?: typeof license })?.licenseState || license;
-  const shouldShowContactDueToLicense = !!licenseState?.isExpired || (licenseState?.remainingDays !== null && licenseState?.remainingDays !== undefined && licenseState?.remainingDays <= 30);
-  const isContactUrgent = !!licenseState?.isExpired || (licenseState?.remainingDays !== null && licenseState?.remainingDays !== undefined && licenseState?.remainingDays <= 10);
-
-  const visibleSections = getVisibleSections(storeType);
-  const noInventory = isNoInventoryMode(storeType);
-  const allowedPages = profile?.allowed_pages as string[] | null;
-
-  const [showContactInSidebar, setShowContactInSidebar] = useState(() => {
-    try { return localStorage.getItem('posflow_contact_sidebar') === 'true'; } catch { return false; }
-  });
-  useEffect(() => {
-    if (isGuestDemoMode()) return; // 100% offline in guest demo mode - no Supabase calls
-    let cancelled = false;
-    supabase.from('app_settings').select('value').eq('key', 'contact_links').maybeSingle().then(({ data }) => {
-      if (cancelled || !data?.value) return;
-      try {
-        const show = JSON.parse(data.value)._show_in_sidebar === 'true';
-        setShowContactInSidebar(show);
-        localStorage.setItem('posflow_contact_sidebar', String(show));
-      } catch { /* ignore */ }
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  // المستخدم التجريبي: التقارير مخفية من القائمة (تظهر رسالة الاشتراك عند فتحها مباشرة)
-  const isTrialLocked = !!licenseState?.isTrial && !isBoss;
-
-  const filteredNavItems = navItems.filter(item => {
-    if (isTrialLocked && item.path === '/reports') return false;
-    // In guest demo mode, allow exploring the full system locally for trial
-    if (isGuestDemoMode()) {
-      if (item.requiresContactSidebar && !showContactInSidebar) return false;
-      return true;
-    }
-    if (item.adminOnly && !(isBoss || isAdmin || canAccessSettings)) {
-      if (allowedPages && allowedPages.length > 0) {
-        const pageKey = item.path.replace('/', '') || 'pos';
-        if (allowedPages.includes(pageKey)) return true;
-      }
-      return false;
-    }
-    if (item.requiresMaintenance && !visibleSections.maintenance) return false;
-    if (item.requiresPurchases && !visibleSections.purchases) return false;
-    if (item.hideInNoInventory && noInventory) return false;
-    if (item.requiresBakeryMode && !noInventory) return false;
-    if (item.requiresBookstore && storeType !== 'bookstore') return false;
-    // التواصل مع المطور متاح دائماً بدون حجب
-    // Cashiers never see developer support (owner decision 2026-11-27).
-    if (item.path === '/contact') return !isCashier;
-    if (item.requiresContactSidebar && !showContactInSidebar && !shouldShowContactDueToLicense) return false;
-    return true;
-  });
+  const { items: filteredNavItems, isContactUrgent } = useVisibleNavItems();
 
   const handleLogout = async () => {
     await signOut();

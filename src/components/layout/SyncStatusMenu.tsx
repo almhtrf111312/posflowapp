@@ -5,7 +5,6 @@ import { isLocalDataMode } from '@/hooks/use-network-status';
  */
 import { useState, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Capacitor } from '@capacitor/core';
 import {
   Receipt,
   Cloud,
@@ -128,7 +127,8 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
     if (!isOnline) return 'offline';
     if (isOnline && !hasInternetAccess) return 'noInternet';
     if (isPaused) return 'paused';
-    if (isSyncing || queueStatus.isProcessing) return 'syncing';
+    // Owner 2026-12-08: «جاري المزامنة» only while the user's own sync runs; background uploads stay silent.
+    if (isSyncing) return 'syncing';
     if (hasIssues) return 'error';
     if (pendingCount > 0) return 'pending';
     return 'synced';
@@ -265,8 +265,15 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
     const { retryFailedOperations } = await import('@/lib/sync-queue');
     retryFailedOperations();
 
-    // 2. إطلاق مزامنة الرفع
-    await syncNow(true);
+    // 2. إطلاق مزامنة الرفع (visible: the only sync that shows «جاري المزامنة»), and at the same time ask the server for a
+    //    newer live update right away; a new one starts downloading at once (owner 2026-12-08) and shows its ready card.
+    const updateCheck = import('@/lib/live-update')
+      .then(({ checkForWebUpdate }) => checkForWebUpdate({ force: true }))
+      .catch(() => 'error' as const);
+    await syncNow(true, undefined, true);
+    void updateCheck.then((r) => {
+      if (r === 'downloaded') toast.success(isRTL ? 'تم تنزيل تحديث جديد — يُطبَّق عند إعادة فتح التطبيق' : 'A new update was downloaded — it applies when the app is reopened');
+    });
 
     // 3. ✅ سحب قسري لأحدث المنتجات وتفريغ كاش IndexedDB القديم ليتطابق المخزون فوراً
     try {
@@ -285,24 +292,9 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
     onOpenChange?.(open);
   };
 
-  // Owner video 2026-12-08: this full-height sheet closed only by its X — the Android Back button and the back swipe did
-  // nothing (the app-wide Back handler deliberately ignores Back while a dialog is open). While it is open, Back now acts
-  // like Escape: Radix closes the TOP layer only, so a confirmation opened inside the sheet closes first, then the sheet.
-  useEffect(() => {
-    if (!isOpen || !Capacitor.isNativePlatform()) return;
-    let handle: { remove: () => Promise<void> } | null = null;
-    let cancelled = false;
-    import('@capacitor/app')
-      .then(({ App }) => App.addListener('backButton', () => {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-      }))
-      .then(h => { if (cancelled) void h.remove(); else handle = h; })
-      .catch(err => console.warn('[SyncMenu] backButton listener failed:', err));
-    return () => {
-      cancelled = true;
-      if (handle) void handle.remove();
-    };
-  }, [isOpen]);
+  // Owner video 2026-12-08: this full-height sheet closed only by its X. The Android Back button and the back swipe now close
+  // it through the app-wide Back order (lib/back-button, ExitConfirmDialog): the TOP layer closes first, so a confirmation
+  // opened inside the sheet closes first, then the sheet. (Its own listener was removed: two listeners closed two layers.)
 
   return (
     <Sheet open={isOpen} onOpenChange={handleOpenChange}>

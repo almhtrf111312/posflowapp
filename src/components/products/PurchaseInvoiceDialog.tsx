@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
@@ -50,6 +49,7 @@ import { PurchaseInvoiceItemForm } from './PurchaseInvoiceItemForm';
 import { useImageUpload } from '@/hooks/use-image-upload';
 import { supabase } from '@/integrations/supabase/client';
 import { addToQueue, extractErrorMessage, isNetworkSyncError } from '@/lib/sync-queue';
+import { hasOpenOverlay, registerBackHandler } from '@/lib/back-button';
 import { emitEvent, EVENTS } from '@/lib/events';
 import { checkRealInternetAccess, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { addProductCloud } from '@/lib/cloud/products-cloud';
@@ -682,20 +682,14 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   };
   useEffect(() => {
     if (!open) return;
-    let handle: { remove: () => Promise<void> } | null = null;
-    let cancelled = false;
-    if (Capacitor.isNativePlatform()) {
-      import('@capacitor/app')
-        .then(({ App }) => App.addListener('backButton', () => backActionRef.current()))
-        .then(h => { if (cancelled) void h.remove(); else handle = h; })
-        .catch(err => console.warn('[PurchaseInvoiceDialog] backButton listener failed:', err));
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') backActionRef.current(); };
+    // The app-wide Back order (lib/back-button): a dialog/list opened ON this page closes first, then this handler runs.
+    const release = registerBackHandler(() => backActionRef.current());
+    // Escape on a keyboard: same, a Radix layer above this page takes it first.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !hasOpenOverlay()) backActionRef.current(); };
     window.addEventListener('keydown', onKey);
     return () => {
-      cancelled = true;
+      release();
       window.removeEventListener('keydown', onKey);
-      if (handle) void handle.remove();
     };
   }, [open]);
 

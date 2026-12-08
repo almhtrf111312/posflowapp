@@ -87,7 +87,9 @@ interface CloudSyncContextType {
   hasInternetAccess: boolean;
   isOnline: boolean;
   lastSyncTime: string | null;
-  syncNow: (forceDirect?: boolean, targetOperationId?: string) => Promise<SyncResult>;
+  /** `visible` = the user pressed a sync button: only then is «جاري المزامنة» shown (owner 2026-12-08); every other
+   *  sync (periodic retry, reconnect, after a sale) runs silently in the background. */
+  syncNow: (forceDirect?: boolean, targetOperationId?: string, visible?: boolean) => Promise<SyncResult>;
   syncImmediately: () => Promise<SyncResult>;
   pauseSync: () => void;
   resumeSync: () => void;
@@ -154,7 +156,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
     setTimeout(() => { syncNowRef.current?.(); }, 50);
   }, []);
 
-  const syncNowRef = useRef<((forceDirect?: boolean, targetOperationId?: string) => Promise<SyncResult>) | null>(null);
+  const syncNowRef = useRef<((forceDirect?: boolean, targetOperationId?: string, visible?: boolean) => Promise<SyncResult>) | null>(null);
   const isSyncingRef = useRef(false);
   const pendingSyncRef = useRef(false);
 
@@ -329,7 +331,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
       return;
     }
 
-    setIsSyncing(true);
+    // Silent (owner 2026-12-08): the startup pull no longer shows «جاري المزامنة»; isReady covers the startup state.
 
     try {
       // Fetch recurring expenses and store settings from cloud
@@ -392,7 +394,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
     initializeCloudData();
   }, [user, authLoading, clearUserLocalStorage, initializeCloudData]);
 
-  const syncNow = useCallback(async (forceDirect: boolean = false, targetOperationId?: string): Promise<SyncResult> => {
+  const syncNow = useCallback(async (forceDirect: boolean = false, targetOperationId?: string, visible: boolean = false): Promise<SyncResult> => {
     if (isGuestDemoMode()) {
       return { success: true, processed: 0, failed: 0 };
     }
@@ -404,10 +406,12 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
 
     if (isSyncingRef.current) {
       console.log('[CloudSync] Sync already in progress, waiting briefly...');
+      if (visible) setIsSyncing(true);
       const startWait = Date.now();
       while (isSyncingRef.current && Date.now() - startWait < 3000) {
         await new Promise(r => setTimeout(r, 150));
       }
+      if (visible) setIsSyncing(false); // set again below once this sync really starts
       if (isSyncingRef.current) {
         pendingSyncRef.current = true;
         return { success: false, processed: 0, failed: 0 };
@@ -445,7 +449,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
     }
 
     isSyncingRef.current = true;
-    setIsSyncing(true);
+    if (visible) setIsSyncing(true);
 
     try {
       await executePendingCloudClear();

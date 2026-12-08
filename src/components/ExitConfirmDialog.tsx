@@ -12,6 +12,7 @@ import {
 import { useLocation } from 'react-router-dom';
 import { showToast } from '@/lib/toast-config';
 import { Capacitor } from '@capacitor/core';
+import { handleAppBack } from '@/lib/back-button';
 
 export function ExitConfirmDialog() {
   const [showExitDialog, setShowExitDialog] = useState(false);
@@ -55,8 +56,12 @@ export function ExitConfirmDialog() {
               return;
             }
 
-            // 🛡️ إذا كان هناك أي نافذة أو سلة أو قائمة منبثقة مفتوحة، لا نظهر إشعار الخروج
-            const hasOpenModal = document.querySelector('[data-state="open"], [role="dialog"], [role="alertdialog"]');
+            // Owner 2026-12-08: Back closes the top open window (dialog, sheet, menu, list — the cart sheet too), or lets a
+            // screen that handles Back itself (purchase invoice page, mobile side menu) do it; only then navigation/exit.
+            if (handleAppBack()) return;
+
+            // 🛡️ نافذة مخصصة أخرى مفتوحة بلا معالج رجوع (مثل إعداد رمز القفل): لا تنقل ولا تظهر إشعار الخروج
+            const hasOpenModal = document.querySelector('[role="dialog"], [role="alertdialog"]');
             if (hasOpenModal) {
               return;
             }

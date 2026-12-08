@@ -571,6 +571,31 @@ export const getQueueStatus = (): SyncQueueStatus => {
 };
 
 /**
+ * Owner 2026-12-08: every operation the server did not take is also reported to the system log (error_logs, through the
+ * error radar: kept on the device and sent when online), so the developer sees what happened to which user. Network
+ * deferrals, subscription waits and the D-44 "older operation still on its way" wait are expected and not reported.
+ * Never blocks or throws: the queue must not depend on the log.
+ */
+const reportSyncFailure = (
+  operation: QueuedOperation,
+  errorMessage: string,
+  kind: 'retry' | 'refused' | 'reconciliation',
+): void => {
+  try {
+    void import('./error-radar')
+      .then(({ recordDiagnostic }) => recordDiagnostic(`Sync ${kind}: ${operation.type} — ${errorMessage}`, {
+        operation_type: operation.type,
+        operation_id: operation.id,
+        kind,
+        retry_count: operation.retryCount,
+        max_retries: operation.maxRetries,
+        created_at: operation.createdAt,
+      }, kind === 'retry' ? 'warning' : 'error'))
+      .catch(() => { /* the log never blocks the queue */ });
+  } catch { /* ignore */ }
+};
+
+/**
  * معالجة الطابور
  * يتم استدعاؤها عند عودة الإنترنت أو عند طلب المزامنة يدوياً
  */
@@ -639,28 +664,32 @@ export const processQueue = async (
   let targetSuccess: boolean | undefined = undefined;
   
   try {
-    let pending = getPendingOperations();
-    if (targetOperationId) {
-      // إعطاء الأولوية للعملية المستهدفة ليتم رفعها أولاً فوراً
-      const targetOp = pending.find(op => op.id === targetOperationId);
-      if (targetOp) {
-        pending = [targetOp, ...pending.filter(op => op.id !== targetOperationId)];
-      }
-    }
     // ضمان رفع المنتجات المضافة أوفلاين أولاً قبل فواتير البيع لتفادي تعليق الفواتير
-    // الرفع من الأقدم إلى الأحدث (createdAt تصاعدياً) مع بقاء العملية المستهدفة أولاً
-    const firstTarget = targetOperationId ? pending.find(op => op.id === targetOperationId) : undefined;
-    const sortedRest = pending
-      .filter(op => op !== firstTarget)
+    // الرفع من الأقدم إلى الأحدث (createdAt تصاعدياً). Owner rule 2026-12-08: strictly by the time each operation was made,
+    // also when ONE operation is retried/synced at once (targetOperationId): it no longer jumps ahead of older operations
+    // (a newer cash-out uploaded before an older deposit is refused by D-44). The target is still posted in this same run.
+    const opTime = (op: QueuedOperation) => Date.parse(op.createdAt || op.timestamp) || 0;
+    const pending = getPendingOperations()
       .sort((a, b) => {
         const aIsProdAdd = a.type === 'sale' && a.data?._operation === 'product_add' ? 0 : 1;
         const bIsProdAdd = b.type === 'sale' && b.data?._operation === 'product_add' ? 0 : 1;
         if (aIsProdAdd !== bIsProdAdd) return aIsProdAdd - bIsProdAdd;
-        const at = Date.parse(a.createdAt || a.timestamp) || 0;
-        const bt = Date.parse(b.createdAt || b.timestamp) || 0;
-        return at - bt;
+        return opTime(a) - opTime(b);
       });
-    pending = firstTarget ? [firstTarget, ...sortedRest] : sortedRest;
+    // An older operation that is still on its way (not posted, can still be retried) when a later one is refused for the
+    // drawer balance (D-44): that refusal may only be because the older one (e.g. a deposit) has not reached the server yet.
+    // "Older" = ahead of it in this run's order (equal times keep the stored order), or not in this run and made earlier.
+    const runOrder = new Map(pending.map((op, i) => [op.id, i]));
+    const olderStillOnItsWay = (operation: QueuedOperation): boolean => {
+      const t = opTime(operation);
+      const at = runOrder.get(operation.id) ?? Number.MAX_SAFE_INTEGER;
+      return loadQueue().some(op => {
+        if (op.id === operation.id) return false;
+        const idx = runOrder.get(op.id);
+        const older = idx !== undefined ? idx < at : opTime(op) < t;
+        return older && (op.status === 'pending' || op.status === 'processing' || (op.status === 'failed' && op.retryCount < op.maxRetries));
+      });
+    };
 
     console.log(`[SyncQueue] Processing ${pending.length} operations...`);
 
@@ -733,6 +762,7 @@ export const processQueue = async (
           }
           updateOperationStatus(operation.id, 'failed', 'Processing returned false');
           updateHistoryStatus(operation.id, 'failed', 'Processing returned false');
+          reportSyncFailure(operation, 'Processing returned false', 'retry');
           failed++;
           if (operation.id === targetOperationId) {
             targetSuccess = false;
@@ -757,6 +787,13 @@ export const processQueue = async (
         }
         // F-20 (closed shift) and D-44 (the drawer does not hold that much of the currency): parked for the owner's manual
         // reconciliation, never retried or dropped; after the fix (an exchange for D-44) the owner retries it.
+        if (isDrawerCurrencyRefusal(errorMessage) && olderStillOnItsWay(operation)) {
+          console.warn(`[SyncQueue] ${operation.id} refused for the drawer balance while an older operation is still on its way - waiting (no retry used)`);
+          updateOperationStatus(operation.id, 'pending', errorMessage);
+          updateHistoryStatus(operation.id, 'pending', errorMessage);
+          if (operation.id === targetOperationId) targetSuccess = false;
+          continue;
+        }
         if (isReconciliationRefusal(errorMessage)) {
           const queue = loadQueue();
           const index = queue.findIndex(item => item.id === operation.id);
@@ -769,6 +806,7 @@ export const processQueue = async (
             saveQueue(queue);
           }
           updateHistoryStatus(operation.id, 'failed', errorMessage);
+          reportSyncFailure(operation, errorMessage, 'reconciliation');
           failed++;
           if (operation.id === targetOperationId) targetSuccess = false;
           console.warn(`[SyncQueue] Operation ${operation.id} awaits manual reconciliation (${isDrawerCurrencyRefusal(errorMessage) ? 'drawer currency balance, D-44' : 'closed shift, F-20'})`);
@@ -795,6 +833,7 @@ export const processQueue = async (
           updateOperationStatus(operation.id, 'failed', errorMessage);
         }
         updateHistoryStatus(operation.id, 'failed', errorMessage);
+        reportSyncFailure(operation, errorMessage, terminal ? 'refused' : 'retry');
         failed++;
         if (operation.id === targetOperationId) {
           targetSuccess = false;

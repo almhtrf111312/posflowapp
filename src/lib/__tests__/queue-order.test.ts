@@ -1,0 +1,150 @@
+// Production-code test, owner rule 2026-12-08 («المزامنة دائماً بالتسلسل... تبدأ القديمة أول وحدة... حسب تاريخ كل عملية»):
+// the offline queue is uploaded one operation at a time, oldest first, by the time each operation was made (createdAt).
+// The REAL sync-queue is loaded through Vite SSR; the "server" is a drawer that refuses a cash-out above its balance with
+// the exact D-44 text, so a wrong order shows up as a refusal.
+//  1. Owner example: last online the drawer held 500; offline +5000 deposit, then −1000 withdrawal: both post, deposit first.
+//  2. 500 operations stored in random order run strictly oldest-first and never overlap.
+//  3. A retry/immediate sync of ONE operation (targetOperationId) no longer jumps ahead of older pending operations.
+//  4. An older operation that has not reached the server yet (transient error) makes a later D-44 refusal wait (pending,
+//     no retry used) instead of parking it for manual reconciliation; the next run posts both in order.
+//  5. Bounded: when the older operation is itself parked/terminal, the later D-44 refusal is parked as before (D-44).
+//  6. Each operation the server did not take is reported to the system log (error radar), the expected waits are not.
+import { createServer } from 'vite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../../..');
+const STUBS = path.join(HERE, 'drawer-currency/stubs.ts');
+let passed = 0, failed = 0;
+const ok = (n: string, c: boolean, extra = '') => { if (c) { passed++; console.log(`PASS ${n}`); } else { failed++; console.log(`FAIL ${n} ${extra}`); } };
+
+const d44 = (avail: number, need: number) =>
+  `رصيد USD في الدرج لا يكفي: المتاح ${avail.toFixed(2)}، المطلوب ${need.toFixed(2)} — سجّل تحويل عملة أولاً (D-44)`;
+
+type QOp = { id: string; type: string; status: string; retryCount: number; maxRetries: number; error?: string; errorClass?: string;
+  createdAt: string; timestamp: string; tenantId: string; createdByUserId: string; data: Record<string, unknown> };
+
+(async () => {
+  const mem = new Map<string, string>();
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)); },
+    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(),
+    key: (i: number) => [...mem.keys()][i] ?? null, get length() { return mem.size; },
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, userAgent: 'node' }, configurable: true });
+  if (!g.window) g.window = globalThis;
+  for (const f of ['addEventListener', 'removeEventListener']) if (typeof g[f] !== 'function') g[f] = () => {};
+  if (typeof g.dispatchEvent !== 'function') g.dispatchEvent = () => true;
+
+  const server = await createServer({
+    root: ROOT, configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    resolve: { alias: [
+      { find: /^(\.\/|\.\.\/|@\/lib\/)(supabase-store|secure-storage|sync-history|demo-data|subscription-lock|cancellation-registry|data-epoch|events)$/, replacement: STUBS },
+      { find: /^@\/hooks\/(user-role-context|use-network-status|use-smart-toast)$/, replacement: STUBS },
+      { find: '@/integrations/supabase/client', replacement: STUBS },
+      { find: '@', replacement: path.join(ROOT, 'src') },
+    ] },
+  });
+  try {
+    const sq = await server.ssrLoadModule('/src/lib/sync-queue.ts');
+    const T0 = Date.parse('2026-12-08T10:00:00Z');
+    const clear = () => { for (const o of sq.loadQueue() as QOp[]) sq.removeFromQueue(o.id); };
+    // Stored straight into the recovery keys, in the order given (not the time order), with the time each one was made.
+    const put = (id: string, minute: number, data: Record<string, unknown>, extra: Partial<QOp> = {}) => {
+      const at = new Date(T0 + minute * 60_000).toISOString();
+      const op: QOp = { id, type: 'shift_transaction', status: 'pending', retryCount: 0, maxRetries: 3, createdAt: at, timestamp: at,
+        tenantId: 'tenant-1', createdByUserId: 'user-1', data, ...extra };
+      localStorage.setItem('posflow_sync_pending_' + id, JSON.stringify(op));
+    };
+    const byId = (id: string) => (sq.loadQueue() as QOp[]).find(o => o.id === id);
+    // The server's drawer: deposits add, withdrawals above the balance are refused with the D-44 text.
+    const drawer = (start: number, log: string[], down: Set<string> = new Set()) => {
+      let balance = start;
+      return async (o: QOp) => {
+        if (down.has(o.id)) throw new Error('خطأ عابر في الخادم');
+        const amt = Number(o.data.amount);
+        if (o.data.kind === 'out' && amt > balance + 0.005) throw new Error(d44(balance, amt));
+        balance += o.data.kind === 'out' ? -amt : amt;
+        log.push(o.id);
+        return true;
+      };
+    };
+
+    // ---- 1. Owner example ----
+    clear();
+    put('w-1000', 2, { kind: 'out', amount: 1000 });   // stored first, made second
+    put('d-5000', 1, { kind: 'in', amount: 5000 });
+    const log1: string[] = [];
+    const r1 = await sq.processQueue(drawer(500, log1)) as { processed: number; failed: number };
+    ok('1 owner example: both operations post', r1.processed === 2 && r1.failed === 0, JSON.stringify(r1));
+    ok('1 ...the deposit (made first) is uploaded before the withdrawal', log1.join(',') === 'd-5000,w-1000', log1.join(','));
+    ok('1 ...nothing left in the queue', (sq.loadQueue() as QOp[]).length === 0);
+
+    // ---- 2. 500 operations, random storage order ----
+    clear();
+    const minutes = Array.from({ length: 500 }, (_, i) => i);
+    for (let i = minutes.length - 1; i > 0; i--) { const j = (i * 7919 + 13) % (i + 1); [minutes[i], minutes[j]] = [minutes[j], minutes[i]]; }
+    for (const m of minutes) put(`op-${String(m).padStart(3, '0')}`, m, { kind: 'in', amount: 1 });
+    const seen: string[] = []; let running = 0, maxRunning = 0;
+    const r2 = await sq.processQueue(async (o: QOp) => {
+      running++; maxRunning = Math.max(maxRunning, running);
+      await new Promise(res => setTimeout(res, 0));
+      seen.push(o.id); running--; return true;
+    }) as { processed: number };
+    const sorted = [...seen].sort();
+    ok('2 all 500 operations posted', r2.processed === 500 && seen.length === 500, String(r2.processed));
+    ok('2 ...strictly oldest first', seen.every((id, i) => id === sorted[i]), seen.slice(0, 5).join(','));
+    ok('2 ...one at a time (never two at once)', maxRunning === 1, String(maxRunning));
+
+    // ---- 3. A targeted sync does not jump ahead of older operations ----
+    clear();
+    put('d-old', 1, { kind: 'in', amount: 5000 });
+    put('w-new', 2, { kind: 'out', amount: 1000 });
+    const log3: string[] = [];
+    const r3 = await sq.processQueue(drawer(500, log3), 'w-new') as { processed: number; failed: number; targetSuccess?: boolean };
+    ok('3 retrying the newer withdrawal first posts the older deposit, then it', log3.join(',') === 'd-old,w-new', log3.join(','));
+    ok('3 ...the targeted operation is reported as posted', r3.targetSuccess === true && r3.failed === 0, JSON.stringify(r3));
+
+    // ---- 4. Older operation not on the server yet: a later D-44 refusal waits ----
+    clear();
+    put('d-slow', 1, { kind: 'in', amount: 5000 });
+    put('w-wait', 2, { kind: 'out', amount: 1000 });
+    const log4: string[] = [];
+    await sq.processQueue(drawer(500, log4, new Set(['d-slow'])));
+    const w4 = byId('w-wait');
+    ok('4 the withdrawal refused only because the older deposit is missing is NOT parked',
+      !!w4 && w4.errorClass !== 'reconciliation' && w4.status === 'pending', JSON.stringify(w4));
+    ok('4 ...and no retry is used up', !!w4 && w4.retryCount === 0, JSON.stringify(w4));
+    const log4b: string[] = [];
+    const r4 = await sq.processQueue(drawer(500, log4b)) as { processed: number; failed: number };
+    ok('4 next run: deposit then withdrawal post, the queue is empty',
+      log4b.join(',') === 'd-slow,w-wait' && r4.failed === 0 && (sq.loadQueue() as QOp[]).length === 0, `${log4b.join(',')} ${JSON.stringify(r4)}`);
+
+    // ---- 5. Bounded: the older operation is parked for good -> the D-44 refusal is parked as before ----
+    clear();
+    put('d-dead', 1, { kind: 'in', amount: 5000 }, { status: 'failed', retryCount: 3, errorClass: 'terminal', error: 'مرفوض' });
+    put('w-park', 2, { kind: 'out', amount: 1000 });
+    await sq.processQueue(drawer(500, []));
+    const w5 = byId('w-park');
+    ok('5 with no older operation still on its way, a D-44 refusal is parked for manual reconciliation (D-44)',
+      !!w5 && w5.errorClass === 'reconciliation' && w5.retryCount === w5.maxRetries && (w5.error || '').includes('(D-44)'), JSON.stringify(w5));
+
+    // ---- 6. Every operation the server did not take is also written to the system log (error radar -> error_logs) ----
+    await new Promise(res => setTimeout(res, 300));
+    const er = await server.ssrLoadModule('/src/lib/error-radar.ts');
+    const logs = er.getErrorRadarLogs() as { message: string; metadata?: Record<string, unknown> }[];
+    const park = logs.find(l => l.message.startsWith('Sync reconciliation: shift_transaction'));
+    ok('6 the parked D-44 refusal is in the error log with its reason and operation', !!park && park.message.includes('(D-44)')
+      && park.metadata?.operation_id === 'w-park' && park.metadata?.kind === 'reconciliation', JSON.stringify(logs.map(l => l.message)));
+    ok('6 a transient server error is logged as a retry', logs.some(l => l.message.startsWith('Sync retry: shift_transaction') && l.message.includes('خطأ عابر')));
+    ok('6 the D-44 wait for an older operation is NOT logged as a failure', !logs.some(l => l.metadata?.operation_id === 'w-wait'));
+    ok('6 ...and it is queued for sending to the server', (er.loadErrorRadarQueue() as unknown[]).length >= 2);
+  } finally {
+    await server.close();
+  }
+  console.log(`queue-order: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

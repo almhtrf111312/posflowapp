@@ -416,6 +416,8 @@ async function sendErrorLogToServer(log: QueuedErrorRadarLog): Promise<SendResul
           occurrences: log.occurrences,
           web_bundle: getCachedWebBundleVersion(),
           breadcrumbs: log.breadcrumbs || [],
+          // The details a diagnostic was recorded with (already scrubbed in captureError), e.g. which sync operation failed.
+          metadata: log.metadata || null,
         } as unknown as Json,
         is_resolved: false,
       });

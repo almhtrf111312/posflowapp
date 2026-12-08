@@ -10,7 +10,7 @@ Subfolders with their own map: auth/, barcode/, cashbox/, dashboard/, debug/, la
 |---|---|---|---|
 | `BarcodeScanner.tsx` | Camera barcode scanner component. | BarcodeScanner | components/barcode/NativeMLKitScanner, components/barcode/OfflineBarcodeScanner |
 | `CategoryManager.tsx` | Category management dialog. | CategoryManager | hooks/language-context, lib/cloud/categories-cloud, lib/sonner-bridge, ui/* |
-| `ExitConfirmDialog.tsx` | Exit confirmation dialog. | ExitConfirmDialog | lib/toast-config, ui/* |
+| `ExitConfirmDialog.tsx` | Exit confirmation dialog. | ExitConfirmDialog | lib/back-button, lib/toast-config, ui/* |
 | `NavLink.tsx` | Router NavLink wrapper. | NavLink | — |
 | `NotificationPermissionPrompt.tsx` | Notification permission prompt. | NotificationPermissionPrompt | hooks/auth-context, lib/native-notifications, ui/* |
 | `PrivacyPolicyScreen.tsx` | First-launch privacy policy screen. | PrivacyPolicyScreen | hooks/language-context, hooks/theme-context, hooks/use-ui-scale, lib/i18n, lib/ui-scale-config, ui/* |

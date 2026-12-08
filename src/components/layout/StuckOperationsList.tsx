@@ -125,7 +125,7 @@ export function StuckOperationsList() {
 
       // 2. تشغيل المزامنة الفورية وربطها بنفس دالة زر المزامنة العلوي
       if (syncNow) {
-        const result = await syncNow(true, op.id);
+        const result = await syncNow(true, op.id, true);
         if (result && (result.targetSuccess || result.processed > 0)) {
           toast.success('تمت مزامنة الفاتورة بنجاح ✓', { id: `retry-${op.id}` });
         } else if (result && result.failed > 0) {

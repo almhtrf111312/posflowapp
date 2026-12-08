@@ -8,6 +8,7 @@ import { useLanguage } from '@/hooks/language-context';
 import { useCloudSyncContext } from '@/providers/CloudSyncProvider';
 import { cn } from '@/lib/utils';
 import { useUserRole } from '@/hooks/user-role-context';
+import { registerBackHandler } from '@/lib/back-button';
 
 interface MainLayoutProps {
   children?: ReactNode;
@@ -55,6 +56,12 @@ export function MainLayout({ children }: MainLayoutProps) {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('sidebar-state', { detail: sidebarOpen }));
   }, [sidebarOpen]);
+
+  // Owner 2026-12-08: the Android Back button closes the open mobile side menu (after any window opened over it).
+  useEffect(() => {
+    if (!sidebarOpen || !isMobile) return;
+    return registerBackHandler(() => setSidebarOpen(false));
+  }, [sidebarOpen, isMobile]);
 
   // Close sidebar on orientation change to prevent stuck overlay
   useOrientationChange(useCallback(() => {

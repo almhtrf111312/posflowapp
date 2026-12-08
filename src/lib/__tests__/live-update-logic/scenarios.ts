@@ -28,11 +28,11 @@ ok('stable device: no notification when an update is staged (owner decision 2026
 ok('update state is "ready" with the staged version', lu.getLiveUpdateState().phase === 'ready' && lu.getLiveUpdateState().version === '1.5.297-w9');
 ok('immediate re-check throttled', (await lu.checkForWebUpdate()) === 'skipped');
 const jit = Number(store.get('posflow_web_check_jitter_ms'));
-ok('jitter persisted within (0,30s]', jit > 0 && jit <= 30_000, String(jit));
-store.set('posflow_web_last_check', String(Date.now() - 60_000));
-ok('1 min since last check: still throttled', (await lu.checkForWebUpdate()) === 'skipped');
-store.set('posflow_web_last_check', String(Date.now() - (2 * 60_000 + jit + 1000)));
-ok('2min+jitter since last check: runs again', (await lu.checkForWebUpdate()) !== 'skipped');
+ok('jitter persisted within (0,10s]', jit > 0 && jit <= 10_000, String(jit));
+store.set('posflow_web_last_check', String(Date.now() - 30_000));
+ok('30 s since last check: still throttled (owner 2026-12-08: every minute)', (await lu.checkForWebUpdate()) === 'skipped');
+store.set('posflow_web_last_check', String(Date.now() - (60_000 + jit + 1000)));
+ok('1min+jitter since last check: runs again', (await lu.checkForWebUpdate()) !== 'skipped');
 
 reset(); lu.setUpdateChannel('beta'); g.__rows = [row('1.5.297-w10', { channel: 'beta' })];
 ok('beta first check downloads beta bundle', (await lu.checkForWebUpdate()) === 'downloaded');
@@ -114,7 +114,7 @@ reset(); g.__rows = [row('1.5.297-w9')];
 const timers: any[] = []; const realSI = g.setInterval; const realCI = g.clearInterval;
 g.setInterval = (fn: any, ms: number) => { timers.push({ fn, ms }); return 1; }; g.clearInterval = () => undefined;
 const dispose = lu.initLiveUpdate();
-ok('periodic tick registered (2 min)', timers.length === 1 && timers[0].ms === 2 * 60 * 1000);
+ok('periodic tick registered (15 s, so a 1-min check is never a tick late)', timers.length === 1 && timers[0].ms === 15 * 1000);
 await timers[0].fn(); await new Promise((r) => setTimeout(r, 50));
 ok('periodic tick triggers a check', g.__queries >= 1 && dl());
 ok('auth listener registered', typeof g.__authCb === 'function');

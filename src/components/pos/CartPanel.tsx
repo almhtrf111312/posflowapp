@@ -1930,7 +1930,8 @@ export function CartPanel({
       )}>
         {/* Cart Header */}
         <div className="p-3 md:p-3.5 border-b border-border/40 bg-transparent">
-          <div className="flex items-center justify-between">
+          {/* Arabic layout (owner 2026-12-08): the title sits on the left; mode/clear/close controls on the right. */}
+          <div className={cn("flex items-center justify-between", isRTL && "flex-row-reverse")}>
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-4 h-4 md:w-5 md:h-5 text-primary" />
               <h2 className="font-bold text-base md:text-lg">{t('pos.shoppingCart')}</h2>
@@ -1955,7 +1956,7 @@ export function CartPanel({
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className={cn("flex items-center gap-2", isRTL && "flex-row-reverse")}>
               {/* مؤشر المزامنة في الخلفية */}
               <BackgroundSyncIndicator
                 state={syncState}
@@ -2093,7 +2094,7 @@ export function CartPanel({
           )}
 
           {/* Customer Name with Autocomplete */}
-          <div className="mt-2 flex gap-1.5">
+          <div className={cn("mt-2 flex gap-1.5", isRTL && "flex-row-reverse")}>
             <div className="flex-1 relative">
               <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10" />
               <Input
@@ -2190,14 +2191,14 @@ export function CartPanel({
                   type="button"
                   onClick={() => onRemoveItem(item.id, item.unit)}
                   aria-label={t('pos.removeFromCart') || 'حذف من السلة'}
-                  className="size-9 rounded-lg text-muted-foreground/70 hover:text-destructive hover:bg-destructive/10 flex items-center justify-center shrink-0 transition-[transform,color,background-color] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative after:absolute after:-inset-1.5 after:content-['']"
+                  className={cn(isRTL && "order-4", "size-9 rounded-lg text-muted-foreground/70 hover:text-destructive hover:bg-destructive/10 flex items-center justify-center shrink-0 transition-[transform,color,background-color] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative after:absolute after:-inset-1.5 after:content-['']")}
                   title={t('pos.removeFromCart') || 'حذف من السلة'}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
 
                 {/* اسم المنتج وشارة الوحدة */}
-                <div className="flex-1 min-w-0 flex flex-col justify-center">
+                <div className={cn("flex-1 min-w-0 flex flex-col justify-center", isRTL && "order-2")}>
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="font-semibold text-xs leading-tight truncate text-foreground" title={item.name}>
                       {item.name}
@@ -2249,7 +2250,7 @@ export function CartPanel({
                 </div>
 
                 {/* أزرار التحكم بالكمية المريحة والمعززة للمس */}
-                <div className="flex items-center gap-1 bg-muted/40 rounded-lg p-0.5 border border-border/30 shrink-0">
+                <div className={cn("flex items-center gap-1 bg-muted/40 rounded-lg p-0.5 border border-border/30 shrink-0", isRTL && "order-1")}>
                   <button
                     type="button"
                     onClick={() => onUpdateQuantity(item.id, -1, item.unit)}
@@ -2275,7 +2276,7 @@ export function CartPanel({
                 </div>
 
                 {/* إجمالي السطر بعملة السلة العامة */}
-                <div className="flex items-center shrink-0 text-end">
+                <div className={cn("flex items-center shrink-0 text-end", isRTL && "order-3")}>
                   <span dir="ltr" className={cn("inline-block font-bold text-xs md:text-sm tabular-nums min-w-[3.4rem] text-end", wholesaleMode ? "text-warning" : "text-primary")}>
                     {formatCurrency(roundForCurr(fromUsd(getItemPrice(item) * item.quantity, selectedCurrency.code, selectedCurrency.rate), selectedCurrency.code), selectedCurrency.symbol, undefined, selectedCurrency.code, selectedCurrency.name)}
                   </span>

@@ -2206,8 +2206,10 @@ export default function Invoices() {
                         : "border-border/80 bg-card text-card-foreground hover:border-primary/40"
                     )}
                   >
+                    {/* السطر الأول (نموذج المالك): زر الخيارات ثم اسم العميل والشارات في البداية، والإجمالي في النهاية */}
+                    <div className="flex items-start gap-2">
                     {/* زر الخيارات ثلاثي النقاط - أعلى البداية (يمين في العربية، يسار في الإنجليزية) بمعيار لمس 44px */}
-                    <div className="absolute start-1.5 top-1.5 z-10" onClick={(e) => e.stopPropagation()}>
+                    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" aria-label={t('common.actions') || 'خيارات'}>
@@ -2249,8 +2251,7 @@ export default function Invoices() {
                       </DropdownMenu>
                     </div>
 
-                    {/* السطر الأول: اسم العميل والشارات الأساسية */}
-                    <div className="flex items-center flex-wrap gap-1.5 ps-12 leading-tight min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5 leading-tight min-w-0 flex-1 pt-1">
                       <span className="font-bold text-foreground text-xs truncate max-w-full" title={invoice.customerName}>{displayCustomerName(invoice.customerName)}</span>
                       
                       {/* طريقة الدفع */}
@@ -2317,40 +2318,14 @@ export default function Invoices() {
                         </Badge>
                       )}
 
-                      {/* شارة الكاشير */}
-                      {invoice.cashierName && (
-                        <Badge variant="outline" className="ms-auto bg-info/15 text-info border-info/30 gap-1">
-                          <User className="w-3 h-3" />
-                          <span>{invoice.cashierName}</span>
-                        </Badge>
-                      )}
                     </div>
-
-                    {/* السطر الثاني: البيانات الوصفية (رقم الفاتورة، التاريخ، عدد المنتجات) */}
-                    <div className="flex items-center gap-2 mt-1.5 text-xs text-muted-foreground flex-wrap">
-                      <span dir="ltr" className="inline-block tabular-nums bg-muted text-foreground/90 font-mono px-1.5 py-0.5 rounded font-semibold text-xs">
-                        #{invoice.id}
-                      </span>
-                      <span dir="ltr" className="inline-block tabular-nums font-mono text-[11px]">
-                        {formatDateTime(new Date(invoice.createdAt))}
-                      </span>
-                      <span className="flex items-center gap-1 font-medium ms-auto">
-                        <ShoppingCart className="w-3 h-3 text-muted-foreground/70" />
-                        <span><span dir="ltr" className="inline-block tabular-nums">{itemCount}</span> {t('invoices.items') || 'عنصر'}</span>
-                      </span>
-                    </div>
-
-                    {/* السطر الثالث والأخير: البيانات المالية بهندسة مريحة للعين وبدون مربعات معقدة */}
-                    <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between">
-                      {/* يمين: إجمالي الفاتورة وقيمتها المعروضة والمقابلة بالدولار */}
-                      <div className="flex items-baseline gap-1.5 flex-wrap">
-                        <span className="text-xs text-muted-foreground font-medium">{t('common.total') || 'الإجمالي'}:</span>
+                      <div className="flex flex-col items-end shrink-0 leading-tight" title={t('common.total') || 'الإجمالي'}>
                         {financials.code === 'USD' ? (
                           <span dir="ltr" className="inline-block tabular-nums font-bold text-success font-mono text-sm whitespace-nowrap">
                             {formatFinancialAmount(invUsdTotal, financials)}
                           </span>
                         ) : (
-                          <div className="inline-flex items-baseline gap-1.5 flex-wrap">
+                          <div className="flex flex-col items-end">
                             <span dir="ltr" className="inline-block tabular-nums font-bold text-foreground font-mono text-sm whitespace-nowrap">
                               {formatFinancialAmount(financials.displayTotal, financials)}
                             </span>
@@ -2360,7 +2335,30 @@ export default function Invoices() {
                           </div>
                         )}
                       </div>
+                    </div>
 
+                    {/* السطر الثاني: البيانات الوصفية (رقم الفاتورة، التاريخ، عدد المنتجات) */}
+                    <div className="flex items-center justify-between gap-2 mt-1.5 text-xs text-muted-foreground flex-wrap">
+                      <span dir="ltr" className="inline-block tabular-nums bg-muted text-foreground/90 font-mono px-1.5 py-0.5 rounded font-semibold text-xs">
+                        #{invoice.id}
+                      </span>
+                      <span dir="ltr" className="inline-block tabular-nums font-mono text-[11px]">
+                        {formatDateTime(new Date(invoice.createdAt))}
+                      </span>
+                    </div>
+
+                    {/* السطر الثالث: عدد العناصر (بداية) وشارة الكاشير (نهاية) */}
+                    <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1 font-medium">
+                        <ShoppingCart className="w-3 h-3 text-muted-foreground/70" />
+                        <span><span dir="ltr" className="inline-block tabular-nums">{itemCount}</span> {t('invoices.items') || 'عنصر'}</span>
+                      </span>
+                      {invoice.cashierName ? (
+                        <Badge variant="outline" className="bg-info/15 text-info border-info/30 gap-1">
+                          <User className="w-3 h-3" />
+                          <span>{invoice.cashierName}</span>
+                        </Badge>
+                      ) : <span />}
                     </div>
 
                   </div>

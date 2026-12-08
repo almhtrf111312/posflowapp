@@ -225,6 +225,19 @@ export const ProductGrid = memo(function ProductGrid({
       {/* Modern Apple-like Header Area */}
       <div data-tour="search-bar" className="px-3 py-3 md:px-5 md:py-5 flex flex-col gap-3 md:gap-4 bg-transparent shrink-0">
         <div className="flex gap-2.5 items-center">
+          {/* Row order (owner 2026-12-08): barcode, search, view toggle - barcode sits under the right thumb in Arabic and mirrors in English. */}
+          {!isRestaurant && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={t('pos.scanBarcode') || 'Scan barcode'}
+              className="h-12 w-12 md:h-14 md:w-14 rounded-full bg-card border border-border/50 shadow-[0_4px_20px_rgb(0,0,0,0.03)] dark:shadow-[0_4px_20px_rgb(0,0,0,0.2)] shrink-0 text-primary hover:bg-primary/5 active:scale-[0.97] transition-[transform,color,background-color,border-color] duration-150"
+              onClick={() => setScannerOpen(true)}
+            >
+              <Barcode className="w-5 h-5 md:w-6 md:h-6" />
+            </Button>
+          )}
+
           <div className="flex-1 relative flex items-center shadow-[0_4px_20px_rgb(0,0,0,0.03)] dark:shadow-[0_4px_20px_rgb(0,0,0,0.2)] rounded-full">
             <Search className="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
             <Input
@@ -244,18 +257,6 @@ export const ProductGrid = memo(function ProductGrid({
               className="ps-12 pe-4 h-12 md:h-14 rounded-full bg-card border border-border/50 text-sm md:text-base shadow-none w-full focus-visible:ring-2 focus-visible:ring-primary/30 transition-[box-shadow,border-color] font-medium"
             />
           </div>
-
-          {!isRestaurant && (
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label={t('pos.scanBarcode') || 'Scan barcode'}
-              className="h-12 w-12 md:h-14 md:w-14 rounded-full bg-card border border-border/50 shadow-[0_4px_20px_rgb(0,0,0,0.03)] dark:shadow-[0_4px_20px_rgb(0,0,0,0.2)] shrink-0 text-primary hover:bg-primary/5 active:scale-[0.97] transition-[transform,color,background-color,border-color] duration-150"
-              onClick={() => setScannerOpen(true)}
-            >
-              <Barcode className="w-5 h-5 md:w-6 md:h-6" />
-            </Button>
-          )}
 
           {/* Mobile View Toggle */}
           <button

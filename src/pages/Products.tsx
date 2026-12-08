@@ -2383,6 +2383,23 @@ export default function Products() {
       <div className="flex-shrink-0 px-3 md:px-6 pb-2 md:pb-3">
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
+            {/* Row order (owner 2026-12-08): barcode, search, view toggles - barcode on the right in Arabic, mirrored in English */}
+            {!isRestaurant && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="flex-shrink-0"
+                aria-label={mainTab === 'archive' ? t('products.scanBarcodeArchive') : t('products.barcode')}
+                onClick={() => {
+                  setScanTarget(mainTab === 'archive' ? 'archive' : 'search');
+                  try { localStorage.setItem('posflow_scan_target', mainTab === 'archive' ? 'archive' : 'search'); } catch { /* ignore */ }
+                  setScannerOpen(true);
+                }}
+                title={mainTab === 'archive' ? t('products.scanBarcodeArchive') : undefined}
+              >
+                <ScanLine className="w-4 h-4" />
+              </Button>
+            )}
             <div className="relative flex-1 min-w-0">
               <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
@@ -2404,22 +2421,6 @@ export default function Products() {
                 </Button>
               )}
             </div>
-            {!isRestaurant && (
-              <Button
-                variant="outline"
-                size="icon"
-                className="flex-shrink-0"
-                aria-label={mainTab === 'archive' ? t('products.scanBarcodeArchive') : t('products.barcode')}
-                onClick={() => {
-                  setScanTarget(mainTab === 'archive' ? 'archive' : 'search');
-                  try { localStorage.setItem('posflow_scan_target', mainTab === 'archive' ? 'archive' : 'search'); } catch { /* ignore */ }
-                  setScannerOpen(true);
-                }}
-                title={mainTab === 'archive' ? t('products.scanBarcodeArchive') : undefined}
-              >
-                <ScanLine className="w-4 h-4" />
-              </Button>
-            )}
             
             {/* View Mode Buttons */}
             <div className="flex items-center bg-muted rounded-xl p-0.5 shrink-0">
@@ -2743,14 +2744,7 @@ export default function Products() {
                   >
                     {/* Line 1: Full Product Name + Action Buttons on Left */}
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <h3
-                        className="font-semibold text-foreground text-sm leading-tight truncate flex-1 min-w-0 cursor-pointer hover:text-primary transition-colors"
-                        title={product.name}
-                        onClick={() => openEditDialog(product)}
-                      >
-                        {product.name}
-                      </h3>
-
+                      {/* Actions first in the row: right side in Arabic (owner 2026-12-08), left in English */}
                       {/* Compact Quick Actions */}
                       {canAddProducts && (
                         <div className="flex items-center gap-1 shrink-0">
@@ -2778,6 +2772,14 @@ export default function Products() {
                           </Button>
                         </div>
                       )}
+                      <h3
+                        className="font-semibold text-foreground text-sm leading-tight truncate flex-1 min-w-0 cursor-pointer hover:text-primary transition-colors"
+                        title={product.name}
+                        onClick={() => openEditDialog(product)}
+                      >
+                        {product.name}
+                      </h3>
+
                     </div>
 
                     {/* Line 2: Stock on Right + Clean Buy & Sell Price Badges on Left */}
@@ -2860,6 +2862,34 @@ export default function Products() {
                     className="bg-card rounded-2xl p-2.5 border border-border shadow-2xs hover:border-border/80 transition-colors fade-in"
                   >
                     <div className="flex items-center justify-between gap-2.5">
+                      {/* Actions first in the row: right side in Arabic (owner 2026-12-08), left in English */}
+                      {/* Vertically Stacked Actions */}
+                      {canAddProducts && (
+                        <div className="flex flex-col gap-1 shrink-0 justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-11 sm:size-9"
+                            onClick={() => openEditDialog(product)}
+                            title={t('common.edit') || 'تعديل'}
+                            aria-label={t('common.edit') || 'تعديل'}
+                          >
+                            <Edit className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-11 sm:size-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => openDeleteDialog(product)}
+                            title={t('common.delete') || 'حذف'}
+                            aria-label={t('common.delete') || 'حذف'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      )}
                       {/* Right: Product Thumbnail Image (Enlarged ~28% to 72x72px) */}
                       <div className="size-[5.14rem] rounded-xl bg-muted/40 overflow-hidden border border-border shrink-0 aspect-square flex items-center justify-center shadow-2xs">
                         <ProductImage
@@ -2963,33 +2993,6 @@ export default function Products() {
                         </div>
                       </div>
 
-                      {/* Left: Vertically Stacked Actions */}
-                      {canAddProducts && (
-                        <div className="flex flex-col gap-1 shrink-0 justify-center">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="size-11 sm:size-9"
-                            onClick={() => openEditDialog(product)}
-                            title={t('common.edit') || 'تعديل'}
-                            aria-label={t('common.edit') || 'تعديل'}
-                          >
-                            <Edit className="w-4 h-4" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="size-11 sm:size-9 text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => openDeleteDialog(product)}
-                            title={t('common.delete') || 'حذف'}
-                            aria-label={t('common.delete') || 'حذف'}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      )}
                     </div>
                   </div>
                 );

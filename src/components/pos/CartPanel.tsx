@@ -643,7 +643,9 @@ export function CartPanel({
     }
 
     if (!isRealCustomerSelected(customerName)) {
-      showToast.error(t('pos.enterCustomerName') || 'يرجى تحديد عميل مسجل لتسجيل الدين');
+      // Same text as title and description: SmartToast then shows the message alone (no redundant small «خطأ» label).
+      const customerRequiredMsg = t('pos.enterCustomerName') || 'يرجى تحديد عميل مسجل لتسجيل الدين';
+      showToast.error(customerRequiredMsg, { description: customerRequiredMsg });
       return;
     }
 
@@ -1163,7 +1165,7 @@ export function CartPanel({
       if (globalLock.lockId) releaseLock(globalLock.lockId);
       savingRef.current = false;
       setIsSaving(false);
-      showToast.error('لا يمكن اعتماد الفاتورة كدين أو بيع مركب بدون تحديد عميل مسجل.');
+      showToast.error('لا يمكن اعتماد الفاتورة كدين أو بيع مركب بدون تحديد عميل مسجل.', { description: 'لا يمكن اعتماد الفاتورة كدين أو بيع مركب بدون تحديد عميل مسجل.' });
       return;
     }
 
@@ -2065,10 +2067,6 @@ export function CartPanel({
           {/* شريط اختيار العملة المفعلة للقبض داخل السلة: يظهر فقط إذا كان هناك أكثر من عملة واحدة مفعلة */}
           {activeCartCurrencies && activeCartCurrencies.length > 1 && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 mt-1.5 scrollbar-none">
-              <span className="text-[11px] font-medium text-muted-foreground shrink-0 flex items-center gap-1">
-                <Coins className="w-3.5 h-3.5 text-primary" />
-                <span>{t('pos.cartCurrency') || 'عملة السلة'}:</span>
-              </span>
               {activeCartCurrencies.map((curr) => {
                 const isSelected = selectedCurrency.code === curr.code;
                 return (
@@ -2090,6 +2088,10 @@ export function CartPanel({
                   </button>
                 );
               })}
+              <span className="ms-auto text-[11px] font-medium text-muted-foreground shrink-0 flex items-center gap-1">
+                <Coins className="w-3.5 h-3.5 text-primary" />
+                <span>{t('pos.cartCurrency') || 'عملة السلة'}:</span>
+              </span>
             </div>
           )}
 

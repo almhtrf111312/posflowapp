@@ -815,8 +815,8 @@ export default function Expenses() {
               className="bg-card rounded-2xl border border-border p-3 md:p-3.5 relative overflow-hidden transition-all duration-200 hover:shadow-md hover:border-primary/40 fade-in"
               style={{ animationDelay: `${index * 30}ms` }}
             >
-              {/* 3-Dots Dropdown Menu in Top-End */}
-              <div className="absolute end-2 top-2 z-10">
+              {/* 3-Dots Dropdown Menu in Top-Start: right in Arabic (owner 2026-12-08), left in English */}
+              <div className="absolute start-2 top-2 z-10">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -843,7 +843,7 @@ export default function Expenses() {
               </div>
 
               {/* Title & Amount Row */}
-              <div className="flex items-start justify-between gap-2 pe-12">
+              <div className="flex items-start justify-between gap-2 ps-12">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
                     <Receipt className="w-4 h-4" />

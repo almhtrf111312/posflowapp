@@ -2206,8 +2206,8 @@ export default function Invoices() {
                         : "border-border/80 bg-card text-card-foreground hover:border-primary/40"
                     )}
                   >
-                    {/* زر الخيارات ثلاثي النقاط - أعلى النهاية بمعيار لمس 44px */}
-                    <div className="absolute end-1.5 top-1.5 z-10" onClick={(e) => e.stopPropagation()}>
+                    {/* زر الخيارات ثلاثي النقاط - أعلى البداية (يمين في العربية، يسار في الإنجليزية) بمعيار لمس 44px */}
+                    <div className="absolute start-1.5 top-1.5 z-10" onClick={(e) => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" aria-label={t('common.actions') || 'خيارات'}>
@@ -2250,7 +2250,7 @@ export default function Invoices() {
                     </div>
 
                     {/* السطر الأول: اسم العميل والشارات الأساسية */}
-                    <div className="flex items-center flex-wrap gap-1.5 pe-12 leading-tight min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5 ps-12 leading-tight min-w-0">
                       <span className="font-bold text-foreground text-xs truncate max-w-full" title={invoice.customerName}>{displayCustomerName(invoice.customerName)}</span>
                       
                       {/* طريقة الدفع */}

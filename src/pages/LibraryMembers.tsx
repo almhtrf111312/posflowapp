@@ -297,29 +297,6 @@ export default function LibraryMembers() {
           ) : (
             filteredMembers.map(member => (
               <div key={member.id} className="bg-card rounded-xl border border-border p-4 flex items-center justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="font-semibold text-foreground truncate">{member.name}</p>
-                    {member.membershipStatus === 'active' ? (
-                      <Badge variant="outline" className="bg-success/15 text-success border-success/30">{isEn ? "Active" : "نشط"}</Badge>
-                    ) : (
-                      <Badge variant="outline" className="bg-destructive/15 text-destructive border-destructive/30">{isEn ? "Suspended" : "معلّق"}</Badge>
-                    )}
-                  </div>
-                  <div className="flex items-center flex-wrap gap-3 mt-1 text-xs text-muted-foreground">
-                    {member.phone && <span dir="ltr" className="inline-block tabular-nums">{member.phone}</span>}
-                    <span>
-                      {isEn ? "Active loans:" : "إعارات نشطة:"}{' '}
-                      <span dir="ltr" className="inline-block tabular-nums">{activeLoansByMember(member.id)}</span>
-                    </span>
-                    {member.lateFees > 0 && (
-                      <span className="text-destructive">
-                        {isEn ? "Fines:" : "غرامات:"}{' '}
-                        <span dir="ltr" className="inline-block tabular-nums">{formatNumber(member.lateFees)}</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <Button
                     variant="ghost"
@@ -345,6 +322,29 @@ export default function LibraryMembers() {
                   >
                     <Trash2 className="w-4 h-4" />
                   </Button>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="font-semibold text-foreground truncate">{member.name}</p>
+                    {member.membershipStatus === 'active' ? (
+                      <Badge variant="outline" className="bg-success/15 text-success border-success/30">{isEn ? "Active" : "نشط"}</Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-destructive/15 text-destructive border-destructive/30">{isEn ? "Suspended" : "معلّق"}</Badge>
+                    )}
+                  </div>
+                  <div className="flex items-center flex-wrap gap-3 mt-1 text-xs text-muted-foreground">
+                    {member.phone && <span dir="ltr" className="inline-block tabular-nums">{member.phone}</span>}
+                    <span>
+                      {isEn ? "Active loans:" : "إعارات نشطة:"}{' '}
+                      <span dir="ltr" className="inline-block tabular-nums">{activeLoansByMember(member.id)}</span>
+                    </span>
+                    {member.lateFees > 0 && (
+                      <span className="text-destructive">
+                        {isEn ? "Fines:" : "غرامات:"}{' '}
+                        <span dir="ltr" className="inline-block tabular-nums">{formatNumber(member.lateFees)}</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             ))

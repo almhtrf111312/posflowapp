@@ -73,7 +73,49 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
   return (
     <div className="rounded-2xl border border-border bg-card p-2 shadow-2xs fade-in" data-testid="product-large-card">
       <div className="flex items-stretch gap-2.5">
-        {/* Right (RTL start): name, stock, divider, price lines */}
+        {/* Image third with ⋯ menu and stock badge: first in the row, so it sits on the right in Arabic and on the left in English */}
+        <div className="relative w-[30%] min-w-[84px] max-w-[150px] shrink-0 overflow-hidden rounded-xl bg-muted/50">
+          <div className="flex h-full min-h-[96px] items-center justify-center p-1.5 pb-7">
+            <ProductImage
+              imageUrl={p.image || undefined}
+              alt={p.name}
+              className="h-full min-h-[80px] max-h-[112px] w-full bg-transparent object-contain"
+              iconClassName="h-10 w-10 text-muted-foreground/40"
+            />
+          </div>
+          {p.canEdit && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="absolute start-0.5 top-0.5 flex h-8 w-8 items-center justify-center rounded-full text-foreground/80 hover:bg-background/60"
+                  aria-label={p.moreLabel}
+                  title={p.moreLabel}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onClick={p.onEdit}><Edit className="h-4 w-4" />{p.editLabel}</DropdownMenuItem>
+                <DropdownMenuItem onClick={p.onDelete} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4" />{p.deleteLabel}</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {p.status && (
+            <span
+              className={cn(
+                'absolute inset-x-1.5 bottom-1.5 truncate rounded-full px-2 py-0.5 text-center text-[11px] font-bold',
+                p.status === 'out_of_stock' ? 'bg-destructive text-destructive-foreground'
+                  : p.status === 'low_stock' ? 'bg-warning text-warning-foreground'
+                  : 'bg-success text-success-foreground',
+              )}
+            >
+              {p.statusLabel}
+            </span>
+          )}
+        </div>
+
+        {/* Details: right of the image in English, left of it in Arabic (owner 2026-12-08: image + ⋯ under the right thumb in Arabic) */}
         <div className="min-w-0 flex-1 py-1 ps-1.5">
           <h3
             className="cursor-pointer break-words text-[15px] font-bold leading-snug text-foreground transition-colors hover:text-primary sm:text-base"
@@ -98,47 +140,6 @@ export function ProductLargeCard(p: ProductLargeCardProps) {
           </div>
         </div>
 
-        {/* Left (RTL end): image third with ⋯ menu and stock badge */}
-        <div className="relative w-[30%] min-w-[84px] max-w-[150px] shrink-0 overflow-hidden rounded-xl bg-muted/50">
-          <div className="flex h-full min-h-[96px] items-center justify-center p-1.5 pb-7">
-            <ProductImage
-              imageUrl={p.image || undefined}
-              alt={p.name}
-              className="h-full min-h-[80px] max-h-[112px] w-full bg-transparent object-contain"
-              iconClassName="h-10 w-10 text-muted-foreground/40"
-            />
-          </div>
-          {p.canEdit && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="absolute end-0.5 top-0.5 flex h-8 w-8 items-center justify-center rounded-full text-foreground/80 hover:bg-background/60"
-                  aria-label={p.moreLabel}
-                  title={p.moreLabel}
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={p.onEdit}><Edit className="h-4 w-4" />{p.editLabel}</DropdownMenuItem>
-                <DropdownMenuItem onClick={p.onDelete} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4" />{p.deleteLabel}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {p.status && (
-            <span
-              className={cn(
-                'absolute inset-x-1.5 bottom-1.5 truncate rounded-full px-2 py-0.5 text-center text-[11px] font-bold',
-                p.status === 'out_of_stock' ? 'bg-destructive text-destructive-foreground'
-                  : p.status === 'low_stock' ? 'bg-warning text-warning-foreground'
-                  : 'bg-success text-success-foreground',
-              )}
-            >
-              {p.statusLabel}
-            </span>
-          )}
-        </div>
       </div>
     </div>
   );

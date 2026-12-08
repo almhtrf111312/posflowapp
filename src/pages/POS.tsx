@@ -19,7 +19,7 @@ import { VariantPickerDialog } from '@/components/pos/VariantPickerDialog';
 import { LoanQuickDialog } from '@/components/pos/LoanQuickDialog';
 
 import { Sidebar } from '@/components/layout/Sidebar';
-import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED, OPEN_BOTTOM_NAV_OPTIONS_EVENT } from '@/components/layout/BottomNav';
+import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED } from '@/components/layout/BottomNav';
 import { useQuickNavMode } from '@/lib/quick-nav-mode';
 
 import { Sheet, SheetContent } from '@/components/ui/sheet';
@@ -2309,7 +2309,7 @@ export default function POS() {
 
           hideMaintenance={hideMaintenanceSection}
 
-          onMenuClick={() => (usesBottomNav ? window.dispatchEvent(new Event(OPEN_BOTTOM_NAV_OPTIONS_EVENT)) : setSidebarOpen(true))}
+          onMenuClick={usesBottomNav ? undefined : () => setSidebarOpen(true)}
 
         />
 
@@ -2597,7 +2597,7 @@ export default function POS() {
           (-translate-x-1/2), so the button jumped half its width to the side under the finger and the release landed on
           the product. It is now centred without a transform (inset-x-0 mx-auto), and ::before adds a 12px touch margin. */}
 
-      {(isMobile || isTablet) && (
+      {(isMobile || isTablet) && cartItemsCount > 0 && (
 
         <Button
 

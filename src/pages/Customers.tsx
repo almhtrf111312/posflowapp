@@ -518,7 +518,7 @@ export default function Customers() {
                   className="bg-card rounded-2xl p-3 border border-border shadow-xs relative hover:border-primary/40 active:scale-[0.99] transition-[border-color,transform] cursor-pointer select-none"
                 >
                   {/* Top-End Options Menu */}
-                  <div className="absolute end-2 top-2 z-10" onClick={(e) => e.stopPropagation()}>
+                  <div className="absolute start-2 top-2 z-10" onClick={(e) => e.stopPropagation()}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" aria-label={t('common.actions') || 'خيارات'}>
@@ -554,7 +554,7 @@ export default function Customers() {
                   </div>
 
                   {/* Header Row: Customer Name & Status Badges */}
-                  <div className="flex items-center gap-2 pe-12 flex-wrap min-w-0">
+                  <div className="flex items-center gap-2 ps-12 flex-wrap min-w-0">
                     <span className="font-bold text-foreground text-sm truncate max-w-full" title={customer.name}>{customer.name}</span>
                     {customer.totalDebt > 0 ? (
                       <Badge variant="outline" className="bg-destructive/15 text-destructive border-destructive/30">

@@ -729,7 +729,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
                 className="bg-card rounded-2xl p-3 border border-border shadow-xs relative hover:border-primary/40 active:scale-[0.99] transition-[border-color,transform] cursor-pointer select-none"
               >
                 {/* Top-End Options Dropdown */}
-                <div className="absolute end-2 top-2 z-10" onClick={(e) => e.stopPropagation()}>
+                <div className="absolute start-2 top-2 z-10" onClick={(e) => e.stopPropagation()}>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" aria-label={isEn ? 'Options' : 'خيارات'}>
@@ -782,7 +782,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
                 </div>
 
                 {/* Header Row: Customer Name & Badges */}
-                <div className="flex items-center gap-2 pe-12 flex-wrap min-w-0">
+                <div className="flex items-center gap-2 ps-12 flex-wrap min-w-0">
                   <span className="font-bold text-foreground text-sm truncate max-w-full" title={debt.customerName}>{debt.customerName}</span>
                   <Badge variant="outline" className={cn(
                     "gap-1",

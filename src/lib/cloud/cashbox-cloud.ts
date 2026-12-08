@@ -8,7 +8,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 const sb = supabase;
 import { getCurrentUserId, setCurrentUserId, getOwnerIdForInsert } from '../supabase-store';
-import { addToQueue, addToQueueIfNotExists } from '../sync-queue';
+import { addToQueue, addToQueueIfNotExists, hasQueueBacklog, requestQueueSync } from '../sync-queue';
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { isNetworkFailure } from '../store-credit-op';
 import { roundCurrency } from '../utils';
@@ -134,7 +134,10 @@ export const closeShiftCloud = async (params: {
 
   // The server computes the expected balance and the variance from the shift transactions.
   // There is no direct table write: on failure the same atomic call is queued for retry.
+  // Older operations still waiting in the queue (movements of this shift): the close takes its turn AFTER them
+  // (owner 2026-12-08), otherwise they would reach a closed shift and be parked (F-20).
   try {
+    if (hasQueueBacklog()) throw new Error('older operations are waiting in the sync queue: closing takes its turn');
     const { data, error } = await sb.rpc('close_cash_shift_atomic', {
       _shift_id: params.shiftId,
       _actual_balance: actualBalance,
@@ -152,6 +155,7 @@ export const closeShiftCloud = async (params: {
     console.warn('[cashbox-cloud] atomic shift close failed, queued for retry:', e);
     try {
       addToQueue('shift_close', { shiftId: params.shiftId, actualBalance, varianceReason, decision: params.decision || 'accept', counts: params.counts || null }, 10);
+      requestQueueSync();
     } catch { /* noop */ }
     return false;
   }
@@ -208,11 +212,13 @@ export const addShiftTransactionCloud = async (params: {
   if (params.exchangeRate !== undefined) payload.exchange_rate = params.exchangeRate;
 
   try {
+    // Older operations still waiting in the queue: this movement takes its turn behind them (owner 2026-12-08).
+    if (hasQueueBacklog()) throw new Error('older operations are waiting in the sync queue: queued behind them');
     await writeShiftTransactionRow(payload);
     return true;
   } catch (e) {
     console.warn('[cashbox-cloud] tx insert failed, queued:', e);
-    try { addToQueue('shift_transaction', payload); } catch { /* noop */ }
+    try { addToQueue('shift_transaction', payload); requestQueueSync(); } catch { /* noop */ }
     return false;
   }
 };
@@ -588,6 +594,8 @@ export async function recordShiftFxCloud(p: {
     return 'queued';
   };
   if (isLocalDataMode()) return enqueue();
+  // Older operations still waiting in the queue: the exchange takes its turn behind them (owner 2026-12-08).
+  if (hasQueueBacklog()) { const q = await enqueue(); requestQueueSync(); return q; }
   let error: unknown = null;
   try { ({ error } = await sb.rpc('record_shift_fx_atomic', args)); } catch (e) { error = e; }
   if (error && isNetworkFailure(error)) return enqueue();

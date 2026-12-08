@@ -27,12 +27,11 @@ const CHANNEL_KEY = 'posflow_update_channel';
 const LAST_CHECK_KEY = 'posflow_web_last_check';
 const BUNDLE_VERSION_KEY = 'posflow_web_bundle_version';
 const TRIED_KEY = 'posflow_web_tried_versions';
-/** Production cadence (owner decision 2026-12-04: near-immediate pickup; 2026-12-08: every minute during development,
- *  longer later). A short poll so a published update is seen within ~1 min on any open device and applied when the user
- *  next closes the app, with a tiny per-device offset so devices don't all hit the server on the same second. The query is
- *  one indexed SELECT limit 1 (cheap at scale). Silent: it never shows «جاري المزامنة». */
-const CHECK_INTERVAL_MS = 60 * 1000;
-const JITTER_MAX_MS = 10 * 1000;
+/** Production cadence (owner 2026-12-08: background check once an hour; the sync button checks at once). The open app also
+ *  checks on start and when it returns to the foreground. A per-device offset keeps devices from hitting the server on the
+ *  same second. The query is one indexed SELECT limit 1 (cheap at scale). Silent: it never shows «جاري المزامنة». */
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const JITTER_MAX_MS = 5 * 60 * 1000;
 const JITTER_KEY = 'posflow_web_check_jitter_ms';
 /** TEST-ONLY: beta (owner's own) devices check often so a fresh test bundle is not missed. Customers are never on beta. */
 const BETA_CHECK_INTERVAL_MS = 60 * 1000;
@@ -41,7 +40,7 @@ const EVENTS_KEY = 'posflow_lu_events';
 const MAX_EVENTS = 40;
 /** How often the open app asks "is a check due?" (cheap: a localStorage read unless the throttle has expired). Shorter
  *  than the interval so a due check is not delayed by a whole extra tick. */
-const PERIODIC_TICK_MS = 15 * 1000;
+const PERIODIC_TICK_MS = 60 * 1000;
 
 export type UpdateChannel = 'beta' | 'stable';
 
@@ -442,7 +441,7 @@ export function initLiveUpdate(): () => void {
   void markAppReady();
   const timer = setTimeout(() => { void checkForWebUpdate(); }, FIRST_CHECK_DELAY_MS);
   // A POS tablet can stay open for days without ever going to the background: re-check periodically (the throttle inside
-  // checkForWebUpdate keeps the real network cadence at ~1 min + a small per-device offset) and right after a user signs in.
+  // checkForWebUpdate keeps the real network cadence at ~1 hour + a small per-device offset) and right after a user signs in.
   const periodic = setInterval(() => { void checkForWebUpdate(); }, PERIODIC_TICK_MS);
   const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN') setTimeout(() => { void checkForWebUpdate(); }, 3000);

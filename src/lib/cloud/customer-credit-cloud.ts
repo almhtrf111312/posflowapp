@@ -1,7 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { assertCurrencyUsable } from '../money-engine';
 import { emitEvent, EVENTS } from '@/lib/events';
-import { addUniqueOperation } from '@/lib/sync-queue';
+import { addUniqueOperation, hasQueueBacklog, requestQueueSync } from '@/lib/sync-queue';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { submitCreditOperation, STORE_CREDIT_QUEUE_TYPE, type CreditOpData, type CreditOpResult } from '@/lib/store-credit-op';
 import { activeShiftCurrencyRefusal } from '@/lib/cashbox-store';
@@ -36,12 +36,13 @@ export async function setCreditLimit(customerId: string, limit: number | null) {
 // request never reached the server the operation is queued with that same id (sync-queue type 'store_credit_op').
 function creditDeps(onLocalPayout?: (d: CreditOpData) => void) {
   return {
-    offline: () => isAppOffline(),
+    // Offline, or older operations are still waiting in the queue: this one takes its turn behind them (owner 2026-12-08).
+    offline: () => isAppOffline() || hasQueueBacklog(),
     rpc: async (fn: string, args: Record<string, unknown>) => {
       const { error } = await (supabase.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ error: unknown }>)(fn, args);
       return { error };
     },
-    enqueue: (d: CreditOpData) => { addUniqueOperation(STORE_CREDIT_QUEUE_TYPE, { ...d }, `store_credit:${d.operationId}`); },
+    enqueue: (d: CreditOpData) => { addUniqueOperation(STORE_CREDIT_QUEUE_TYPE, { ...d }, `store_credit:${d.operationId}`); if (!isAppOffline()) requestQueueSync(); },
     onLocalPayout,
     // D-44: offline, the device's open shift must hold the currency it pays out.
     localDrawerRefusal: (d: CreditOpData) => activeShiftCurrencyRefusal(d.shiftId, d.currency || 'USD', d.currencyAmount ?? d.amount),

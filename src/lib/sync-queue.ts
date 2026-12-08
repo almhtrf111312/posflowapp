@@ -571,6 +571,31 @@ export const getQueueStatus = (): SyncQueueStatus => {
 };
 
 /**
+ * Owner 2026-12-08 (second round): a new operation made ONLINE must not reach the server ahead of older operations that are
+ * still waiting in the queue (an old deposit not yet uploaded, then a withdrawal that the server refuses for the balance).
+ * While anything is waiting or retryable, the money paths queue the new operation too (it takes its turn, oldest first)
+ * instead of sending it directly. Operations parked for manual reconciliation do not count: they never go out by themselves.
+ */
+export const hasQueueBacklog = (): boolean => {
+  try {
+    return loadQueue().some(op =>
+      op.status === 'pending' || op.status === 'processing' || (op.status === 'failed' && op.retryCount < op.maxRetries));
+  } catch {
+    return false;
+  }
+};
+
+/** Asks the app to run the queue now (the sync provider listens): used after an online operation was queued behind the backlog. */
+export const SYNC_REQUEST_EVENT = 'posflow:sync-request';
+export const requestQueueSync = (): void => {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event(SYNC_REQUEST_EVENT));
+    }
+  } catch { /* the next periodic run picks it up */ }
+};
+
+/**
  * Owner 2026-12-08: every operation the server did not take is also reported to the system log (error_logs, through the
  * error radar: kept on the device and sent when online), so the developer sees what happened to which user. Network
  * deferrals, subscription waits and the D-44 "older operation still on its way" wait are expected and not reported.

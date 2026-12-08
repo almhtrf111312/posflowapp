@@ -13,6 +13,6 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `PageHeader.tsx` | Page header. | PageHeader | — | — |
 | `Sidebar.tsx` | Sidebar and mobile menu trigger. | Sidebar, MobileMenuTrigger | NetworkStatusIndicator, SyncStatusMenu, hooks/auth-context, hooks/language-context, hooks/license-context, hooks/notifications-context, hooks/use-mobile, hooks/use-support-unread (+5) | tbl: app_settings |
 | `StuckOperationsList.tsx` | List of stuck sync-queue operations with retry/discard. | StuckOperationsList | lib/drawer-currency, lib/events, lib/sonner-bridge, lib/sync-recovery, providers/CloudSyncProvider, ui/* | — |
-| `SyncStatusMenu.tsx` | Sync status menu. | SyncStatusMenu | StuckOperationsList, UpdateReadyCard, hooks/language-context, hooks/use-network-status, lib/events, lib/live-update, lib/recurring-expenses-store, lib/sonner-bridge (+6) | — |
+| `SyncStatusMenu.tsx` | Sync status menu. | SyncStatusMenu | StuckOperationsList, UpdateReadyCard, hooks/language-context, hooks/use-network-status, lib/events, lib/live-update, lib/recurring-expenses-store, lib/sonner-bridge (+7) | — |
 | `UpdateReadyCard.tsx` | Sync-menu card for Live Update: download progress bar, then an «apply update» button that restarts on the new version (auto update still applies on leaving the app) | UpdateReadyCard | lib/live-update, lib/sonner-bridge, ui/* | — |
 | `tab-paths.ts` | Maps a pathname to its primary keep-alive tab path. | getBaseTabPath | — | — |

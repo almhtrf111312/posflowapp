@@ -156,13 +156,19 @@ async function real() {
     st.__offline = false; st.__rpcDown = true;
     eq('C3 a request that never reached the server is queued', await fx('USD', 10, 10, 'TRY', 340, 10, 'fx-op-000003'), 'queued');
     eq('C3 ...two exchanges queued', fxOps().length, 2);
+    // The next two cases are about the ONLINE path with nothing waiting; since 2026-12-08 an online operation queues behind older
+    // waiting ones, so the two exchanges queued above are set aside for them and put back afterwards (same ids, same data).
+    const waiting = queue();
+    for (const o of waiting) sq.removeFromQueue(o.id);
     st.__rpcDown = false; st.__rpcError = 'رصيد USD في الدرج لا يكفي: المتاح 70.00، المطلوب 500.00 — سجّل تحويل عملة أولاً (D-44)';
     const e2 = await rejects(fx('USD', 500, 500, 'TRY', 17000, 500, 'fx-op-000004'));
-    ok('C3 the server refusal is shown, not queued', !!e2 && e2.includes('(D-44)') && fxOps().length === 2, e2 || '');
+    ok('C3 the server refusal is shown, not queued', !!e2 && e2.includes('(D-44)') && fxOps().length === 0, e2 || '');
     st.__rpcError = undefined;
     eq('C3 online success', await fx('USD', 1, 1, 'TRY', 34, 1, 'fx-op-000005'), 'done');
     const onlineCall = st.__rpc.filter((c: { fn: string; args: Record<string, unknown> }) => c.args?._operation_id === 'fx-op-000005').pop();
     ok('C3 ...an online exchange sends no time (the server time is the exchange time)', !!onlineCall && !('_occurred_at' in onlineCall.args), JSON.stringify(onlineCall));
+    for (const o of waiting) localStorage.setItem('posflow_sync_pending_' + o.id, JSON.stringify(o));
+    eq('C3 ...the two waiting exchanges are back in the queue', fxOps().length, 2);
 
     // ---- C4. replay ----
     st.__rpc.length = 0;

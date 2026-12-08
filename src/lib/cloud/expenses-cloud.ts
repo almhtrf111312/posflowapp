@@ -12,7 +12,7 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 const sb = supabase;
 import { emitEvent, EVENTS } from '../events';
-import { addToQueue } from '../sync-queue';
+import { addToQueue, hasQueueBacklog, requestQueueSync } from '../sync-queue';
 import { triggerAutoBackup } from '../local-auto-backup';
 import { loadPartnersCloud, updatePartnerCloud, invalidatePartnersCache } from './partners-cloud';
 import { removeOperatingExpense } from '../profits-store';
@@ -371,9 +371,15 @@ export const addExpenseCloud = async (expenseData: {
     return localExpense;
   };
 
-  // 1. Offline fallback
+  // 1. Offline fallback — or older operations are still waiting in the queue: this one takes its turn behind them
+  // (owner 2026-12-08: strictly oldest first; sending it directly could reach the server before an older deposit).
   if (isLocalDataMode()) {
     return saveToLocalAndQueue();
+  }
+  if (hasQueueBacklog()) {
+    const saved = saveToLocalAndQueue();
+    requestQueueSync();
+    return saved;
   }
 
   // 2. Atomic RPC (the only write path). Database rejections are surfaced to the user as-is.
@@ -429,8 +435,9 @@ export const reverseExpenseWithResultCloud = async (
   shiftId?: string | null,
 ): Promise<ExpenseReversal> => {
   let result: ExpenseReversal;
-  if (isLocalDataMode()) {
+  if (isLocalDataMode() || hasQueueBacklog()) {
     addToQueue('expense_reverse', { id, reason, shiftId: shiftId ?? null });
+    if (!isLocalDataMode()) requestQueueSync();
     result = { queued: true, alreadyReversed: false, cashRefunded: false };
   } else {
     const { data: rpcData, error } = await sb.rpc('delete_expense_atomic', {

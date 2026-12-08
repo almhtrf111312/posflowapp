@@ -8,6 +8,7 @@
 //  4. An older operation that has not reached the server yet (transient error) makes a later D-44 refusal wait (pending,
 //     no retry used) instead of parking it for manual reconciliation; the next run posts both in order.
 //  5. Bounded: when the older operation is itself parked/terminal, the later D-44 refusal is parked as before (D-44).
+//  7. A new operation made ONLINE while older ones wait is queued behind them (hasQueueBacklog), not sent ahead.
 //  6. Each operation the server did not take is reported to the system log (error radar), the expected waits are not.
 import { createServer } from 'vite';
 import path from 'node:path';
@@ -43,6 +44,7 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: [
       { find: /^(\.\/|\.\.\/|@\/lib\/)(supabase-store|secure-storage|sync-history|demo-data|subscription-lock|cancellation-registry|data-epoch|events)$/, replacement: STUBS },
+      { find: /^\.\/partners-cloud$/, replacement: STUBS },
       { find: /^@\/hooks\/(user-role-context|use-network-status|use-smart-toast)$/, replacement: STUBS },
       { find: '@/integrations/supabase/client', replacement: STUBS },
       { find: '@', replacement: path.join(ROOT, 'src') },
@@ -142,6 +144,26 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
     ok('6 a transient server error is logged as a retry', logs.some(l => l.message.startsWith('Sync retry: shift_transaction') && l.message.includes('خطأ عابر')));
     ok('6 the D-44 wait for an older operation is NOT logged as a failure', !logs.some(l => l.metadata?.operation_id === 'w-wait'));
     ok('6 ...and it is queued for sending to the server', (er.loadErrorRadarQueue() as unknown[]).length >= 2);
+
+    // ---- 7. An operation made ONLINE while older ones wait goes into the queue behind them (second round, same day) ----
+    clear();
+    const st = globalThis as unknown as { __offline: boolean; __rpc: { fn: string }[] };
+    ok('7 empty queue: no backlog', sq.hasQueueBacklog() === false);
+    const cc = await server.ssrLoadModule('/src/lib/cloud/cashbox-cloud.ts');
+    const fx = { shiftId: 's-1', fromCode: 'USD', fromAmount: 10, fromUsd: 10, toCode: 'TRY', toAmount: 340, toUsd: 10 };
+    st.__rpc.length = 0;
+    ok('7 no backlog, online: the exchange goes straight to the server', (await cc.recordShiftFxCloud({ ...fx, operationId: 'fx-direct' })) === 'done' && st.__rpc.some(r => r.fn === 'record_shift_fx_atomic'));
+    put('d-wait', 1, { kind: 'in', amount: 5000 });
+    ok('7 an older pending operation = backlog', sq.hasQueueBacklog() === true);
+    let kicked = 0; (globalThis as unknown as { window: { dispatchEvent: (e: Event) => boolean } }).window.dispatchEvent = (e: Event) => { if (e.type === sq.SYNC_REQUEST_EVENT) kicked++; return true; };
+    st.__rpc.length = 0;
+    const q7 = await cc.recordShiftFxCloud({ ...fx, operationId: 'fx-behind' });
+    ok('7 with a backlog the exchange is QUEUED, not sent ahead of the older operation', q7 === 'queued' && st.__rpc.length === 0, `${q7} ${st.__rpc.length}`);
+    ok('7 ...it is in the queue with its id, and a sync was requested', (sq.loadQueue() as QOp[]).some(o => o.type === 'shift_fx' && o.data._operation_id === 'fx-behind') && kicked === 1, String(kicked));
+    // a parked operation (reconciliation) is not a backlog
+    clear();
+    put('parked', 1, { kind: 'out', amount: 1 }, { status: 'failed', retryCount: 3, errorClass: 'reconciliation' });
+    ok('7 an operation parked for manual reconciliation is not a backlog', sq.hasQueueBacklog() === false);
   } finally {
     await server.close();
   }

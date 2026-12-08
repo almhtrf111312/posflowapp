@@ -9,7 +9,7 @@ import type { PartialRefundItem } from '@/lib/cloud/invoices-cloud';
 import { EVENTS, emitEvent, emitAppRefresh } from '@/lib/events';
 import { useRealtimeSync } from '@/hooks/use-realtime-sync';
 import { executePendingCloudClear } from '@/lib/clear-demo-data';
-import { processQueue, getQueueStatus, getFailedOperations, loadQueue, configureSyncNetwork } from '@/lib/sync-queue';
+import { processQueue, getQueueStatus, getFailedOperations, loadQueue, configureSyncNetwork, SYNC_REQUEST_EVENT } from '@/lib/sync-queue';
 import { processDebtSaleBundleFromQueue } from '@/lib/cloud/debt-sale-handler';
 import { processCashSaleBundleFromQueue } from '@/lib/cloud/cash-sale-handler';
 import { processQuickPurchaseFromQueue, processPurchaseInvoiceFromQueue } from '@/lib/cloud/purchase-queue-processor';
@@ -159,9 +159,22 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
   const syncNowRef = useRef<((forceDirect?: boolean, targetOperationId?: string, visible?: boolean) => Promise<SyncResult>) | null>(null);
   const isSyncingRef = useRef(false);
   const pendingSyncRef = useRef(false);
+  const announcedFailures = useRef<Set<string>>(new Set());
 
   // Enable realtime sync for instant updates across devices
   useRealtimeSync();
+
+  // An online operation was queued behind older ones (owner 2026-12-08): run the queue now, silently, in order. Bursts merge.
+  useEffect(() => {
+    if (!user || isGuestDemoMode()) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onRequest = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; syncNowRef.current?.(true); }, 150);
+    };
+    window.addEventListener(SYNC_REQUEST_EVENT, onRequest);
+    return () => { window.removeEventListener(SYNC_REQUEST_EVENT, onRequest); if (timer) clearTimeout(timer); };
+  }, [user]);
 
   // ربط طابور المزامنة بالفحص الفعلي للإنترنت (وليس حالة الجهاز فقط)
   useEffect(() => {
@@ -523,6 +536,24 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
       // ✅ تنفيذ المزامنة بصمت تام في الخلفية دون إظهار إشعارات منبثقة للعميل
       if (pendingBefore > 0 || result.processed > 0 || result.failed > 0) {
         console.log(`[CloudSync] Sync completed silently — processed: ${result.processed}, failed: ${result.failed}`);
+      }
+
+      // Owner 2026-12-08: an operation that failed for good (retries used up, or parked for reconciliation) is skipped so the
+      // next ones go on, and the user gets a message that STAYS until dismissed, with the reason (also in the sync log).
+      if (result.failed > 0) {
+        try {
+          const { historyErrorText } = await import('@/lib/sync-history');
+          for (const op of loadQueue()) {
+            if (op.status !== 'failed' || op.retryCount < op.maxRetries || announcedFailures.current.has(op.id)) continue;
+            announcedFailures.current.add(op.id);
+            const reason = historyErrorText(op.error) || 'سبب غير معروف';
+            showToast.error('تعذّرت مزامنة عملية', {
+              id: `sync-fail-${op.id}`,
+              description: `${reason} — العملية محفوظة في سجل المزامنة وتم تخطيها لتكمل البقية.`,
+              persistent: true,
+            });
+          }
+        } catch { /* the message is a courtesy; the sync log keeps the failure anyway */ }
       }
 
       if (result.processed > 0) {

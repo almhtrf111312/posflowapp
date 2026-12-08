@@ -271,16 +271,26 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
       .then(({ checkForWebUpdate }) => checkForWebUpdate({ force: true }))
       .catch(() => 'error' as const);
     await syncNow(true, undefined, true);
+    // The answer comes at once (owner 2026-12-08): a new version, or that there is none — no waiting without news.
     void updateCheck.then((r) => {
-      if (r === 'downloaded') toast.success(isRTL ? 'تم تنزيل تحديث جديد — يُطبَّق عند إعادة فتح التطبيق' : 'A new update was downloaded — it applies when the app is reopened');
+      if (r === 'downloaded') toast.success(isRTL ? 'يوجد إصدار جديد وبدأ تنزيله — يُطبَّق عند إعادة فتح التطبيق' : 'A new version was found and downloaded — it applies when the app is reopened');
+      else if (r === 'up-to-date') toast.info(isRTL ? 'أنت على أحدث إصدار' : 'You are on the latest version');
     });
 
     // 3. ✅ سحب قسري لأحدث المنتجات وتفريغ كاش IndexedDB القديم ليتطابق المخزون فوراً
     try {
       const { invalidateAllCaches } = await import('@/lib/cloud');
       await invalidateAllCaches();
+      // Download side of the full sync: every store's data is read again from the server, not only the products.
+      const { warmupAllCaches } = await import('@/lib/cloud/cache-warmup');
+      await warmupAllCaches(true).catch(() => {});
       const { emitEvent, EVENTS } = await import('@/lib/events');
       emitEvent(EVENTS.PRODUCTS_UPDATED);
+      emitEvent(EVENTS.INVOICES_UPDATED);
+      emitEvent(EVENTS.DEBTS_UPDATED);
+      emitEvent(EVENTS.CUSTOMERS_UPDATED);
+      emitEvent(EVENTS.EXPENSES_UPDATED);
+      emitEvent(EVENTS.PARTNERS_UPDATED);
       toast.success(isRTL ? 'تمت مزامنة ورفع العمليات وتحديث المخزون بنجاح ✓' : 'Full sync & inventory updated successfully ✓');
     } catch (e) {
       console.warn('[SyncMenu] Failed to pull updated inventory:', e);

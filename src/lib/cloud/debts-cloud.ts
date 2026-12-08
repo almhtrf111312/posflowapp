@@ -16,7 +16,7 @@ import { isGuestDemoMode } from '../demo-data';
 import { triggerAutoBackup } from '../local-auto-backup';
 import { updateInvoiceCloud } from './invoices-cloud';
 import { supabase } from '@/integrations/supabase/client';
-import { addToQueue } from '../sync-queue';
+import { addToQueue, hasQueueBacklog, requestQueueSync } from '../sync-queue';
 import { round8 } from '../utils';
 import { applyLocalDebtSettlement } from '../debt-settlement';
 import { toLocalDateString, getLocalDayUtcRange } from '../date-utils';
@@ -478,6 +478,8 @@ export const recordPaymentCloud = async (
   };
   assertCurrencyUsable(currency); // F-05: refuse a currency that is not set up instead of converting at rate 1
   if (isLocalDataMode()) return queuePayment();
+  // Older operations still waiting in the queue: this payment takes its turn behind them (owner 2026-12-08).
+  if (hasQueueBacklog()) { const queued = queuePayment(); requestQueueSync(); return queued; }
   const { data, error } = await sb.rpc('record_debt_payment_atomic', {
     _debt_id: debtId,
     _amount: amt,

@@ -5,6 +5,7 @@ import { isLocalDataMode } from '@/hooks/use-network-status';
  */
 import { useState, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import {
   Receipt,
   Cloud,
@@ -276,6 +277,25 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
     setIsOpen(open);
     onOpenChange?.(open);
   };
+
+  // Owner video 2026-12-08: this full-height sheet closed only by its X — the Android Back button and the back swipe did
+  // nothing (the app-wide Back handler deliberately ignores Back while a dialog is open). While it is open, Back now acts
+  // like Escape: Radix closes the TOP layer only, so a confirmation opened inside the sheet closes first, then the sheet.
+  useEffect(() => {
+    if (!isOpen || !Capacitor.isNativePlatform()) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+    import('@capacitor/app')
+      .then(({ App }) => App.addListener('backButton', () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      }))
+      .then(h => { if (cancelled) void h.remove(); else handle = h; })
+      .catch(err => console.warn('[SyncMenu] backButton listener failed:', err));
+    return () => {
+      cancelled = true;
+      if (handle) void handle.remove();
+    };
+  }, [isOpen]);
 
   return (
     <Sheet open={isOpen} onOpenChange={handleOpenChange}>

@@ -2584,6 +2584,10 @@ export default function POS() {
 
 
       {/* Floating Cart Button - Mobile & Tablet */}
+      {/* Owner video 2026-12-08: a tap on the button's left half opened the product under it. The global press rule
+          (index.css `button.bg-gradient-primary:active { transform: scale(0.98) }`) replaced the centring transform
+          (-translate-x-1/2), so the button jumped half its width to the side under the finger and the release landed on
+          the product. It is now centred without a transform (inset-x-0 mx-auto), and ::before adds a 12px touch margin. */}
 
       {(isMobile || isTablet) && (
 
@@ -2595,7 +2599,7 @@ export default function POS() {
 
           onClick={() => handleSetCartOpen(true)}
 
-          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 
+          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] inset-x-0 mx-auto z-40 
 
                      w-16 h-16 rounded-full 
 
@@ -2609,7 +2613,9 @@ export default function POS() {
 
                      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
 
-                     transition-[transform,box-shadow,opacity] duration-150"
+                     transition-[transform,box-shadow,opacity] duration-150
+
+                     before:content-[''] before:absolute before:-inset-[12px]"
 
           size="icon"
 

@@ -1,7 +1,6 @@
 /**
- * PosFlow — النسخ الاحتياطي الكامل والاستعادة الكاملة.
- * يأخذ كل جداول العمل (كل الأعمدة كما هي في قاعدة البيانات) مع صور المنتجات،
- * ويُستعاد كاملاً دون فقدان أي عمود. يُغني عن تصدير JSON القديم.
+ * PosFlow — تصدير النسخة الاحتياطية وقراءة ملفاتها.
+ * يحتفظ بصفوف الجداول المدرجة وصور المنتجات بصيغة يمكن مراجعتها.
  */
 import { supabase } from '@/integrations/supabase/client';
 import { loadCategoriesLocally } from '@/lib/cloud/categories-cloud';
@@ -11,7 +10,7 @@ export const BACKUP_VERSION = 3;
 export const BACKUP_EXT = 'posflowbak';
 const IMAGE_BUCKET = 'product-images';
 
-// جداول مرتبطة بالحساب مباشرة (user_id) — بترتيب الاستعادة (الآباء قبل الأبناء)
+// جداول مرتبطة بالحساب مباشرة (user_id) — للتصدير
 const OWNER_TABLES = [
   'categories', 'customers', 'suppliers', 'partners', 'warehouses', 'products', 'library_members',
   'store_settings', 'product_serials', 'book_loans', 'product_serial_events', 'invoices',
@@ -31,16 +30,6 @@ const CHILD_TABLES: Array<{ table: string; parent: string; fk: string }> = [
   { table: 'stock_transfer_items', parent: 'stock_transfers', fk: 'transfer_id' },
 ];
 
-// ترتيب الاستعادة النهائي (الابن مباشرة بعد أبيه)
-const RESTORE_ORDER: string[] = (() => {
-  const out: string[] = [];
-  for (const t of OWNER_TABLES) {
-    out.push(t);
-    for (const c of CHILD_TABLES) if (c.parent === t) out.push(c.table);
-  }
-  return out;
-})();
-
 const NO_ID_TABLES = new Set(['invoice_sequences', 'store_settings']);
 
 type Row = Record<string, unknown>;
@@ -55,7 +44,6 @@ interface LooseQuery extends PromiseLike<{ data: unknown[] | null; error: DbErro
 }
 interface LooseTable {
   select(columns: string): LooseQuery;
-  upsert(rows: Row | Row[], options?: { onConflict: string }): PromiseLike<{ error: DbError }>;
 }
 const db = supabase as unknown as { from: (t: string) => LooseTable; storage: typeof supabase.storage };
 
@@ -69,12 +57,6 @@ export interface FullBackup {
   tables: Record<string, Row[]>;
   images: Record<string, BackupImage>;
   counts: Record<string, number>;
-}
-
-export interface RestoreReport {
-  restored: Record<string, number>;
-  failed: Array<{ table: string; message: string }>;
-  imagesRestored: number;
 }
 
 const PAGE = 1000;
@@ -110,13 +92,6 @@ const blobToB64 = (blob: Blob): Promise<string> =>
     r.onerror = () => reject(r.error);
     r.readAsDataURL(blob);
   });
-
-const b64ToBlob = (b64: string, type: string): Blob => {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type });
-};
 
 const isStoragePath = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && !/^(https?:|data:|blob:)/.test(v);
@@ -347,55 +322,10 @@ export async function parseBackup(raw: unknown): Promise<FullBackup> {
   throw new Error('ملف غير معروف: ليس نسخة PosFlow ولا ملف النظام القديم');
 }
 
-/** استعادة كاملة: ترحيل المعرفات إلى الحساب الحالي ثم رفع الجداول بالترتيب */
-export async function restoreFullBackup(b: FullBackup, onProgress?: (msg: string) => void): Promise<RestoreReport> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
-  const uid = user.id;
-  const oldUid = b.ownerId;
-  const report: RestoreReport = { restored: {}, failed: [], imagesRestored: 0 };
-
-  // الصور أولاً ثم إعادة كتابة المسارات
-  const pathMap = new Map<string, string>();
-  onProgress?.('images');
-  for (const [path, img] of Object.entries(b.images || {})) {
-    const base = path.split('/').pop() || `${Date.now()}.jpg`;
-    const newPath = `${uid}/products/${base}`;
-    try {
-      const { error } = await db.storage.from(IMAGE_BUCKET).upload(newPath, b64ToBlob(img.b64, img.type), { contentType: img.type, upsert: true });
-      if (!error) { pathMap.set(path, newPath); report.imagesRestored++; }
-    } catch { /* نتابع */ }
-  }
-
-  for (const table of RESTORE_ORDER) {
-    const rows = b.tables?.[table];
-    if (!rows || rows.length === 0) continue;
-    onProgress?.(table);
-    const prepared = rows.map((r) => {
-      const o: Row = { ...r };
-      if ('user_id' in o || OWNER_TABLES.includes(table as never)) o.user_id = uid;
-      if (oldUid && oldUid !== uid) {
-        for (const k of Object.keys(o)) if (o[k] === oldUid) o[k] = uid;
-      }
-      if (typeof o.image_url === 'string' && pathMap.has(o.image_url)) o.image_url = pathMap.get(o.image_url)!;
-      if (typeof o.logo_url === 'string' && pathMap.has(o.logo_url)) o.logo_url = pathMap.get(o.logo_url)!;
-      return o;
-    });
-    let ok = 0;
-    let lastErr = '';
-    for (let i = 0; i < prepared.length; i += 200) {
-      const chunk = prepared.slice(i, i + 200);
-      const onConflict = table === 'store_settings' ? 'user_id' : undefined;
-      const { error } = await db.from(table).upsert(chunk, onConflict ? { onConflict } : undefined);
-      if (!error) { ok += chunk.length; continue; }
-      // إن فشلت الدفعة نجرب صفاً صفاً لعزل الصف المعطوب
-      for (const row of chunk) {
-        const { error: e2 } = await db.from(table).upsert(row, onConflict ? { onConflict } : undefined);
-        if (!e2) ok++; else lastErr = e2.message;
-      }
-    }
-    report.restored[table] = ok;
-    if (ok < prepared.length) report.failed.push({ table, message: `${prepared.length - ok} من ${prepared.length} لم تُستعد${lastErr ? ` — ${lastErr}` : ''}` });
-  }
-  return report;
+/**
+ * W-15: the legacy client could leave a partly restored ledger and overwrite images before SQL rejected a table.
+ * Full restore stays blocked until a server-side restore can validate the snapshot and commit it atomically.
+ */
+export async function restoreFullBackup(_backup: FullBackup): Promise<never> {
+  throw new Error('استعادة هذه النسخة إلى السحابة موقوفة مؤقتاً لحماية الحسابات. احتفظ بملف النسخة حتى تتوفر الاستعادة الكاملة.');
 }

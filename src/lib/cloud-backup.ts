@@ -174,18 +174,3 @@ export const formatBackupSize = (bytes: number): string => {
   const i = Math.floor(Math.log(bytes) / Math.log(1024));
   return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
 };
-
-
-/**
- * بعد الاستعادة: ترفع النسخة الكاملة الحالية وتحذف كل النسخ السحابية السابقة،
- * فتصبح النسخة المستعادة هي الوحيدة على السحابة.
- */
-export const replaceCloudBackupWithCurrent = async (): Promise<boolean> => {
-  const userId = await getUserId();
-  if (!userId) return false;
-  const old = await listCloudBackups();
-  const ok = await uploadCloudBackup();
-  if (!ok) return false;
-  if (old.length) await supabase.storage.from(BUCKET_NAME).remove(old.map((f) => f.path));
-  return true;
-};

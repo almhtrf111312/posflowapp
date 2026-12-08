@@ -118,7 +118,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogB
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { supabase } from '@/integrations/supabase/client';
 import { StorePhoneVerificationDialog } from '@/components/settings/StorePhoneVerificationDialog';
-import { RestoreWarningDialog } from '@/components/settings/RestoreWarningDialog';
 import { TelegramLinkCard } from '@/components/auth/TelegramLinkCard';
 import { toast as sonnerToast } from '@/lib/sonner-bridge';
 import { useLanguage } from '@/hooks/language-context';
@@ -762,8 +761,6 @@ export default function Settings() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [isRestoring, setIsRestoring] = useState(false);
-  const [pendingRestore, setPendingRestore] = useState<{ backup: import('@/lib/full-backup').FullBackup; fileName: string; summary: string } | null>(null);
   const [lastBackupResult, setLastBackupResult] = useState<DownloadResult | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -1645,11 +1642,8 @@ export default function Settings() {
   const importBackupFile = async (file: File) => {
     setIsImporting(true);
     try {
-      const { decodeBackupFile, parseBackup } = await import('@/lib/full-backup');
-      const parsed = await parseBackup(await decodeBackupFile(file));
-      const c = parsed.counts || {};
-      const summary = t('settings.backupSummaryTemplate' as Parameters<typeof t>[0]).replace('{products}', String(c.products ?? 0)).replace('{invoices}', String(c.invoices ?? 0)).replace('{expenses}', String(c.expenses ?? 0)).replace('{customers}', String(c.customers ?? 0)).replace('{images}', String(Object.keys(parsed.images || {}).length));
-      setPendingRestore({ backup: parsed, fileName: file.name, summary });
+      const { decodeBackupFile, parseBackup, restoreFullBackup } = await import('@/lib/full-backup');
+      await restoreFullBackup(await parseBackup(await decodeBackupFile(file)));
     } catch (error) {
       console.error('Import error:', error);
       toast({
@@ -1663,40 +1657,6 @@ export default function Settings() {
     }
   };
 
-  const confirmRestore = async () => {
-    if (!pendingRestore) return;
-    setIsRestoring(true);
-    try {
-      const { restoreFullBackup } = await import('@/lib/full-backup');
-      const report = await restoreFullBackup(pendingRestore.backup);
-      // المزامنة إلى السحابة: النسخة المستعادة تحل محل كل النسخ السحابية السابقة
-      try {
-        const { replaceCloudBackupWithCurrent } = await import('@/lib/cloud-backup');
-        await replaceCloudBackupWithCurrent();
-      } catch (e) {
-        console.warn('Cloud backup sync after restore failed:', e);
-      }
-      const total = Object.values(report.restored).reduce((a, b) => a + b, 0);
-      toast({
-        title: t('settings.restoreComplete'),
-        description: report.failed.length
-          ? t('settings.restorePartialDesc' as Parameters<typeof t>[0]).replace('{total}', String(total)).replace('{failed}', report.failed.map((f) => `${f.table} (${f.message})`).join(' | '))
-          : t('settings.restoreSuccessDesc' as Parameters<typeof t>[0]).replace('{total}', String(total)).replace('{images}', String(report.imagesRestored)),
-        variant: report.failed.length ? 'destructive' : undefined,
-      });
-      setPendingRestore(null);
-      setTimeout(() => window.location.reload(), report.failed.length ? 6000 : 1500);
-    } catch (error) {
-      console.error('Restore error:', error);
-      toast({
-        title: t('common.error'),
-        description: error instanceof Error ? error.message : t('settings.importFailed'),
-        variant: 'destructive',
-      });
-    } finally {
-      setIsRestoring(false);
-    }
-  };
 
   const handleRestoreBackup = (backup: BackupData) => {
     toast({
@@ -2985,14 +2945,6 @@ export default function Settings() {
       </AlertDialog>
 
       {/* نافذة التحقق من ملكية رقم هاتف المتجر ونقله */}
-      <RestoreWarningDialog
-        open={!!pendingRestore}
-        fileName={pendingRestore?.fileName || ''}
-        summary={pendingRestore?.summary || ''}
-        busy={isRestoring}
-        onConfirm={confirmRestore}
-        onCancel={() => setPendingRestore(null)}
-      />
       <StorePhoneVerificationDialog
         open={phoneVerificationOpen}
         onOpenChange={setPhoneVerificationOpen}

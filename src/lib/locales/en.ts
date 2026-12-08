@@ -1791,6 +1791,8 @@ const en: TranslationDict = {
   'sync.offline': 'Offline',
   'sync.syncing': 'Syncing...',
   'sync.error': 'Sync Error',
+  'sync.refused': 'Refused',
+  'sync.dismissFailed': 'Hide from log',
   'sync.pending': 'Pending',
   'sync.synced': 'Synced',
   'sync.retry': 'Retry',

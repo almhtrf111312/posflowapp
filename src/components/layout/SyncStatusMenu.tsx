@@ -18,7 +18,8 @@ import {
   Play,
   WifiOff,
   History,
-  ArrowRight
+  ArrowRight,
+  X
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -33,8 +34,8 @@ import { cn, formatCurrency } from '@/lib/utils';
 import { getDueExpenses, RecurringExpense } from '@/lib/recurring-expenses-store';
 import { useLanguage } from '@/hooks/language-context';
 import { CloudSyncContext } from '@/providers/CloudSyncProvider';
-import { getQueueStatus, SyncQueueStatus } from '@/lib/sync-queue';
-import { loadHistory, SyncHistoryItem, SYNC_HISTORY_UPDATED, cleanupSyncedItems } from '@/lib/sync-history';
+import { getQueueStatus, SyncQueueStatus, loadQueue } from '@/lib/sync-queue';
+import { loadHistory, SyncHistoryItem, SYNC_HISTORY_UPDATED, cleanupSyncedItems, failedHistoryKind, historyErrorText, dismissFailedHistoryItem } from '@/lib/sync-history';
 import { EVENTS } from '@/lib/events';
 import { isLocalOnlyMode } from '@/lib/subscription-lock';
 import { toast } from '@/lib/sonner-bridge';
@@ -245,6 +246,12 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
 
   const effectiveLastSyncTime = cloudContext?.lastSyncTime || queueStatus.lastSyncTime || (typeof window !== 'undefined' ? localStorage.getItem('posflow_last_sync_time') : null);
   const formattedLastSync = formatLastSyncTime(effectiveLastSyncTime, isRTL);
+
+  // Ids still in the sync queue: a failed entry whose operation is still queued may be retried, so it is neither
+  // «refused» nor dismissable (owner 2026-12-08).
+  const queuedIds = (() => {
+    try { return new Set(loadQueue().map(op => op.id)); } catch { return new Set<string>(); }
+  })();
 
   const sortedHistory = [...history].sort((a, b) => {
     const priority = { failed: 0, pending: 1, syncing: 2, synced: 3 };
@@ -469,6 +476,11 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-xs sm:text-sm font-semibold text-foreground truncate">{item.label}</p>
+                    {item.status === 'failed' && historyErrorText(item.error) && (
+                      <p className="text-[11px] sm:text-xs text-destructive/90 mt-1 leading-snug break-words" data-testid="sync-history-reason">
+                        {historyErrorText(item.error)}
+                      </p>
+                    )}
                     <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5 flex-wrap">
                       <span className="font-mono">{formatTime(item.timestamp)}</span>
                       {item.meta?.partyOrItem && (
@@ -479,12 +491,29 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
                       )}
                     </div>
                   </div>
-                  <Badge
-                    variant={item.status === 'failed' ? 'destructive' : item.status === 'synced' ? 'secondary' : 'outline'}
-                    className="text-[10px] px-2 py-0.5 rounded-md font-bold shrink-0"
-                  >
-                    {getItemStatusLabel(item.status)}
-                  </Badge>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Badge
+                      variant={item.status === 'failed' ? 'destructive' : item.status === 'synced' ? 'secondary' : 'outline'}
+                      className="text-[10px] px-2 py-0.5 rounded-md font-bold shrink-0"
+                    >
+                      {failedHistoryKind(item, queuedIds.has(item.id)) === 'refused'
+                        ? (t('sync.refused') || 'مرفوضة')
+                        : getItemStatusLabel(item.status)}
+                    </Badge>
+                    {item.status === 'failed' && !queuedIds.has(item.id) && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 min-h-8 text-muted-foreground hover:text-foreground"
+                        aria-label={t('sync.dismissFailed') || 'إخفاء من السجل'}
+                        title={t('sync.dismissFailed') || 'إخفاء من السجل'}
+                        onClick={() => { dismissFailedHistoryItem(item.id); }}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

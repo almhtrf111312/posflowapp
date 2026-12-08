@@ -2281,6 +2281,8 @@ const ar = {
   'sync.offline': 'غير متصل',
   'sync.syncing': 'جاري المزامنة...',
   'sync.error': 'خطأ في المزامنة',
+  'sync.refused': 'مرفوضة',
+  'sync.dismissFailed': 'إخفاء من السجل',
   'sync.pending': 'قيد الانتظار',
   'sync.synced': 'تمت المزامنة',
   'sync.retry': 'إعادة المحاولة',

@@ -344,3 +344,38 @@ export const logDirectSync = (
     console.warn('[SyncHistory] direct log failed:', e);
   }
 };
+
+// Owner 2026-12-08 (sync log screenshot): a failed entry said only «خطأ في المزامنة» — the server's reason was stored
+// (item.error) but never shown, and failed entries are never cleaned up, so a refusal stayed on top of the log for good.
+const NETWORK_ERROR_RE = /failed to fetch|networkerror|network request failed|load failed|timed? ?out|abort|ERR_|offline|تعذر الاتصال|انقطاع|لا يوجد اتصال/i;
+
+/**
+ * What a failed entry means for the owner. 'refused': the server answered and refused it (its reason is the server's
+ * message) and the operation is no longer in the sync queue, so nothing more will happen to it. 'error': still in the
+ * queue (it may be retried) or a network failure / no reason. null: not failed.
+ */
+export function failedHistoryKind(item: Pick<SyncHistoryItem, 'status' | 'error'>, stillQueued: boolean): 'refused' | 'error' | null {
+  if (item.status !== 'failed') return null;
+  if (stillQueued) return 'error';
+  const err = String(item.error || '').trim();
+  if (!err || NETWORK_ERROR_RE.test(err)) return 'error';
+  return 'refused';
+}
+
+/** The stored reason as shown under the entry: without a leading Postgres code ("[P0001] ") or "Error: ", at most 300 characters. */
+export function historyErrorText(error?: string): string {
+  const s = String(error || '').replace(/^\s*\[[A-Z0-9]{5}\]\s*/, '').replace(/^\s*(Error|PostgrestError):\s*/i, '').trim();
+  return s.length > 300 ? `${s.slice(0, 300)}…` : s;
+}
+
+/**
+ * Hides ONE failed entry from the log (a deliberate tap by the user). Only a 'failed' entry can be removed; this is the
+ * log only — it never touches the sync queue or any business data. Returns true when an entry was removed.
+ */
+export const dismissFailedHistoryItem = (id: string): boolean => {
+  const history = loadHistory();
+  const next = history.filter(h => !(h.id === id && h.status === 'failed'));
+  if (next.length === history.length) return false;
+  saveHistory(next);
+  return true;
+};

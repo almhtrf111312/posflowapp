@@ -336,7 +336,7 @@
   "src/lib/store-type-config.ts": "Terminology and visible sections per store type.",
   "src/lib/subscription-lock.ts": "Local-only / cloud-write-blocked state when subscription is missing.",
   "src/lib/supabase-store.ts": "Core Supabase helpers: current user/tenant, generic CRUD, column allow-list.",
-  "src/lib/sync-history.ts": "Recent sync operations history for the UI.",
+  "src/lib/sync-history.ts": "Recent sync operations history for the UI; failedHistoryKind / historyErrorText / dismissFailedHistoryItem show a failed entry's reason, label a server refusal and hide one failed entry.",
   "src/lib/sync-queue.ts": "Offline operation queue: operation types, enqueue, merge, retry state.",
   "src/lib/sync-recovery.ts": "Stuck queue operations: list, discard, retry.",
   "src/lib/system-language.ts": "System language detection and init.",

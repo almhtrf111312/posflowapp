@@ -2315,6 +2315,22 @@ const ar = {
   'sync.syncBtn': 'مزامنة',
   'sync.pendingOps': '{count} عملية معلقة',
   'sync.failedOps': '{count} فاشلة',
+  'sync.blocked.title': 'لم تُرفع بعد: {label}',
+  'sync.blocked.anOperation': 'عملية',
+  'sync.blocked.behind': 'تؤخر رفع {count} عملية بعدها',
+  'sync.blocked.nextTry': 'محاولة تلقائية بعد {n} دقيقة',
+  'sync.blocked.trying': 'ستُعاد المحاولة تلقائياً',
+  'sync.blocked.reason': 'السبب',
+  'sync.reason.network': 'انقطاع الإنترنت',
+  'sync.reason.timeout': 'الخادم لم يرد في الوقت المحدد',
+  'sync.reason.drawer': 'رصيد العملة في الصندوق لا يكفي',
+  'sync.reason.closedShift': 'الوردية أُغلقت قبل رفع العملية',
+  'sync.reason.closedPeriod': 'التاريخ ضمن فترة محاسبية مغلقة',
+  'sync.reason.subscription': 'الاشتراك غير فعّال',
+  'sync.reason.permission': 'لا توجد صلاحية لهذه العملية',
+  'sync.reason.stock': 'الكمية في المخزون لا تكفي',
+  'sync.reason.server': 'خطأ مؤقت في الخادم',
+  'sync.reason.other': 'رفض الخادم العملية',
 
   // License Management
 

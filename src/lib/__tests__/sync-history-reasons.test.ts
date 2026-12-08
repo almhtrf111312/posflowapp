@@ -46,6 +46,22 @@ async function main() {
     const after = (sh.loadHistory() as { id: string }[]).map(i => i.id);
     ok('...it is gone, the synced one stays', !after.includes('exp-refused') && after.includes('exp-ok'), after.join(','));
     eq('dismissing an unknown id does nothing', sh.dismissFailedHistoryItem('nope'), false);
+
+    // Owner 2026-12-09: the queue-blocked bar shows a short plain reason (one kind per real server/network message).
+    const kinds: [string, string][] = [
+      [D44, 'drawer'],
+      ['الوردية مغلقة: لا توجد وردية مفتوحة (F-20)', 'closedShift'],
+      ['تحويل عملة في الوردية مرفوضة: التاريخ 2026-11-30 ضمن فترة محاسبية مغلقة (من 2026-11-01 إلى 2026-11-30)', 'closedPeriod'],
+      ['subscription_required', 'subscription'],
+      ['Operation timed out after 25s', 'timeout'],
+      ['TypeError: Failed to fetch', 'network'],
+      ['Insufficient stock for Cola: available 1, requested 3', 'stock'],
+      ['غير مصرح', 'permission'],
+      ['503 Service Unavailable', 'server'],
+      ['المبلغ يجب أن يكون أكبر من الصفر', 'other'],
+      ['', 'other'],
+    ];
+    for (const [msg, kind] of kinds) eq(`reason kind: ${msg || '(empty)'}`, sh.syncReasonKind(msg), kind);
   } finally {
     await server.close();
   }

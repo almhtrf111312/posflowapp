@@ -11,6 +11,7 @@ import { useUserRole } from '@/hooks/user-role-context';
 import { registerBackHandler } from '@/lib/back-button';
 import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED } from './BottomNav';
 import { useQuickNavMode } from '@/lib/quick-nav-mode';
+import { QueueBlockedBar } from './QueueBlockedBar';
 
 interface MainLayoutProps {
   children?: ReactNode;
@@ -221,6 +222,7 @@ export function MainLayout({ children }: MainLayoutProps) {
           "ms-0 md:ms-[calc(var(--sidebar-offset,0px)+0.75rem)] me-0 transition-[margin] duration-300 ease-in-out"
         )}
       >
+        <QueueBlockedBar />
         {children ?? <Outlet />}
       </main>
     </div>

@@ -530,7 +530,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
           return await saveStoreSettingsDirect(operation.data as Record<string, unknown>);
         }
         return processGenericQueuedOperation(operation);
-      }, targetOperationId);
+      }, targetOperationId, { manual: visible });
 
       // 🔔 إشعار موحد ونهائي يمنع تكدس الإشعارات
       // ✅ تنفيذ المزامنة بصمت تام في الخلفية دون إظهار إشعارات منبثقة للعميل

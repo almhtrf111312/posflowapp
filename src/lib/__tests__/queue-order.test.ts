@@ -10,6 +10,9 @@
 //  5. Bounded: when the older operation is itself parked/terminal, the later D-44 refusal is parked as before (D-44).
 //  7. A new operation made ONLINE while older ones wait is queued behind them (hasQueueBacklog), not sent ahead.
 //  6. Each operation the server did not take is reported to the system log (error radar), the expected waits are not.
+// 10. Owner rule 2026-12-09: a failed attempt is retried after 1, then 5 minutes (not on every background run); while it
+//     waits the batch stops (nothing newer overtakes it) and no attempt is counted; a manual sync skips the wait; a
+//     network failure is never counted.
 import { createServer } from 'vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +65,12 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
       localStorage.setItem('posflow_sync_pending_' + id, JSON.stringify(op));
     };
     const byId = (id: string) => (sq.loadQueue() as QOp[]).find(o => o.id === id);
+    // The clock moves on by `ms` (the retry wait is read with Date.now; the attempt time is written with new Date()).
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    Date.now = () => realNow() + skew;
+    const age = (_id: string, ms: number) => { skew += ms; };
+    const waitOf = (op?: QOp & { lastAttempt?: string }) => op?.lastAttempt ? sq.retryWaitRemaining(op, Date.parse(op.lastAttempt)) : -1;
     // The server's drawer: deposits add, withdrawals above the balance are refused with the D-44 text.
     const drawer = (start: number, log: string[], down: Set<string> = new Set()) => {
       let balance = start;
@@ -120,6 +129,7 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
     ok('4 the withdrawal refused only because the older deposit is missing is NOT parked',
       !!w4 && w4.errorClass !== 'reconciliation' && w4.status === 'pending', JSON.stringify(w4));
     ok('4 ...and no retry is used up', !!w4 && w4.retryCount === 0, JSON.stringify(w4));
+    age('d-slow', 61_000);
     const log4b: string[] = [];
     const r4 = await sq.processQueue(drawer(500, log4b)) as { processed: number; failed: number };
     ok('4 next run: deposit then withdrawal post, the queue is empty',
@@ -190,8 +200,46 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
     ok('9 shift close waits behind a retryable older deposit', sends.join(',') === 'old-deposit'
       && byId('new-close')?.status === 'pending', sends.join(','));
     sends.length = 0;
+    age('old-deposit', 61_000);
     await sq.processQueue(async (op: QOp) => { sends.push(op.id); return true; });
     ok('9 rerun sends the deposit before the shift close', sends.join(',') === 'old-deposit,new-close', sends.join(','));
+
+    // 10: the retry wait (the clock starts again from the real time)
+    clear();
+    skew = 0;
+    put('dep', 1, { kind: 'in', amount: 100 });
+    put('later', 2, { kind: 'in', amount: 5 });
+    const sent10: string[] = [];
+    const failDep = async (op: QOp) => { sent10.push(op.id); if (op.id === 'dep') throw new Error('خطأ عابر في الخادم'); return true; };
+    await sq.processQueue(failDep);
+    ok('10 first failure: one attempt counted, the later one waits', byId('dep')?.retryCount === 1 && sent10.join(',') === 'dep'
+      && byId('later')?.status === 'pending', `${sent10} ${JSON.stringify(byId('dep'))}`);
+    ok('10 ...wait is 1 minute', waitOf(byId('dep')) === 60_000, String(waitOf(byId('dep'))));
+    sent10.length = 0;
+    const r10 = await sq.processQueue(failDep) as { processed: number; failed: number };
+    ok('10 an automatic run inside the wait sends nothing and counts nothing', sent10.length === 0 && r10.processed === 0
+      && byId('dep')?.retryCount === 1 && byId('later')?.status === 'pending', `${sent10} ${byId('dep')?.retryCount}`);
+    age('dep', 61_000);
+    await sq.processQueue(failDep);
+    ok('10 after 1 minute it is tried again (2nd attempt), the later one still waits', byId('dep')?.retryCount === 2
+      && sent10.join(',') === 'dep' && byId('later')?.status === 'pending', `${sent10} ${byId('dep')?.retryCount}`);
+    ok('10 ...the next wait is 5 minutes', waitOf(byId('dep')) === 300_000, String(waitOf(byId('dep'))));
+    sent10.length = 0;
+    age('dep', 61_000);
+    await sq.processQueue(failDep);
+    ok('10 one minute is not enough for the 5-minute wait', sent10.length === 0 && byId('dep')?.retryCount === 2, `${sent10}`);
+    const blk = sq.getQueueBlocker();
+    ok('10 the bar names the failed operation, the 1 waiting behind it and the time left', blk?.operation.id === 'dep'
+      && blk?.behind === 1 && blk.waitMs > 0 && blk.waitMs <= 240_000, JSON.stringify(blk && { id: blk.operation.id, behind: blk.behind, waitMs: blk.waitMs }));
+    await sq.processQueue(async (op: QOp) => { sent10.push(op.id); return true; }, undefined, { manual: true });
+    ok('10 a manual sync skips the wait and keeps the order', sent10.join(',') === 'dep,later' && (sq.loadQueue() as QOp[]).length === 0, `${sent10}`);
+    ok('10 nothing holds the queue any more: no bar', sq.getQueueBlocker() === null);
+    // a network failure is never counted (and sets no wait)
+    clear();
+    put('net', 1, { kind: 'in', amount: 1 });
+    await sq.processQueue(async () => { throw new Error('Failed to fetch'); });
+    ok('10 a network failure counts no attempt and sets no wait', byId('net')?.retryCount === 0 && byId('net')?.status === 'pending'
+      && sq.retryWaitRemaining(byId('net')) === 0, JSON.stringify(byId('net')));
   } finally {
     await server.close();
   }

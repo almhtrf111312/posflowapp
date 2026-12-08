@@ -140,6 +140,9 @@ const getOperationId = (operation: QueuedOperation): string =>
 // قفل العمليات الجارية في الذاكرة لمنع الضغط المتكرر وسباق المزامنة
 const inFlightCancellations = new Set<string>();
 
+/** Plain name of a queued operation type (Arabic), shared by the stuck list and the queue-blocked bar. */
+export const syncOperationLabel = (type: string): string => TYPE_LABELS[type] || type;
+
 /**
  * جلب جميع العمليات العالقة أو التي تحتاج معالجة، مرتبة من الأقدم للأحدث
  */

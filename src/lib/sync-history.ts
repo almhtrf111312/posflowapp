@@ -368,6 +368,25 @@ export function historyErrorText(error?: string): string {
   return s.length > 300 ? `${s.slice(0, 300)}…` : s;
 }
 
+/** Plain short reason of a failed sync (owner 2026-12-09: the user only needs to know what the reason is). */
+export type SyncReasonKind = 'network' | 'timeout' | 'drawer' | 'closedShift' | 'closedPeriod' | 'subscription' | 'permission'
+  | 'stock' | 'server' | 'other';
+
+export function syncReasonKind(error?: string): SyncReasonKind {
+  const raw = String(error || '');
+  const s = raw.toLowerCase();
+  if (raw.includes('(D-44)') || raw.includes('في الدرج لا يكفي')) return 'drawer';
+  if (raw.includes('(F-20)') || raw.includes('لا توجد وردية مفتوحة') || raw.includes('الوردية مغلقة') || raw.includes('ورديته أُغلقت')) return 'closedShift';
+  if (raw.includes('فترة محاسبية مغلقة') || raw.includes('فترة مقفلة')) return 'closedPeriod';
+  if (s.includes('subscription_required') || raw.includes('اشتراك')) return 'subscription';
+  if (s.includes('timed out') || s.includes('timeout') || s.includes('aborted')) return 'timeout';
+  if (s.includes('failed to fetch') || s.includes('network') || s.includes('load failed') || raw.includes('الإنترنت')) return 'network';
+  if (s.includes('insufficient stock') || raw.includes('المخزون')) return 'stock';
+  if (raw.includes('غير مصرح') || raw.includes('صلاحية') || s.includes('permission') || s.includes('42501') || s.includes('not allowed')) return 'permission';
+  if (/\b50[0-4]\b/.test(s) || s.includes('internal server') || s.includes('service unavailable')) return 'server';
+  return 'other';
+}
+
 /**
  * Hides ONE failed entry from the log (a deliberate tap by the user). Only a 'failed' entry can be removed; this is the
  * log only — it never touches the sync queue or any business data. Returns true when an entry was removed.

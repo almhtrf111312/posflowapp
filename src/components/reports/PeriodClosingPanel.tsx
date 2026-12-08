@@ -19,6 +19,7 @@ import { toLocalDateString } from '@/lib/date-utils';
 import { ledgerTotal } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 import { useActionGuard } from '@/hooks/use-action-guard';
+import { getPendingOperations } from '@/lib/sync-queue';
 import { computeProfitSummary } from '@/lib/profit-engine';
 import { partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 import type { ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
@@ -228,6 +229,16 @@ export function PeriodClosingPanel({ invoices, expenses, profitLedger, canClose 
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs text-muted-foreground pt-2 leading-relaxed">
               {tr(`سيتم إقفال الفترة من ${from} إلى ${to} وتثبيت أرقامها.`, `The period from ${from} to ${to} will be closed and its figures fixed.`)}
+              {/* Owner 2026-12-09: operations still waiting on any device would be posted at their upload time, not in this period. */}
+              <span className="text-warning font-semibold mt-2 block">
+                {tr('تأكد أن كل الأجهزة رفعت عملياتها قبل الإقفال؛ أي عملية لم تُرفع بعد وتاريخها داخل هذه الفترة ستُسجَّل بوقت رفعها.',
+                  'Make sure every device has uploaded its operations first; an operation not uploaded yet that is dated inside this period will be recorded at its upload time.')}
+              </span>
+              {showConfirm && getPendingOperations().length > 0 && (
+                <span className="text-destructive font-semibold mt-1 block">
+                  {tr(`على هذا الجهاز ${getPendingOperations().length} عملية لم تُرفع بعد.`, `This device has ${getPendingOperations().length} operation(s) not uploaded yet.`)}
+                </span>
+              )}
               <span className="text-destructive font-medium mt-1 block">
                 {tr('هذا الإجراء لا يمكن التراجع عنه.', 'This cannot be undone.')}
               </span>

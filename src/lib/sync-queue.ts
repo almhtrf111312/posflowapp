@@ -12,7 +12,7 @@ import { isGuestDemoMode } from './demo-data';
 import { isCloudWriteBlocked } from './subscription-lock';
 import { isOperationCancelled } from './cancellation-registry';
 import { isDrawerCurrencyRefusal, isReconciliationRefusal } from './drawer-currency';
-import { getCurrentUserId, getKnownTenantId, getOwnerIdForInsert, setCurrentUserId } from './supabase-store';
+import { getCurrentUserId, getKnownTenantId, getOwnerIdForInsert, setCurrentUserId, withTimeout } from './supabase-store';
 import { supabase } from '@/integrations/supabase/client';
 
 // Storage key
@@ -228,6 +228,24 @@ export interface SyncQueueStatus {
 let isProcessing = false;
 let lastSyncTime: string | null = null;
 const OPERATION_TIMEOUT_MS = 25_000;
+/** A local (device-only) step inside the queue lock never holds the lock longer than this. */
+const LOCAL_STEP_TIMEOUT_MS = 10_000;
+
+/**
+ * Owner rule 2026-12-09: a failed attempt is retried after a wait that grows (1, 5, then 15 minutes) instead of on every
+ * background run, so a short server outage does not use up all the attempts in a few minutes. Only an attempt made WITH
+ * internet is ever counted (network failures are deferred without counting). A manual sync / retry skips the wait.
+ */
+export const RETRY_DELAYS_MS = [60_000, 300_000, 900_000] as const;
+
+/** Milliseconds until a failed operation may be retried automatically (0 = now). */
+export const retryWaitRemaining = (op: QueuedOperation, now: number = Date.now()): number => {
+  if (op.status !== 'failed' || op.retryCount < 1 || op.retryCount >= op.maxRetries) return 0;
+  const last = op.lastAttempt ? Date.parse(op.lastAttempt) : NaN;
+  if (!Number.isFinite(last)) return 0;
+  const delay = RETRY_DELAYS_MS[Math.min(op.retryCount - 1, RETRY_DELAYS_MS.length - 1)];
+  return Math.max(0, last + delay - now);
+};
 
 // ============= Core Functions =============
 
@@ -622,10 +640,35 @@ const reportSyncFailure = (
  * معالجة الطابور
  * يتم استدعاؤها عند عودة الإنترنت أو عند طلب المزامنة يدوياً
  */
+/** The time an operation was made (its place in the upload order). */
+const queuedOperationTime = (op: QueuedOperation) => Date.parse(op.createdAt || op.timestamp) || 0;
+
+/** Upload order: products added offline first, then strictly oldest-first by the time each operation was made. */
+const compareQueueOrder = (a: QueuedOperation, b: QueuedOperation): number => {
+  const aIsProdAdd = a.type === 'sale' && a.data?._operation === 'product_add' ? 0 : 1;
+  const bIsProdAdd = b.type === 'sale' && b.data?._operation === 'product_add' ? 0 : 1;
+  if (aIsProdAdd !== bIsProdAdd) return aIsProdAdd - bIsProdAdd;
+  return queuedOperationTime(a) - queuedOperationTime(b);
+};
+
+/**
+ * The operation that holds the queue up (owner 2026-12-09, a fixed bar): the first one in upload order that failed and is
+ * waiting for another attempt. `behind` = operations waiting after it; `waitMs` = time to its next automatic attempt.
+ */
+export const getQueueBlocker = (now: number = Date.now()): { operation: QueuedOperation; behind: number; waitMs: number } | null => {
+  const ordered = getPendingOperations().sort(compareQueueOrder);
+  const index = ordered.findIndex(op => op.status === 'failed' && op.retryCount >= 1 && op.retryCount < op.maxRetries);
+  if (index < 0) return null;
+  return { operation: ordered[index], behind: ordered.length - index - 1, waitMs: retryWaitRemaining(ordered[index], now) };
+};
+
 export const processQueue = async (
   processor: (operation: QueuedOperation) => Promise<boolean>,
   targetOperationId?: string,
+  options: { manual?: boolean } = {},
 ): Promise<{ processed: number; failed: number; targetSuccess?: boolean }> => {
+  // A manual sync (the user pressed sync / retry) or a sync of one chosen operation does not wait for the retry delay.
+  const ignoreRetryWait = options.manual === true || !!targetOperationId;
   if (isGuestDemoMode()) {
     return { processed: 0, failed: 0 };
   }
@@ -688,14 +731,8 @@ export const processQueue = async (
     // الرفع من الأقدم إلى الأحدث (createdAt تصاعدياً). Owner rule 2026-12-08: strictly by the time each operation was made,
     // also when ONE operation is retried/synced at once (targetOperationId): it no longer jumps ahead of older operations
     // (a newer cash-out uploaded before an older deposit is refused by D-44). The target is still posted in this same run.
-    const opTime = (op: QueuedOperation) => Date.parse(op.createdAt || op.timestamp) || 0;
-    const pending = getPendingOperations()
-      .sort((a, b) => {
-        const aIsProdAdd = a.type === 'sale' && a.data?._operation === 'product_add' ? 0 : 1;
-        const bIsProdAdd = b.type === 'sale' && b.data?._operation === 'product_add' ? 0 : 1;
-        if (aIsProdAdd !== bIsProdAdd) return aIsProdAdd - bIsProdAdd;
-        return opTime(a) - opTime(b);
-      });
+    const opTime = queuedOperationTime;
+    const pending = getPendingOperations().sort(compareQueueOrder);
     // An older operation that is still on its way (not posted, can still be retried) when a later one is refused for the
     // drawer balance (D-44): that refusal may only be because the older one (e.g. a deposit) has not reached the server yet.
     // "Older" = ahead of it in this run's order (equal times keep the stored order), or not in this run and made earlier.
@@ -726,6 +763,8 @@ export const processQueue = async (
     for (const operation of pending) {
       if (getCurrentUserId() !== sessionUserId || getKnownTenantId() !== sessionTenant) break;
       if (!isVisibleOperation(operation, sessionTenant)) continue;
+      // Its retry time has not come yet: the batch waits (later operations never overtake it) and no attempt is counted.
+      if (!ignoreRetryWait && retryWaitRemaining(operation) > 0) break;
       // إذا كانت العملية تعتمد على عملية أب ما زالت معلقة في الطابور، نؤجل معالجتها لمنع حدوث خطأ نهائي
       if (operation.dependsOn) {
         const parentPending = pending.some(
@@ -847,8 +886,13 @@ export const processQueue = async (
           }
           const uniqueKey = String(operation.data.uniqueKey || operation.data.operationId || operation.data.localId || '');
           if (uniqueKey && (operation.type === 'invoice_create' || operation.type === 'debt_sale_bundle')) {
-            const { rollbackPendingStockDeduction } = await import('./cloud/products-cloud');
-            await rollbackPendingStockDeduction(uniqueKey);
+            // Local cache only; bounded so it can never hold the queue lock (the lock has no time-based reset any more).
+            try {
+              const { rollbackPendingStockDeduction } = await import('./cloud/products-cloud');
+              await withTimeout(rollbackPendingStockDeduction(uniqueKey), LOCAL_STEP_TIMEOUT_MS);
+            } catch (rollbackError) {
+              console.error(`[SyncQueue] Local stock rollback for ${operation.id} did not finish:`, rollbackError);
+            }
           }
         } else {
           updateOperationStatus(operation.id, 'failed', errorMessage);

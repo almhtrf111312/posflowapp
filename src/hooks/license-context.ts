@@ -17,6 +17,8 @@ export interface LicenseCheckResponse {
   needsActivation: boolean;
   userNotFound?: boolean;
   isRevoked?: boolean | null;
+  /** app_licenses.revoked_reason (check-license sends it; «حذف (الحسابات المحذوفة)» = moved to deleted accounts). */
+  revokedReason?: string | null;
   deviceMismatch?: boolean;
   isTrial?: boolean;
   isExpired?: boolean;

@@ -111,6 +111,56 @@ const TYPE_LABELS: Record<string, string> = {
   partner_deposit: 'إيداع شريك',
 };
 
+/** English names of the same operation types (same keys as TYPE_LABELS). */
+const TYPE_LABELS_EN: Record<string, string> = {
+  invoice_create: 'Cash invoice',
+  debt_sale_bundle: 'Credit sale invoice',
+  invoice_refund: 'Invoice refund',
+  invoice_refund_partial: 'Partial invoice refund',
+  quick_purchase: 'Quick purchase',
+  purchase_invoice: 'Purchase invoice',
+  expense: 'Expense',
+  debt_payment: 'Debt payment',
+  profit_record: 'Profit record',
+  shift_open: 'Shift opening',
+  shift_close: 'Shift closing',
+  shift_transaction: 'Shift movement',
+  store_settings_update: 'Store and printing settings update',
+  sale: 'Sale',
+  debt: 'Debt',
+  stock_update: 'Stock update',
+  customer_update: 'Customer update',
+  customer_create: 'New customer',
+  supplier_create: 'New supplier',
+  library_member_create: 'New library member',
+  partner_create: 'New partner',
+  expense_atomic: 'Expense',
+  customer_delete: 'Customer deletion',
+  profit_snapshot: 'Profit snapshot',
+  profit_reverse: 'Profit reversal',
+  cash_shift_upsert: 'Shift opening',
+  debt_writeoff: 'Debt write-off',
+  recurring_expense_create: 'New fixed expense',
+  recurring_expense_update: 'Fixed expense edit',
+  recurring_expense_delete: 'Fixed expense deletion',
+  category_create: 'New category',
+  category_update: 'Category edit',
+  category_delete: 'Category deletion',
+  expense_reverse: 'Expense reversal',
+  partner_withdrawal: 'Partner withdrawal',
+  shift_fx: 'Currency exchange in the drawer',
+  store_credit_op: 'Store credit',
+  maintenance_invoice: 'Maintenance invoice',
+  maintenance_upsert: 'Maintenance invoice',
+  maintenance_delete: 'Maintenance invoice deletion',
+  general_count: 'General cashbox count',
+  general_deposit: 'General cashbox deposit',
+  supplier_payment: 'Supplier payment',
+  supplier_refund: 'Supplier refund',
+  purchase_return: 'Purchase return',
+  partner_deposit: 'Partner deposit',
+};
+
 type SaleBundle = {
   invoiceNumber?: string;
   customerId?: string;
@@ -140,8 +190,9 @@ const getOperationId = (operation: QueuedOperation): string =>
 // قفل العمليات الجارية في الذاكرة لمنع الضغط المتكرر وسباق المزامنة
 const inFlightCancellations = new Set<string>();
 
-/** Plain name of a queued operation type (Arabic), shared by the stuck list and the queue-blocked bar. */
-export const syncOperationLabel = (type: string): string => TYPE_LABELS[type] || type;
+/** Plain name of a queued operation type in the UI language (Arabic by default), shared by the stuck list and the bar. */
+export const syncOperationLabel = (type: string, language: string = 'ar'): string =>
+  (language === 'en' ? TYPE_LABELS_EN[type] : TYPE_LABELS[type]) || TYPE_LABELS[type] || type;
 
 /**
  * جلب جميع العمليات العالقة أو التي تحتاج معالجة، مرتبة من الأقدم للأحدث

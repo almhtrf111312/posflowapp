@@ -42,7 +42,7 @@ export function QueueBlockedBar() {
 
   if (!blocker) return null;
   const { operation, behind, waitMs } = blocker;
-  const label = language === 'ar' ? syncOperationLabel(operation.type) : t('sync.blocked.anOperation');
+  const label = syncOperationLabel(operation.type, language);
   const minutes = Math.ceil(waitMs / 60_000);
   const busy = retrying || isSyncing;
 

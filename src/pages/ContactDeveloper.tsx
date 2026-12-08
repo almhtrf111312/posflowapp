@@ -117,6 +117,22 @@ export default function ContactDeveloper() {
           desc: isEn ? 'This account has been disabled by administration. Please contact support or the developer to reactivate it.' : 'تم تعطيل هذا الحساب من قبل الإدارة. يرجى التواصل مع الدعم الفني أو المطور لإعادة التنشيط.',
           severity: 'destructive',
         };
+      case 'deleted':
+        return {
+          title: isEn ? 'Account Deleted' : 'تم حذف الحساب',
+          desc: isEn
+            ? 'This account was deleted by the administration. Your data is kept for 30 days from the deletion and can be restored by contacting support; after that it is deleted for good and cannot be recovered.'
+            : 'تم حذف هذا الحساب من قبل الإدارة. بياناتك محفوظة لمدة 30 يوماً من تاريخ الحذف ويمكن استعادتها بالتواصل مع الدعم، وبعدها تُحذف نهائياً ولا يمكن استرجاعها.',
+          severity: 'destructive',
+        };
+      case 'owner_deleted':
+        return {
+          title: isEn ? 'Store Account Deleted' : 'تم حذف حساب المتجر',
+          desc: isEn
+            ? 'The store account this user belongs to was deleted by the administration. Please contact your store manager or support.'
+            : 'تم حذف حساب المتجر التابع له هذا المستخدم من قبل الإدارة. يرجى مراجعة إدارة متجرك أو التواصل مع الدعم.',
+          severity: 'destructive',
+        };
       case 'owner_inactive':
         return {
           title: isEn ? 'Store Account Suspended' : 'حساب المتجر متوقف',
@@ -169,7 +185,7 @@ export default function ContactDeveloper() {
         icon={<Headphones className="w-5 h-5" />}
         className={isStandalone ? "[&>div:first-child]:ps-0" : undefined}
       />
-      {(supportReason === 'revoked' || supportReason === 'inactive' || supportReason === 'owner_inactive') ? null : (
+      {(supportReason === 'revoked' || supportReason === 'inactive' || supportReason === 'owner_inactive' || supportReason === 'deleted' || supportReason === 'owner_deleted') ? null : (
         /* للعملاء العاديين: بطاقة تجديد وترقية الاشتراك (لا تُعرض للحساب الملغى/المحظور) */
         <div className="rounded-2xl border border-primary/30 bg-gradient-to-br from-primary/10 via-card to-background p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">

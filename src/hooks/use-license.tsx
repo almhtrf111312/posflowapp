@@ -6,6 +6,7 @@ import { recordServerContact, getOfflineStatus, isDataEncrypted, decryptLocalDat
 import { fetchOfflineLease, getOfflineLeaseStatus, clearOfflineLease } from '@/lib/offline-lease';
 import { setLocalOnlyMode, setCloudWriteBlocked } from '@/lib/subscription-lock';
 import { toast } from '@/lib/sonner-bridge';
+import { blockedAccountMessage, isDeletedRevokeReason, PURGED_ACCOUNT_MESSAGE } from '@/lib/account-deletion';
 import { friendlyFunctionError, LicenseContext, LICENSE_CACHE_KEY, saveLicenseCache, cachedLicenseGrantsAccess, resolveLicenseDeviceId, loadLicenseCache, loadLicenseCacheFallback } from '@/hooks/license-context';
 import type { LicenseCheckResponse, LicenseState } from '@/hooks/license-context';
 
@@ -155,6 +156,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
               planAudience: dbLicense.plan_audience || dbLicense.license_tier || 'standard',
               totalDays: dbLicense.total_days || 30,
               isRevoked: dbLicense.is_revoked,
+              revokedReason: dbLicense.revoked_reason ?? null,
               expiringWarning: remDays <= 7,
             };
           }
@@ -169,6 +171,8 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
 
       if (data.userNotFound) {
         console.log('User not found in database, signing out...');
+        // The account was purged for good (30 days after deletion, or a hard delete): say so instead of a silent sign-out.
+        toast.error(PURGED_ACCOUNT_MESSAGE);
         localStorage.removeItem(LICENSE_CACHE_KEY);
         await supabase.auth.signOut();
         setState(prev => ({
@@ -180,7 +184,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       if (data.isRevoked) {
         console.log('[License] License is revoked, signing out immediately...');
         localStorage.removeItem(LICENSE_CACHE_KEY);
-        toast.error('تم تعطيل هذا الحساب أو إلغاء ترخيصه، يرجى التواصل مع الإدارة');
+        toast.error(blockedAccountMessage(isDeletedRevokeReason(data.revokedReason) ? 'deleted' : 'revoked'));
         await supabase.auth.signOut();
         setState(prev => ({
           ...prev, isLoading: false, isValid: false, hasLicense: false, isRevoked: true, needsActivation: false,

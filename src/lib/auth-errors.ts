@@ -1,3 +1,5 @@
+import { DELETED_ACCOUNT_MESSAGE, isBannedAuthError } from './account-deletion';
+
 /**
  * معالج وتنسيق رسائل أخطاء المصادقة والحسابات
  * يحول رسائل وأكواد أخطاء Supabase إلى رسائل واضحة ومحددة باللغة العربية
@@ -100,6 +102,11 @@ export function getAuthErrorMessage(error: unknown, mode: 'login' | 'signup' = '
   // 7b. فشل حفظ المستخدم الجديد في قاعدة البيانات (غالباً رقم هاتف أو بريد مستخدم سابقاً)
   if (lower.includes('database error saving new user')) {
     return 'تعذر إنشاء الحساب. قد يكون رقم الهاتف أو البريد الإلكتروني مستخدماً مسبقاً';
+  }
+
+  // 7c. حساب محظور (نُقل إلى «الحسابات المحذوفة» من تطبيق Boss): Supabase يرد «User is banned»
+  if (isBannedAuthError(lower)) {
+    return DELETED_ACCOUNT_MESSAGE;
   }
 
   // 8. عدم وجود الحساب

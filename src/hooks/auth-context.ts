@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { User, Session } from '@supabase/supabase-js';
 import { isGuestDemoMode } from '@/lib/demo-data';
+import { isDeletedRevokeReason } from '@/lib/account-deletion';
 
 // Helper function to check if account is active and license is not revoked
 export async function checkUserAccountStatus(userId: string, timeoutMs: number = 1500): Promise<{ blocked: boolean; reason?: string }> {
@@ -22,6 +23,18 @@ export async function checkUserAccountStatus(userId: string, timeoutMs: number =
         // Boss accounts are superadmins, never blocked
         if (roleData.role === 'boss') {
           return { blocked: false };
+        }
+
+        // Moved to «الحسابات المحذوفة» by the Boss app: told apart from a plain deactivation/revocation (the delete also
+        // deactivates the roles, so this is read first). A cashier of a deleted store sees «owner_deleted».
+        const deletionTarget = (roleData.role === 'cashier' && roleData.owner_id) ? roleData.owner_id : userId;
+        const { data: deletionLicense } = await supabase
+          .from('app_licenses')
+          .select('is_revoked, revoked_reason')
+          .eq('user_id', deletionTarget)
+          .maybeSingle();
+        if (deletionLicense?.is_revoked === true && isDeletedRevokeReason(deletionLicense.revoked_reason)) {
+          return { blocked: true, reason: deletionTarget === userId ? 'deleted' : 'owner_deleted' };
         }
 
         // Check if user account is deactivated
@@ -64,12 +77,12 @@ export async function checkUserAccountStatus(userId: string, timeoutMs: number =
         // Fallback: check app_licenses directly if no user_role record found
         const { data: licenseData } = await supabase
           .from('app_licenses')
-          .select('is_revoked')
+          .select('is_revoked, revoked_reason')
           .eq('user_id', userId)
           .maybeSingle();
 
         if (licenseData?.is_revoked === true) {
-          return { blocked: true, reason: 'revoked' };
+          return { blocked: true, reason: isDeletedRevokeReason(licenseData.revoked_reason) ? 'deleted' : 'revoked' };
         }
       }
 
@@ -103,7 +116,7 @@ export interface Profile {
 }
 export type SignInResult = {
   error: Error | null;
-  blockedReason?: 'inactive' | 'owner_inactive' | 'revoked' | string;
+  blockedReason?: 'inactive' | 'owner_inactive' | 'revoked' | 'deleted' | 'owner_deleted' | string;
   data?: { user: User; session: Session };
 };
 export interface AuthContextType {

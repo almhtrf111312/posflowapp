@@ -4,6 +4,7 @@ import { User, Session } from '@supabase/supabase-js';
 import { getDeviceId } from '@/lib/device-fingerprint';
 import { toast } from '@/lib/sonner-bridge';
 import { isGuestDemoMode, clearGuestDemoData } from '@/lib/demo-data';
+import { blockedAccountMessage, DELETED_ACCOUNT_MESSAGE, isBannedAuthError, PURGED_ACCOUNT_MESSAGE } from '@/lib/account-deletion';
 import { checkUserAccountStatus, STAY_LOGGED_IN_KEY, AUTO_LOGIN_ATTEMPTED_KEY, AuthContext, getStayLoggedInPreference, cacheSession, getCachedSession, clearAllUserSessionCaches } from '@/hooks/auth-context';
 import type { Profile, SignInResult } from '@/hooks/auth-context';
 
@@ -277,7 +278,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const accountCheck = await checkUserAccountStatus(currentUser.id, 1500);
             if (accountCheck.blocked) {
               console.log('[Auth] Account is disabled or license is revoked, signing out immediately...');
-              toast.error('تم تعطيل هذا الحساب أو إلغاء ترخيصه، يرجى التواصل مع الإدارة');
+              toast.error(blockedAccountMessage(accountCheck.reason));
               await supabase.auth.signOut();
               cacheSession(null);
               setUser(null);
@@ -299,7 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Verify account silently in background with timeout (1.5s) without blocking
         checkUserAccountStatus(cachedInitial.user.id, 1500).then(async (accountCheck) => {
           if (accountCheck.blocked) {
-            toast.error('تم تعطيل هذا الحساب أو إلغاء ترخيصه، يرجى التواصل مع الإدارة');
+            toast.error(blockedAccountMessage(accountCheck.reason));
             await supabase.auth.signOut();
             cacheSession(null);
             setUser(null);
@@ -389,6 +390,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       
       if (error) {
+        // Banned = moved to «الحسابات المحذوفة» by the Boss app: the login screen opens the «account deleted» page.
+        if (isBannedAuthError(error.message)) return { error: new Error(error.message), blockedReason: 'deleted' };
         return { error: new Error(error.message) };
       }
 
@@ -403,7 +406,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setProfile(null);
           return {
             error: new Error('تم تعطيل هذا الحساب أو إلغاء ترخيصه'),
-            blockedReason: (accountCheck.reason as 'inactive' | 'owner_inactive' | 'revoked') || 'inactive',
+            blockedReason: accountCheck.reason || 'inactive',
           };
         }
       }
@@ -515,9 +518,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const e = error as { status?: number; code?: string; message?: string };
         const revoked =
           e.status === 401 || e.status === 403 ||
-          /session_not_found|refresh_token_not_found|user_not_found|session.*(missing|not exist)/i.test(`${e.code || ''} ${e.message || ''}`);
+          /session_not_found|refresh_token_not_found|user_not_found|user_banned|banned|session.*(missing|not exist)/i.test(`${e.code || ''} ${e.message || ''}`);
         if (revoked) {
-          toast.error('تم تسجيل خروجك لأن المالك غيّر بيانات حسابك أو ألغى ربط الجهاز، سجّل الدخول من جديد');
+          const detail = `${e.code || ''} ${e.message || ''}`;
+          toast.error(isBannedAuthError(detail)
+            ? DELETED_ACCOUNT_MESSAGE
+            : /user_not_found/i.test(detail)
+              ? PURGED_ACCOUNT_MESSAGE // the account no longer exists (purged)
+              : 'تم تسجيل خروجك لأن المالك غيّر بيانات حسابك أو ألغى ربط الجهاز، سجّل الدخول من جديد');
           await signOut();
           window.location.reload();
         }

@@ -8,7 +8,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | file | role | exports | local deps | rpc · tables |
 |---|---|---|---|---|
 | `app-lock-context.ts` | App lock context, useAppLock hook and PIN hashing/verification helpers. | AppLockContext, setUserPinSecurely, verifyPinSecurely, bufferToHex, generateRandomSalt, computePinHash, useAppLock · 2 types | — | rpc: set_user_pin, verify_user_pin |
-| `auth-context.ts` | Auth context, useAuth hook, session cache helpers and account-status check. | checkUserAccountStatus, STAY_LOGGED_IN_KEY, SESSION_CACHE_KEY, AUTO_LOGIN_ATTEMPTED_KEY, AuthContext, getStayLoggedInPreference, cacheSession, getCachedSession, clearAllUserSessionCaches, SAFE_AUTH_FALLBACK (+1) · 3 types | lib/demo-data, lib/cache/native-swr-cache*, lib/cloud*, lib/indexeddb-cache* | tbl: app_licenses, user_roles |
+| `auth-context.ts` | Auth context, useAuth hook, session cache helpers and account-status check. | checkUserAccountStatus, STAY_LOGGED_IN_KEY, SESSION_CACHE_KEY, AUTO_LOGIN_ATTEMPTED_KEY, AuthContext, getStayLoggedInPreference, cacheSession, getCachedSession, clearAllUserSessionCaches, SAFE_AUTH_FALLBACK (+1) · 3 types | lib/account-deletion, lib/demo-data, lib/cache/native-swr-cache*, lib/cloud*, lib/indexeddb-cache* | tbl: app_licenses, user_roles |
 | `language-context.ts` | Language context and useLanguage hook (also sets initial text direction). | LanguageContext, RTL_LANGUAGES, useLanguage · 1 types | lib/i18n, lib/store-type-config | — |
 | `license-context.ts` | License context, useLicense hook, cached-access helpers and types. | friendlyFunctionError, LicenseContext, LICENSE_CACHE_KEY, saveLicenseCache, cachedLicenseGrantsAccess, resolveLicenseDeviceId, readLicenseCacheRaw, loadLicenseCache, loadLicenseCacheFallback, useLicense · 3 types | lib/device-fingerprint | tbl: app_licenses |
 | `notifications-context.ts` | Notifications context, useNotifications hook, storage helpers and types. | NotificationsContext, ARCHIVED_STORAGE_KEY, loadArchivedFromStorage, saveArchivedToStorage, READ_ALERTS_KEY, loadReadAlertIds, saveReadAlertIds, getExpiryStatus, defaultNotificationsContext, useNotifications · 5 types | — | — |
@@ -17,7 +17,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `use-app-font.tsx` | App font selection hook. | useAppFont | lib/app-font-config, lib/events | — |
 | `use-app-lifecycle.tsx` | Persists route on background; auth and orientation lifecycle hooks. | useAppLifecycle, useAuthLifecycle, useOrientationChange | lib/last-route | — |
 | `use-app-lock.tsx` | App PIN lock provider (see app-lock-context for hook and PIN helpers). | AppLockProvider | app-lock-context, auth-context, use-app-lifecycle, lib/biometric-auth | rpc: clear_user_pin |
-| `use-auth.tsx` | Auth provider: session, profile, sign-in/out (hook and helpers in auth-context). | AuthProvider | auth-context, lib/demo-data, lib/device-fingerprint, lib/sonner-bridge, use-device-binding*, lib/activity-log* | tbl: profiles |
+| `use-auth.tsx` | Auth provider: session, profile, sign-in/out (hook and helpers in auth-context). | AuthProvider | auth-context, lib/account-deletion, lib/demo-data, lib/device-fingerprint, lib/sonner-bridge, use-device-binding*, lib/activity-log* | tbl: profiles |
 | `use-camera.tsx` | Camera capture hook (native/web). | useCamera | — | — |
 | `use-count-up.tsx` | Animated count-up number hook. | useCountUp | — | — |
 | `use-currency.tsx` | Currency provider data: enabled currencies, rates, symbols, names. | loadExchangeRates, loadCurrencySymbols, loadCurrencyNames, loadDefaultCurrencyCode, loadEnabledCurrencies, useCurrency, formatInCurrency · 4 types | lib/currency-symbols, lib/money-engine | — |
@@ -28,7 +28,7 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `use-keyboard-shortcuts.ts` | Keyboard shortcuts incl. POS shortcuts. | useKeyboardShortcuts, POS_SHORTCUTS, usePOSShortcuts | — | — |
 | `use-language.tsx` | Language provider (hook and context in language-context). | LanguageProvider | language-context, lib/events, lib/i18n, lib/store-type-config, lib/system-language | — |
 | `use-license-reminder.tsx` | License expiry reminder hook. | useLicenseReminder | auth-context, license-context, lib/toast | — |
-| `use-license.tsx` | License state provider (hook, cache helpers and types in license-context). | LicenseProvider | auth-context, license-context, lib/offline-lease, lib/offline-protection, lib/secure-storage, lib/sonner-bridge, lib/subscription-lock | tbl: app_licenses |
+| `use-license.tsx` | License state provider (hook, cache helpers and types in license-context). | LicenseProvider | auth-context, license-context, lib/account-deletion, lib/offline-lease, lib/offline-protection, lib/secure-storage, lib/sonner-bridge, lib/subscription-lock | tbl: app_licenses |
 | `use-mobile.tsx` | Breakpoint/device-type hooks (mobile, tablet, desktop). | MOBILE_BREAKPOINT, TABLET_BREAKPOINT, useIsMobile, useIsTablet, useIsDesktop, useDeviceType, useResponsive · 1 types | — | — |
 | `use-money.tsx` | Money formatting/conversion hook over money-engine. | useMoney | lib/money-engine | — |
 | `use-native-chat-alerts.ts` | Native support-chat alerts. | useNativeChatAlerts | auth-context, lib/native-notifications | tbl: support_conversations, support_messages |

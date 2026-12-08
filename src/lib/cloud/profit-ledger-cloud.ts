@@ -7,7 +7,8 @@
  */
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
-import { isLocalDataMode } from '@/hooks/use-network-status';
+import { isAppOffline } from '@/hooks/use-network-status';
+import { isLocalOnlyMode } from '@/lib/subscription-lock';
 import { getCurrentUserId } from '../supabase-store';
 import type { ProfitPartialRefundInput, ProfitPaymentInput, ProfitWriteoffInput } from '../profit-engine';
 
@@ -81,7 +82,7 @@ const EMPTY_LEDGER: ProfitLedger = { payments: [], writeoffs: [], fxDifferences:
 
 let memoryLedger: ProfitLedger | null = null;
 let memoryUserId: string | null = null;
-let inflight: Promise<ProfitLedger> | null = null;
+const inflightByUser = new Map<string, Promise<ProfitLedger>>();
 const listeners = new Set<(ledger: ProfitLedger) => void>();
 
 /**
@@ -290,6 +291,7 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
   };
 
   // Same user's saved copy (loadProfitLedgerLocally checks the user) for any section that failed above
+  if (getCurrentUserId() !== userId) return EMPTY_LEDGER;
   const merged = keepCachedSections(ledger, loadProfitLedgerLocally(), failed);
   saveLedger(userId, merged);
   return merged;
@@ -303,23 +305,30 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
 export async function loadProfitLedgerCloud(): Promise<ProfitLedger> {
   const userId = getCurrentUserId();
   const local = loadProfitLedgerLocally();
-  if (!userId || isLocalDataMode()) return local;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return local;
+  if (!userId || isLocalOnlyMode()) return local;
+  if (isAppOffline()) return markFetchFailure(local.fetchedAt > 0 ? local : readSavedLedger(userId));
   if (local.fetchedAt > 0 && Date.now() - local.fetchedAt < CACHE_TTL_MS) return local;
 
+  let inflight = inflightByUser.get(userId);
   if (!inflight) {
     inflight = fetchLedger(userId)
       .catch(err => {
         // A core section (debts / payments / write-offs) could not be read: serve the saved copy said out loud, or an
         // empty ledger marked unavailable (audit 2026-12-08; was the same copy with no mark, a silent empty first open).
         console.warn('[ProfitLedger] fetch failed, serving cache:', err);
+        if (getCurrentUserId() !== userId) return EMPTY_LEDGER;
         const marked = markFetchFailure(readSavedLedger(userId));
         memoryLedger = marked;
         memoryUserId = userId;
         return marked;
       })
-      .then(ledger => { notifyLedger(ledger); return ledger; })
-      .finally(() => { inflight = null; });
+      .then(ledger => {
+        if (getCurrentUserId() !== userId) return EMPTY_LEDGER;
+        notifyLedger(ledger);
+        return ledger;
+      })
+      .finally(() => { inflightByUser.delete(userId); });
+    inflightByUser.set(userId, inflight);
   }
   // Instant open on a weak network: a saved ledger is shown at once and the fresh one is saved in the background
   // for the next view. Only a device with no saved ledger waits for the server.

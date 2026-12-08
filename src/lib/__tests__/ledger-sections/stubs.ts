@@ -24,5 +24,7 @@ export const supabase = {
   },
 };
 
-export const isLocalDataMode = () => false;
+export const isAppOffline = () => !!g.__offline;
+export const isLocalOnlyMode = () => !!g.__localOnly;
+export const isLocalDataMode = () => isAppOffline() || isLocalOnlyMode();
 export const getCurrentUserId = () => g.__userId ?? 'u1';

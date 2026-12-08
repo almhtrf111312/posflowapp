@@ -673,6 +673,7 @@ export const exportInvoicesToPDF = async (
     paymentLabel?: string;
     /** What the row is in the period (sale / maintenance / refund / collection); adds a column when given. */
     movement?: string;
+    collected?: number;
   }>,
   storeInfo?: { name: string; phone?: string; address?: string },
   dateRange?: { start: string; end: string },
@@ -692,6 +693,7 @@ export const exportInvoicesToPDF = async (
     { header: 'نسبة الربح %', key: 'profitMargin' },
     { header: 'نوع الدفع', key: 'paymentType' },
     { header: 'الكاشير', key: 'cashierName' },
+    ...(invoices.some(inv => inv.collected != null) ? [{ header: `المحصّل (${reportCurr.symbol})`, key: 'collected' }] : []),
     ...(invoices.some(inv => inv.movement) ? [{ header: 'الحركة', key: 'movement' }] : []),
   ];
 
@@ -707,6 +709,7 @@ export const exportInvoicesToPDF = async (
     profit: toCurr(inv.profit || 0),
     profitMargin: inv.total > 0 ? `${Math.round(((inv.profit || 0) / inv.total) * 100)}%` : '0%',
     paymentType: inv.paymentLabel || (inv.paymentType === 'cash' ? 'نقدي' : 'آجل'),
+    collected: inv.collected == null ? '' : toCurr(inv.collected),
     movement: inv.movement || '',
     cashierName: inv.cashierName || '-',
   }));

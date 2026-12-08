@@ -77,6 +77,8 @@ const dataRows = (sheet: string[][]) => {
   ok('X3 Excel: the refund row is dated 12/08/2026 with -50', ref.length === 1 && ref[0][col('التاريخ')] === '12/08/2026' && Number(ref[0][3]) === -50,
     JSON.stringify(ref));
   const cols = pick('20261205-00009', 'تحصيل دين');
+  ok('X5 Excel: each collection prints 30 collected and zero new sales', cols.length === 2
+    && cols.every(r => Number(r[col('المحصّل ($)')]) === 30 && Number(r[3]) === 0));
   ok('X4 Excel: the two collections are dated 12/07/2026 and 12/08/2026', cols.length === 2
     && JSON.stringify(cols.map(r => r[col('التاريخ')]).sort()) === '["12/07/2026","12/08/2026"]', JSON.stringify(cols));
 }
@@ -93,6 +95,8 @@ const dataRows = (sheet: string[][]) => {
   ok('P1 PDF: a file was written', !!pdfFile && pdfFile.data.length > 1000);
   ok('P2 PDF: 4 invoice rows; the sale on 2026/12/07 and the refund on 2026/12/08', rows.length === 4
     && has('20261207-00001', '2026/12/07') === 1 && has('20261207-00001', '2026/12/08') === 1, JSON.stringify(rows));
+  ok('P4 PDF: both collection rows print their collected amount', rows.filter(r => r.includes('20261205-00009')
+    && r.some(c => Number(c) === 30)).length === 2);
   ok('P3 PDF: the collections on 2026/12/07 and 2026/12/08 (not the sale day 2026/12/05)', has('20261205-00009', '2026/12/07') === 1
     && has('20261205-00009', '2026/12/08') === 1 && has('20261205-00009', '2026/12/05') === 0, JSON.stringify(rows));
 }

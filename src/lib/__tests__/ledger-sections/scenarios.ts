@@ -103,4 +103,23 @@ ok('L14 recovery: fresh again, and the listener hears the fresh ledger', back?.c
 sub?.();
 Date.now = realNow;
 
+g.__offline = true;
+const offlineSaved = await mod.loadProfitLedgerCloud();
+ok('Offline with saved ledger: show its date and mark it cached', offlineSaved.coreStatus === 'cached' && offlineSaved.fetchedAt === back.fetchedAt);
+g.__userId = 'offline-first-open';
+ok('Offline first open: ledger is visibly unavailable', (await mod.loadProfitLedgerCloud()).coreStatus === 'unavailable');
+g.__localOnly = true;
+ok('Local-only mode keeps its local ledger semantics', (await mod.loadProfitLedgerCloud()).coreStatus !== 'unavailable');
+g.__offline = false;
+g.__localOnly = false;
+const heardAfterSwitch: any[] = [];
+const stop = mod.onProfitLedgerChange((ledger: any) => heardAfterSwitch.push(ledger));
+const previousLoad = mod.loadProfitLedgerCloud();
+g.__userId = 'next-user';
+const nextLoad = mod.loadProfitLedgerCloud();
+await Promise.all([previousLoad, nextLoad]);
+ok('Account change during refresh: only the active refresh is published and saved', heardAfterSwitch.length === 1
+  && heardAfterSwitch[0].coreStatus === 'fresh' && JSON.parse(g.localStorage.getItem('posflow_profit_ledger_v1')).userId === 'next-user');
+stop();
+
 g.__ledgerResult = { pass, fail };

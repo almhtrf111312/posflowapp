@@ -606,9 +606,10 @@ export const MOVEMENT_LABEL: Record<MovementKind, string> = { sale: 'بيع', ma
 export function salesExportRows(
   movements: Parameters<typeof periodInvoiceRows>[0], invoices: Parameters<typeof periodInvoiceRows>[1],
 ): Array<{ id: string; customerName: string; total: number; discount: number; profit: number; paymentType: string; paymentLabel: string;
-  movement: string; type: string; createdAt: string; cashierName: string }> {
+  collected?: number; movement: string; type: string; createdAt: string; cashierName: string }> {
   return periodInvoiceRows(movements, invoices).map(r => ({
     id: r.id, customerName: r.customerName || 'عميل نقدي', total: r.total, discount: r.discount, profit: r.profit,
+    collected: r.movement === 'collection' ? r.collected : undefined,
     paymentType: r.paymentType || '', paymentLabel: PAYMENT_KIND_LABEL[r.paymentKind], movement: MOVEMENT_LABEL[r.movement],
     type: r.type || 'sale', createdAt: r.createdAt, cashierName: r.cashierName || '-',
   }));

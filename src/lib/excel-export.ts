@@ -393,6 +393,7 @@ export const exportInvoicesToExcel = async (
     paymentLabel?: string;
     /** What the row is in the period (sale / maintenance / refund / collection); adds a column when given. */
     movement?: string;
+    collected?: number;
   }>,
   dateRange?: { start: string; end: string },
   customSummary?: { label: string; value: string | number }[]
@@ -411,6 +412,7 @@ export const exportInvoicesToExcel = async (
     { header: 'نسبة الربح %', key: 'profitMargin', width: 12 },
     { header: 'نوع الدفع', key: 'paymentType', width: 10 },
     { header: 'الكاشير', key: 'cashierName', width: 15 },
+    ...(invoices.some(inv => inv.collected != null) ? [{ header: `المحصّل (${reportCurr.symbol})`, key: 'collected' }] : []),
     ...(invoices.some(inv => inv.movement) ? [{ header: 'الحركة', key: 'movement', width: 12 }] : []),
   ];
 
@@ -423,6 +425,7 @@ export const exportInvoicesToExcel = async (
     profit: toCurr(inv.profit || 0),
     profitMargin: inv.total > 0 ? Math.round(((inv.profit || 0) / inv.total) * 100) : 0,
     paymentType: inv.paymentLabel || (inv.paymentType === 'cash' ? 'نقدي' : 'آجل'),
+    collected: inv.collected == null ? '' : toCurr(inv.collected),
     movement: inv.movement || '',
     cashierName: inv.cashierName || '-',
   }));

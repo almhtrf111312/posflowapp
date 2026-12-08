@@ -123,6 +123,7 @@ export function SalesDetailedReport({
       cashier: inv.cashierName || 'غير محدد',
       payment: PAYMENT_LABEL[inv.paymentKind],
       paymentKind: inv.paymentKind,
+      collected: inv.movement === 'collection' ? inv.collected : undefined,
       movement: MOVEMENT_LABEL[inv.movement],
       items: inv.itemsCount,
       discount: inv.discount,
@@ -144,6 +145,7 @@ export function SalesDetailedReport({
         { key: 'cashier', label: t('reports.cashiersUnit') || 'الكاشير' },
         { key: 'payment', label: t('invoices.paymentMethod') || 'الدفع' },
         { key: 'movement', label: 'الحركة' },
+        ...(rows.some(r => r.collected != null) ? [{ key: 'collected', label: 'المحصّل', kind: 'money' as const }] : []),
         { key: 'items', label: t('reports.itemsUnit') || 'الأصناف', kind: 'quantity' as const },
         { key: 'discount', label: t('invoices.discount') || 'الخصم', kind: 'money' as const },
         { key: 'profit', label: t('reports.profitLabel') || 'الربح', kind: 'money' as const },
@@ -262,7 +264,7 @@ export function SalesDetailedReport({
                   <TableCell className="text-start text-muted-foreground">{r.cashier}</TableCell>
                   <TableCell className="text-center">
                     <Badge variant="outline" className={r.paymentKind === 'cash' ? 'bg-success/15 text-success border-success/30' : r.paymentKind === 'digital' ? 'bg-info/15 text-info border-info/30' : 'bg-warning/15 text-warning border-warning/30'}>{r.payment}</Badge>
-                    {r.movement !== 'بيع' && <span className="block text-[10px] text-muted-foreground mt-0.5">{r.movement}</span>}
+                    {r.movement !== 'بيع' && <span className="block text-[10px] text-muted-foreground mt-0.5">{r.movement}{r.collected != null && <> · <bdi>{formatReportAmount(r.collected)}</bdi></>}</span>}
                   </TableCell>
                   <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{r.items}</span></TableCell>
                   <TableCell className="text-end text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(r.profit)}</span></TableCell>

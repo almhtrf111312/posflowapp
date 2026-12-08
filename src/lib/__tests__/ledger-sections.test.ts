@@ -17,6 +17,7 @@ async function run() {
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: [
       { find: '@/integrations/supabase/client', replacement: STUBS },
+      { find: '@/lib/subscription-lock', replacement: STUBS },
       { find: '@/hooks/use-network-status', replacement: STUBS },
       { find: /^\.\.\/supabase-store$/, replacement: STUBS },
       { find: '@', replacement: path.join(ROOT, 'src') },

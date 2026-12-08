@@ -68,7 +68,7 @@ import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/clou
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
 import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf, type ProfitEngineInput } from '@/lib/profit-engine';
-import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows } from '@/lib/report-metrics';
+import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows, periodInvoiceRows, dailyClosingResult, previousPeriodRange, salesGrowthPercent, matchesDebtStatusFilter, type PeriodInvoiceRow } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
 import { loadProfitLedgerCloud, loadProfitLedgerLocally, partialRefundsForEngine, withProfitSnapshots, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
@@ -203,6 +203,10 @@ function ReportsContent() {
   });
 
   const dateRange = filters.dateRange;
+  // Review of 1.5.307 (Gemini D): a day picked in another period no longer sticks to the daily closing card; the card and
+  // the daily closing report below share ONE day (the picked day, else the last day of the range)
+  useEffect(() => { setSelectedDayDate(null); }, [dateRange.from, dateRange.to]);
+  const closingDay = selectedDayDate || dateRange.to || getTodayLocal();
 
   const handleDatePreset = (preset: 'today' | 'yesterday' | 'week' | 'month' | 'custom') => {
     setDatePreset(preset);
@@ -773,33 +777,25 @@ function ReportsContent() {
   // حساب المبيعات للفترة السابقة المماثلة لمقارنة النمو الحقيقي
   const previousPeriodSales = useMemo(() => {
     try {
-      const [fy, fm, fd] = dateRange.from.split('-').map(Number);
-      const [ty, tm, td] = dateRange.to.split('-').map(Number);
-      const fromDate = new Date(fy, fm - 1, fd);
-      const toDate = new Date(ty, tm - 1, td);
-      const durationDays = Math.max(1, Math.round((toDate.getTime() - fromDate.getTime()) / 86400000) + 1);
-      const prevToDate = new Date(fy, fm - 1, fd);
-      prevToDate.setDate(prevToDate.getDate() - 1);
-      const prevFromDate = new Date(prevToDate);
-      prevFromDate.setDate(prevFromDate.getDate() - durationDays + 1);
-      const prevFromStr = toLocalDateString(prevFromDate);
-      const prevToStr = toLocalDateString(prevToDate);
+      // Same number of days right before the range (report-metrics.previousPeriodRange, tested in review-1307)
+      const prev = previousPeriodRange(dateRange.from, dateRange.to);
 
       // نفس قاعدة الفترة الحالية ونفس الفلاتر (مراجعة 1.5.305): محرك الربح نفسه، البيع في يومه والمرتجع في يومه
-      return computeProfitSummary({ ...reportData.engineBase, range: { from: prevFromStr, to: prevToStr } }).salesWithTax;
+      return computeProfitSummary({ ...reportData.engineBase, range: prev }).salesWithTax;
     } catch {
       return 0;
     }
   }, [dateRange, reportData.engineBase]);
 
   const salesTrend = useMemo(() => {
-    if (previousPeriodSales <= 0) {
+    const growth = salesGrowthPercent(reportData.summary.totalSales, previousPeriodSales);
+    if (growth === null) {
       if (reportData.summary.totalSales > 0) {
         return { isUp: true, label: `${reportData.summary.totalOrders} ${t('reports.salesInPeriod') || 'مبيعات في الفترة'}` };
       }
       return { isUp: true, label: `0% ${t('reports.vsPrevPeriod') || 'عن الفترة السابقة'}` };
     }
-    const diff = ((reportData.summary.totalSales - previousPeriodSales) / previousPeriodSales) * 100;
+    const diff = growth;
     const isUp = diff >= 0;
     return {
       isUp,
@@ -825,25 +821,18 @@ function ReportsContent() {
     return { name: 'PosFlow' };
   };
 
-  // Helpers: apply same filters used in the visible report
-  const getFilteredInvoicesForReport = useCallback(() => {
-    return cloudInvoices.filter(inv => {
-      const invDate = toLocalDateString(inv.createdAt);
-      const isValidType = inv.type === 'sale' || inv.type === 'maintenance';
-      if (!isDateInRange(invDate, dateRange.from, dateRange.to)) return false;
-      if (!isValidType) return false;
-      if (inv.status === 'refunded' || inv.status === 'cancelled') return false;
-      if (filters.status !== 'all' && inv.status !== filters.status) return false;
-      if (filters.cashierId !== 'all' && (inv.cashierName || (t('reports.unspecified') || 'غير محدد')) !== filters.cashierId) return false;
-      if (filters.paymentType !== 'all' && inv.paymentType !== filters.paymentType) return false;
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        const matches = (inv.customerName || '').toLowerCase().includes(q) || inv.id.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [cloudInvoices, dateRange, filters, t]);
+  // Sales/profit export rows (review of 1.5.307, Gemini A): the engine's per-invoice figures of the range with the report's
+  // filters, so the export adds up to the cards (a sale on its day, a refund or a collection on its own day). Was: invoices
+  // CREATED in the range with their current total and profit to date, refunded ones dropped.
+  const getExportInvoiceRows = useCallback(() => {
+    const paymentLabel: Record<PeriodInvoiceRow['paymentKind'], string> = { cash: 'نقدي', digital: 'رقمي', debt: 'آجل' };
+    const movementLabel: Record<PeriodInvoiceRow['movement'], string> = { sale: 'بيع', maintenance: 'صيانة', refund: 'مرتجع', collection: 'تحصيل دين' };
+    return periodInvoiceRows(reportData.invoiceSales, cloudInvoices).map(r => ({
+      id: r.id, customerName: r.customerName || 'عميل نقدي', total: r.total, discount: r.discount, profit: r.profit,
+      paymentType: r.paymentType || '', paymentLabel: paymentLabel[r.paymentKind], movement: movementLabel[r.movement],
+      type: r.type || 'sale', createdAt: r.createdAt, cashierName: r.cashierName || '-',
+    }));
+  }, [reportData.invoiceSales, cloudInvoices]);
 
   const getFilteredProductsForReport = useCallback(() => {
     return cloudProducts.filter(p => {
@@ -868,7 +857,7 @@ function ReportsContent() {
 
   const getFilteredDebtsForReport = useCallback(() => {
     return cloudDebts.filter(d => {
-      if (filters.status !== 'all' && d.status !== filters.status) return false;
+      if (!matchesDebtStatusFilter(d.status, filters.status)) return false;
       if (filters.search) {
         const q = filters.search.toLowerCase();
         if (!(d.customerName || '').toLowerCase().includes(q)) return false;
@@ -1355,21 +1344,24 @@ function ReportsContent() {
         ];
 
       case 'daily-closing': {
-        const targetDate = selectedDayDate || dateRange.to || getTodayLocal();
-        const dayData = reportData.allDailySales.find(d => d.date === targetDate);
-        const dSales = dayData?.sales || 0;
-        const dRealized = dayData?.profit || 0;
-        // Review of 1.5.305: «صافي ربح اليوم» = the same net as the daily closing report and the period cards:
-        // realized − the day's counted expenses − bad-debt loss + FX difference + inventory adjustment (was the realized profit)
-        const dExpenses = cloudExpenses
-          .filter(exp => toLocalDateString(exp.date) === targetDate && expenseIsCounted(exp, targetDate, toLocalDateString))
-          .reduce((sum, exp) => sum + exp.amount, 0);
-        const dFx = (profitLedger.fxDifferences || [])
-          .filter(f => toLocalDateString(f.date) === targetDate)
-          .reduce((sum, f) => sum + f.amountUsd, 0);
-        const dInventory = ledgerTotal(profitLedger.inventoryAdjustments, targetDate, targetDate, toLocalDateString);
-        const dProfit = round8(dRealized - dExpenses - (dayData?.badDebtLoss || 0) + dFx + dInventory);
-        const dOrders = dayData?.orders || 0;
+        const targetDate = closingDay;
+        // Review of 1.5.307 (Gemini D): the card is computed by the SAME function and inputs as the daily closing report below
+        // (report-metrics.dailyClosingResult: the whole store's day, engine net + FX difference + inventory adjustment). Was its
+        // own formula on the report-filtered days, with a day that could differ from the report's.
+        const closing = dailyClosingResult({
+          invoices: withProfitSnapshots(cloudInvoices, profitLedger),
+          payments: profitLedger.payments,
+          writeoffs: profitLedger.writeoffs,
+          partialRefunds: partialRefundsForEngine(profitLedger),
+          expenses: cloudExpenses.map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date), isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null })),
+          fxDifferences: profitLedger.fxDifferences,
+          inventoryAdjustments: profitLedger.inventoryAdjustments,
+          day: targetDate,
+          dayOf: toLocalDateString,
+        });
+        const dSales = round8(closing.sales + closing.maintenance);
+        const dProfit = closing.finalNetProfit;
+        const dOrders = closing.orders;
         const dAvg = dOrders > 0 ? dSales / dOrders : 0;
         return [
           {
@@ -1546,7 +1538,7 @@ function ReportsContent() {
     getFilteredExpensesForReport,
     expenseReportData,
     partnerReportData,
-    selectedDayDate,
+    closingDay,
     dateRange,
     cloudInvoices,
     isEn,
@@ -1562,13 +1554,9 @@ function ReportsContent() {
       switch (activeReport) {
         case 'sales':
         case 'profits': {
-          const filteredInvoices = getFilteredInvoicesForReport();
-          if (filteredInvoices.length === 0) { toast.error(t('reports.noDataToExport')); return; }
-          await exportInvoicesToPDF(filteredInvoices.map(inv => ({
-            id: inv.id, customerName: inv.customerName || 'عميل نقدي', total: inv.total,
-            discount: inv.discount || 0, profit: realizedProfitToDate(inv), paymentType: inv.paymentType,
-            type: inv.type, createdAt: inv.createdAt, cashierName: inv.cashierName || '-',
-          })), storeInfo, { start: dateRange.from, end: dateRange.to }, currentSummary);
+          const exportRows = getExportInvoiceRows();
+          if (exportRows.length === 0) { toast.error(t('reports.noDataToExport')); return; }
+          await exportInvoicesToPDF(exportRows, storeInfo, { start: dateRange.from, end: dateRange.to }, currentSummary);
           break;
         }
         case 'products':
@@ -1713,7 +1701,7 @@ function ReportsContent() {
         case 'cashier-performance': {
           // Review of 1.5.305: the engine's per-invoice figures (sale day, refunds on their day, realized profit in the range)
           const cashierMap = new Map(cashierPerformanceRows(reportData.invoiceSales, cloudInvoices, isEn ? 'General Cashier' : 'كاشير عام')
-            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit }] as const));
+            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit, cash: r.cashSales, digital: r.digitalSales, debt: r.debtSales }] as const));
           if (cashierMap.size === 0) { toast.error(t('reports.noDataToExport')); return; }
           await exportToPDF({
             title: 'تقرير أداء موظفي الكاشير',
@@ -1728,6 +1716,9 @@ function ReportsContent() {
               { header: 'إجمالي المبيعات', key: 'sales' },
               { header: 'متوسط الفاتورة', key: 'avg' },
               { header: 'إجمالي الأرباح', key: 'profit' },
+              { header: 'نقدي', key: 'cash' },
+              { header: 'رقمي', key: 'digital' },
+              { header: 'آجل', key: 'debt' },
             ],
             data: Array.from(cashierMap.entries()).map(([name, data]) => ({
               name,
@@ -1735,6 +1726,9 @@ function ReportsContent() {
               sales: formatReportAmount(data.total),
               avg: formatReportAmount(data.count > 0 ? data.total / data.count : 0),
               profit: formatReportAmount(data.profit),
+              cash: formatReportAmount(data.cash),
+              digital: formatReportAmount(data.digital),
+              debt: formatReportAmount(data.debt),
             })),
             fileName: `cashier-performance-${dateRange.from}.pdf`,
           });
@@ -1867,7 +1861,7 @@ function ReportsContent() {
     isLoading,
     t,
     summaryCards,
-    getFilteredInvoicesForReport,
+    getExportInvoiceRows,
     getFilteredProductsForReport,
     getFilteredCustomersForReport,
     getFilteredDebtsForReport,
@@ -1882,13 +1876,9 @@ function ReportsContent() {
       switch (activeReport) {
         case 'sales':
         case 'profits': {
-          const filteredInvoices = getFilteredInvoicesForReport();
-          if (filteredInvoices.length === 0) { toast.error(t('reports.noDataToExport')); return; }
-          await exportInvoicesToExcel(filteredInvoices.map(inv => ({
-            id: inv.id, customerName: inv.customerName || 'عميل نقدي', total: inv.total,
-            profit: realizedProfitToDate(inv), paymentType: inv.paymentType, type: inv.type,
-            createdAt: inv.createdAt, cashierName: inv.cashierName || '-',
-          })), { start: dateRange.from, end: dateRange.to }, currentSummary);
+          const exportRows = getExportInvoiceRows();
+          if (exportRows.length === 0) { toast.error(t('reports.noDataToExport')); return; }
+          await exportInvoicesToExcel(exportRows, { start: dateRange.from, end: dateRange.to }, currentSummary);
           break;
         }
         case 'products':
@@ -2021,7 +2011,7 @@ function ReportsContent() {
         case 'cashier-performance': {
           // Review of 1.5.305: the engine's per-invoice figures (sale day, refunds on their day, realized profit in the range)
           const cashierMap = new Map(cashierPerformanceRows(reportData.invoiceSales, cloudInvoices, isEn ? 'General Cashier' : 'كاشير عام')
-            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit }] as const));
+            .map(r => [r.name, { count: r.invoiceCount, total: r.totalSales, profit: r.totalProfit, cash: r.cashSales, digital: r.digitalSales, debt: r.debtSales }] as const));
           if (cashierMap.size === 0) { toast.error(t('reports.noDataToExport')); return; }
           await exportToExcel({
             title: 'تقرير أداء موظفي الكاشير',
@@ -2033,6 +2023,9 @@ function ReportsContent() {
               { header: 'إجمالي المبيعات', key: 'sales', width: 18 },
               { header: 'متوسط الفاتورة', key: 'avg', width: 18 },
               { header: 'إجمالي الأرباح', key: 'profit', width: 18 },
+              { header: 'نقدي', key: 'cash', width: 15 },
+              { header: 'رقمي', key: 'digital', width: 15 },
+              { header: 'آجل', key: 'debt', width: 15 },
             ],
             data: Array.from(cashierMap.entries()).map(([name, data]) => ({
               name,
@@ -2040,6 +2033,9 @@ function ReportsContent() {
               sales: data.total,
               avg: data.count > 0 ? data.total / data.count : 0,
               profit: data.profit,
+              cash: data.cash,
+              digital: data.digital,
+              debt: data.debt,
             })),
             fileName: `cashier-performance-${dateRange.from}.xlsx`,
           });
@@ -2160,7 +2156,7 @@ function ReportsContent() {
     reportData,
     t,
     summaryCards,
-    getFilteredInvoicesForReport,
+    getExportInvoiceRows,
     getFilteredProductsForReport,
     getFilteredCustomersForReport,
     getFilteredDebtsForReport,
@@ -2544,8 +2540,8 @@ function ReportsContent() {
                   <SelectContent className="max-h-[min(20rem,60dvh)] overflow-y-auto">
                     <SelectItem value="all">{t('reports.allMethods')}</SelectItem>
                     <SelectItem value="cash">{t('pos.cash')}</SelectItem>
-                    <SelectItem value="card">{t('pos.card')}</SelectItem>
-                    <SelectItem value="transfer">{t('pos.transfer')}</SelectItem>
+                    {/* review of 1.5.307: the app records digital payments (POS), never card/transfer: those options always showed nothing */}
+                    <SelectItem value="digital">{t('pos.payDigital') || 'دفع رقمي'}</SelectItem>
                     <SelectItem value="debt">{t('pos.debt')}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -2703,6 +2699,16 @@ function ReportsContent() {
         )}
 
         {/* ========== REPORT CONTENT ========== */}
+        {/* Review of 1.5.307 (Gemini B): a ledger section that failed to load shows its last saved copy, said out loud */}
+        {(profitLedger.staleSections?.length ?? 0) > 0 && (
+          <div className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{isEn
+              ? 'Some report data (refunds / inventory adjustments) could not be refreshed; the last saved copy is shown.'
+              : 'تعذّر تحديث جزء من بيانات التقارير (المرتجعات / تسويات المخزون)؛ تُعرض آخر نسخة محفوظة.'}</span>
+          </div>
+        )}
+
 
         {/* Sales Report (Summary vs Detailed vs Comprehensive) */}
         {activeReport === 'sales' && (
@@ -2711,9 +2717,7 @@ function ReportsContent() {
               <SalesDetailedReport
                 invoices={cloudInvoices}
                 dateRange={dateRange}
-                cashierFilter={filters.cashierId}
-                paymentFilter={filters.paymentType}
-                statusFilter={filters.status}
+                invoiceSales={reportData.invoiceSales}
                 hideExportToolbar={true}
                 hideHeaderCard={true}
               />
@@ -3099,9 +3103,7 @@ function ReportsContent() {
           <SalesDetailedReport
             invoices={cloudInvoices}
             dateRange={dateRange}
-            cashierFilter={filters.cashierId}
-            paymentFilter={filters.paymentType}
-            statusFilter={filters.status}
+            invoiceSales={reportData.invoiceSales}
             hideExportToolbar={true}
             hideHeaderCard={true}
           />
@@ -3290,7 +3292,7 @@ function ReportsContent() {
         {/* Daily Closing */}
         {activeReport === 'daily-closing' && (
           <Suspense fallback={<div className="p-8 text-center text-muted-foreground"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div>}>
-            <DailyClosingReport invoices={cloudInvoices} expenses={cloudExpenses} debts={cloudDebts} isLoading={isLoading} dateRange={dateRange} hideInternalExport={true} profitLedger={profitLedger} />
+            <DailyClosingReport invoices={cloudInvoices} expenses={cloudExpenses} debts={cloudDebts} isLoading={isLoading} dateRange={dateRange} hideInternalExport={true} profitLedger={profitLedger} selectedDate={closingDay} onSelectedDateChange={setSelectedDayDate} />
           </Suspense>
         )}
 

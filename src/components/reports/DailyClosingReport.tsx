@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect } from 'react';
-import { expenseIsCounted, isCountedInvoice } from '@/lib/profit-engine';
+import { expenseIsCounted } from '@/lib/profit-engine';
 import { withProfitSnapshots, partialRefundsForEngine, type ProfitLedger } from '@/lib/cloud/profit-ledger-cloud';
 import { FileText, Download, Calendar, DollarSign, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ import { exportToPDF } from '@/lib/pdf-export';
 import { toast } from '@/lib/sonner-bridge';
 import { Input } from '@/components/ui/input';
 import { toLocalDateString } from '@/lib/date-utils';
-import { ledgerTotal, dailyClosingFigures } from '@/lib/report-metrics';
+import { dailyClosingResult } from '@/lib/report-metrics';
 import { useLanguage } from '@/hooks/language-context';
 
 interface Props {
@@ -25,18 +25,26 @@ interface Props {
   hideInternalExport?: boolean;
   /** دفعات الديون المؤرخة والديون المعدومة لتعريف الربح الموحّد */
   profitLedger?: ProfitLedger;
+  /**
+   * Controlled day (review of 1.5.307, Gemini D): the Reports page passes the same day its daily closing card shows, and
+   * picking a day here updates the card. Without it the report keeps its own day (last day of the range).
+   */
+  selectedDate?: string;
+  onSelectedDateChange?: (day: string) => void;
 }
 
-export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateRange, hideInternalExport = false, profitLedger }: Props) {
+export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateRange, hideInternalExport = false, profitLedger, selectedDate: controlledDate, onSelectedDateChange }: Props) {
   const { t } = useLanguage();
-  const [selectedDate, setSelectedDate] = useState('');
+  const [ownDate, setOwnDate] = useState('');
+  const selectedDate = controlledDate ?? ownDate;
+  const setSelectedDate = (day: string) => { setOwnDate(day); onSelectedDateChange?.(day); };
 
   // keep selectedDate in sync with the global range. The daily close opens on the LAST day of the range
   // (today for the usual ranges): opening on the first day of a month-long range showed an empty day.
   useEffect(() => {
     const day = dateRange.to || dateRange.from;
     if (day) {
-      setSelectedDate(day);
+      setOwnDate(day);
     }
   }, [dateRange.from, dateRange.to]);
 
@@ -63,13 +71,8 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
   }, [selectedDate]);
 
   const data = useMemo(() => {
-    const dayInvoices = invoices.filter(inv => {
-      // ✅ استبعاد الفواتير المستردة والملغاة. الفاتورة المشطوب دينها تبقى مبيعاً في يوم بيعها (خسارتها في يوم الشطب)،
-      // مثل محرك الربح ولوحة التحكم والتقارير
-      if (!isCountedInvoice(inv)) return false;
-      const d = toLocalDateString(inv.createdAt);
-      return d === selectedDate;
-    });
+    // Invoices of the day are counted by the engine (dailyClosingResult: saleOrders / maintenanceOrders), not from the
+    // current invoice list (review of 1.5.307). A written-off invoice stays a sale on its sale day (its loss on the write-off day).
 
     const dayExpenses = expenses.filter(exp => toLocalDateString(exp.date) === selectedDate && expenseIsCounted({ isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null }, selectedDate, toLocalDateString));
 
@@ -78,18 +81,19 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       return date === selectedDate;
     });
 
-    const salesInvoices = dayInvoices.filter(i => i.type === 'sale');
-    const maintenanceInvoices = dayInvoices.filter(i => i.type === 'maintenance');
-
     // 🎯 تعريف الربح الموحّد: الربح المحقق في هذا اليوم (نقدي + رقمي + ما حُصّل اليوم من الآجل)
     // D-47: the revenue split comes from the same engine run: a sale as sold on its day, a partial refund (cash or credit)
     // on the day it was made, so a later refund no longer rewrites a closed day and cash + digital + credit = revenue.
-    const day = dailyClosingFigures({
+    // Review of 1.5.307: one function (report-metrics.dailyClosingResult) for this report and the Reports card: figures, FX
+    // difference, inventory adjustment and the final net
+    const day = dailyClosingResult({
       invoices: withProfitSnapshots(invoices, profitLedger),
       payments: profitLedger?.payments,
       writeoffs: profitLedger?.writeoffs,
       partialRefunds: partialRefundsForEngine(profitLedger),
       expenses: expenses.map(exp => ({ amount: Number(exp.amount) || 0, date: String(exp.date), isReversed: exp.is_reversed, reversedAt: exp.reversedAt ?? null })),
+      fxDifferences: profitLedger?.fxDifferences,
+      inventoryAdjustments: profitLedger?.inventoryAdjustments,
       day: selectedDate,
       dayOf: toLocalDateString,
     });
@@ -105,18 +109,12 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
     const debtPayments = debtPaymentsTotal;
     // الصافي = الربح المحقق − المصاريف − خسارة الديون المعدومة في هذا اليوم
     // F4 (audit 2026-11-24): the FX difference of this day's debt collections, below the net result
-    const dayFxDifference = selectedDate
-      ? (profitLedger?.fxDifferences || []).filter(f => toLocalDateString(f.date) === selectedDate).reduce((sum, f) => sum + f.amountUsd, 0)
-      : 0;
+    const dayFxDifference = selectedDate ? day.fxDifference : 0;
     // ACC-08: purchase return/cancel/edit inventory valuation adjustment of this day — own line, in the net like the period close
-    const dayInventoryAdjustment = selectedDate
-      ? ledgerTotal(profitLedger?.inventoryAdjustments, selectedDate, selectedDate, toLocalDateString)
-      : 0;
-    const netProfit = selectedDate ? day.netProfit + dayFxDifference + dayInventoryAdjustment : 0;
+    const dayInventoryAdjustment = selectedDate ? day.inventoryAdjustment : 0;
+    const netProfit = selectedDate ? day.finalNetProfit : 0;
 
     return {
-      salesInvoices,
-      maintenanceInvoices,
       dayExpenses,
       dayDebts,
       totalSales,
@@ -134,6 +132,10 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
       inventoryAdjustment: dayInventoryAdjustment,
       // the engine's count for the day (a sale refunded later still counts on its sale day, D-47 (11)); was the current list
       invoiceCount: selectedDate ? day.orders : 0,
+      // Review of 1.5.307 (device report): per-type counts from the engine too (was the current list: a sale refunded on a
+      // later day dropped from «مبيعات المنتجات (n فاتورة)» while its sale stayed in the amount)
+      saleOrders: selectedDate ? day.saleOrders : 0,
+      maintenanceOrders: selectedDate ? day.maintenanceOrders : 0,
       expenseCount: dayExpenses.length,
     };
   }, [invoices, expenses, debts, selectedDate, debtPaymentsTotal, profitLedger]);
@@ -281,8 +283,8 @@ export function DailyClosingReport({ invoices, expenses, debts, isLoading, dateR
         </h3>
         <div className="space-y-3">
           {[
-            { label: t('reports.productSales') || 'مبيعات المنتجات', value: data.totalSales, color: 'text-foreground', count: `${data.salesInvoices.length} ${t('reports.invoicesUnit') || 'فاتورة'}` },
-            { label: t('reports.maintenanceRevenue') || 'إيرادات الصيانة', value: data.totalMaintenance, color: 'text-foreground', count: `${data.maintenanceInvoices.length} ${t('reports.ordersUnit') || 'خدمة'}` },
+            { label: t('reports.productSales') || 'مبيعات المنتجات', value: data.totalSales, color: 'text-foreground', count: `${data.saleOrders} ${t('reports.invoicesUnit') || 'فاتورة'}` },
+            { label: t('reports.maintenanceRevenue') || 'إيرادات الصيانة', value: data.totalMaintenance, color: 'text-foreground', count: `${data.maintenanceOrders} ${t('reports.ordersUnit') || 'خدمة'}` },
             { label: t('reports.cashSales') || 'المبيعات النقدية', value: data.cashSales, color: 'text-success' },
             { label: t('reports.digitalSales' as never) || 'المبيعات الرقمية', value: data.digitalSales, color: 'text-info' },
             { label: t('reports.debtSales') || 'المبيعات الآجلة', value: data.debtSales, color: 'text-warning' },

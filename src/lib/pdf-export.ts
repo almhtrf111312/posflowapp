@@ -669,6 +669,10 @@ export const exportInvoicesToPDF = async (
     type: string;
     createdAt: string;
     cashierName?: string;
+    /** Payment label to print (cash / digital / credit); falls back to the paymentType (review of 1.5.307). */
+    paymentLabel?: string;
+    /** What the row is in the period (sale / maintenance / refund / collection); adds a column when given. */
+    movement?: string;
   }>,
   storeInfo?: { name: string; phone?: string; address?: string },
   dateRange?: { start: string; end: string },
@@ -688,10 +692,12 @@ export const exportInvoicesToPDF = async (
     { header: 'نسبة الربح %', key: 'profitMargin' },
     { header: 'نوع الدفع', key: 'paymentType' },
     { header: 'الكاشير', key: 'cashierName' },
+    ...(invoices.some(inv => inv.movement) ? [{ header: 'الحركة', key: 'movement' }] : []),
   ];
 
   const data = invoices.map(inv => ({
-    id: inv.id.substring(0, 8).toUpperCase(),
+    // The full invoice number (20261207-00091 was cut to 20261207); only a raw UUID is shortened.
+    id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(inv.id) ? inv.id.substring(0, 8).toUpperCase() : inv.id,
     date: formatInvoiceDate(inv.createdAt),
     customerName: (inv.customerName && inv.customerName.trim() && inv.customerName.trim() !== 'عميل')
       ? inv.customerName.trim()
@@ -700,7 +706,8 @@ export const exportInvoicesToPDF = async (
     discount: toCurr(inv.discount || 0),
     profit: toCurr(inv.profit || 0),
     profitMargin: inv.total > 0 ? `${Math.round(((inv.profit || 0) / inv.total) * 100)}%` : '0%',
-    paymentType: inv.paymentType === 'cash' ? 'نقدي' : 'آجل',
+    paymentType: inv.paymentLabel || (inv.paymentType === 'cash' ? 'نقدي' : 'آجل'),
+    movement: inv.movement || '',
     cashierName: inv.cashierName || '-',
   }));
 

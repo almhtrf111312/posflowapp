@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react';
-import { realizedProfitToDate } from '@/lib/profit-engine';
+import { periodInvoiceRows, type PeriodInvoiceRow } from '@/lib/report-metrics';
 import { ShoppingCart, Receipt, TrendingUp, Users } from 'lucide-react';
 import { ReportShell } from './ReportShell';
 import { EntityPicker, PickableEntity } from './EntityPicker';
-import { Invoice, isValidActiveInvoice } from '@/lib/cloud/invoices-cloud';
+import { Invoice } from '@/lib/cloud/invoices-cloud';
 import { formatNumber, formatReportAmount } from '@/lib/utils';
+import { round8 } from '@/lib/money-engine';
 import { ReportCurrencyBanner } from './ReportCurrencyBanner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { toLocalDateString, isDateInRange } from '@/lib/date-utils';
+import { toLocalDateString } from '@/lib/date-utils';
 import { exportGenericToPDF, exportGenericToExcel } from '@/lib/reports/dataset-builder';
 import { toast } from '@/lib/sonner-bridge';
 import { useLanguage } from '@/hooks/language-context';
@@ -19,21 +20,25 @@ import { invoicesLink, clickableClass } from '@/lib/report-links';
 interface Props {
   invoices: Invoice[];
   dateRange: { from: string; to: string };
-  cashierFilter: string;
-  paymentFilter: string;
-  statusFilter: string;
+  /**
+   * The profit engine's per-invoice figures of the range with the report's filters (Reports reportData.invoiceSales).
+   * Review of 1.5.307: the list, its totals and its export come from these rows, so they add up to the report's cards
+   * (a sale on its day, a refund or a collection on its own day). Was: invoices created in the range, current totals.
+   */
+  invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>;
   hideExportToolbar?: boolean;
   hideHeaderCard?: boolean;
 }
 
 type ScopeMode = 'all' | 'customer' | 'cashier' | 'invoice';
 
+const PAYMENT_LABEL: Record<PeriodInvoiceRow['paymentKind'], string> = { cash: 'نقدي', digital: 'رقمي', debt: 'آجل' };
+const MOVEMENT_LABEL: Record<PeriodInvoiceRow['movement'], string> = { sale: 'بيع', maintenance: 'صيانة', refund: 'مرتجع', collection: 'تحصيل دين' };
+
 export function SalesDetailedReport({ 
   invoices, 
   dateRange, 
-  cashierFilter, 
-  paymentFilter, 
-  statusFilter,
+  invoiceSales,
   hideExportToolbar = false,
   hideHeaderCard = false
 }: Props) {
@@ -42,18 +47,8 @@ export function SalesDetailedReport({
   const [scope, setScope] = useState<ScopeMode>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const baseFiltered = useMemo(() => {
-    return invoices.filter(inv => {
-      const d = toLocalDateString(inv.createdAt);
-      if (!isDateInRange(d, dateRange.from, dateRange.to)) return false;
-      if (inv.type !== 'sale') return false;
-      if (!isValidActiveInvoice(inv)) return false;
-      if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
-      if (cashierFilter !== 'all' && (inv.cashierName || 'غير محدد') !== cashierFilter) return false;
-      if (paymentFilter !== 'all' && inv.paymentType !== paymentFilter) return false;
-      return true;
-    });
-  }, [invoices, dateRange, statusFilter, cashierFilter, paymentFilter]);
+  // The report's filters are already applied to invoiceSales (reportInvoiceSet -> engine invoiceFilter)
+  const baseFiltered: PeriodInvoiceRow[] = useMemo(() => periodInvoiceRows(invoiceSales, invoices), [invoiceSales, invoices]);
 
   const customers: PickableEntity[] = useMemo(() => {
     const m = new Map<string, { name: string; total: number; count: number }>();
@@ -61,7 +56,7 @@ export function SalesDetailedReport({
       const name = inv.customerName || 'زبون نقدي';
       const cur = m.get(name) || { name, total: 0, count: 0 };
       cur.total += inv.total;
-      cur.count += 1;
+      cur.count += inv.orders;
       m.set(name, cur);
     });
     return Array.from(m.entries())
@@ -75,7 +70,7 @@ export function SalesDetailedReport({
       const name = inv.cashierName || 'غير محدد';
       const cur = m.get(name) || { name, total: 0, count: 0 };
       cur.total += inv.total;
-      cur.count += 1;
+      cur.count += inv.orders;
       m.set(name, cur);
     });
     return Array.from(m.entries())
@@ -85,8 +80,6 @@ export function SalesDetailedReport({
 
   const invoicePicks: PickableEntity[] = useMemo(() => {
     return baseFiltered
-      .slice()
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
       .map(inv => ({
         id: inv.id,
         name: `فاتورة #${inv.id}`,
@@ -104,27 +97,30 @@ export function SalesDetailedReport({
   }, [baseFiltered, scope, selectedId]);
 
   const stats = useMemo(() => {
-    const totalSales = scoped.reduce((s, i) => s + i.total, 0);
-    const totalProfit = scoped.reduce((s, i) => s + realizedProfitToDate(i), 0);
-    const totalDiscount = scoped.reduce((s, i) => s + (i.discount || 0), 0);
-    const cashTotal = scoped.filter(i => i.paymentType === 'cash').reduce((s, i) => s + i.total, 0);
-    const debtTotal = scoped.filter(i => i.paymentType === 'debt').reduce((s, i) => s + i.total, 0);
-    const avg = scoped.length > 0 ? totalSales / scoped.length : 0;
-    return { count: scoped.length, totalSales, totalProfit, totalDiscount, cashTotal, debtTotal, avg };
+    const totalSales = round8(scoped.reduce((s, i) => s + i.total, 0));
+    const totalProfit = round8(scoped.reduce((s, i) => s + i.profit, 0));
+    const totalDiscount = round8(scoped.reduce((s, i) => s + i.discount, 0));
+    const cashTotal = round8(scoped.filter(i => i.paymentKind === 'cash').reduce((s, i) => s + i.total, 0));
+    const digitalTotal = round8(scoped.filter(i => i.paymentKind === 'digital').reduce((s, i) => s + i.total, 0));
+    const debtTotal = round8(scoped.filter(i => i.paymentKind === 'debt').reduce((s, i) => s + i.total, 0));
+    // invoices = sales made in the range (a refund or a collection row of an earlier sale is not a new invoice)
+    const count = scoped.reduce((s, i) => s + i.orders, 0);
+    const avg = count > 0 ? totalSales / count : 0;
+    return { count, totalSales, totalProfit, totalDiscount, cashTotal, digitalTotal, debtTotal, avg };
   }, [scoped]);
 
   const rows = useMemo(() => scoped
-    .slice()
-    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
     .map(inv => ({
       number: inv.id,
       date: toLocalDateString(inv.createdAt),
       customer: inv.customerName || 'زبون نقدي',
       cashier: inv.cashierName || 'غير محدد',
-      payment: inv.paymentType === 'cash' ? 'نقدي' : 'آجل',
-      items: inv.items?.length || 0,
-      discount: inv.discount || 0,
-      profit: realizedProfitToDate(inv),
+      payment: PAYMENT_LABEL[inv.paymentKind],
+      paymentKind: inv.paymentKind,
+      movement: MOVEMENT_LABEL[inv.movement],
+      items: inv.itemsCount,
+      discount: inv.discount,
+      profit: inv.profit,
       total: inv.total,
     })), [scoped]);
 
@@ -141,6 +137,7 @@ export function SalesDetailedReport({
         { key: 'customer', label: t('reports.customers') || 'العميل' },
         { key: 'cashier', label: t('reports.cashiersUnit') || 'الكاشير' },
         { key: 'payment', label: t('invoices.paymentMethod') || 'الدفع' },
+        { key: 'movement', label: 'الحركة' },
         { key: 'items', label: t('reports.itemsUnit') || 'الأصناف', kind: 'quantity' as const },
         { key: 'discount', label: t('invoices.discount') || 'الخصم', kind: 'money' as const },
         { key: 'profit', label: t('reports.profitLabel') || 'الربح', kind: 'money' as const },
@@ -213,11 +210,15 @@ export function SalesDetailedReport({
         <Kpi icon={<Users className="w-4 h-4" />} label="متوسط الفاتورة" value={formatReportAmount(stats.avg)} color="text-primary" />
       </div>
 
-      {/* Cash vs Debt */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      {/* Cash vs Digital vs Debt (review of 1.5.307: digital was counted as cash) */}
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
         <div className="rounded-xl border border-border/40 bg-card p-3">
           <p className="text-xs text-muted-foreground">نقدي</p>
           <p className="text-sm font-bold text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(stats.cashTotal)}</span></p>
+        </div>
+        <div className="rounded-xl border border-border/40 bg-card p-3">
+          <p className="text-xs text-muted-foreground">رقمي</p>
+          <p className="text-sm font-bold text-info"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(stats.digitalTotal)}</span></p>
         </div>
         <div className="rounded-xl border border-border/40 bg-card p-3">
           <p className="text-xs text-muted-foreground">آجل</p>
@@ -254,7 +255,8 @@ export function SalesDetailedReport({
                   <TableCell className="text-start">{r.customer}</TableCell>
                   <TableCell className="text-start text-muted-foreground">{r.cashier}</TableCell>
                   <TableCell className="text-center">
-                    <Badge variant="outline" className={r.payment === 'نقدي' ? 'bg-success/15 text-success border-success/30' : 'bg-warning/15 text-warning border-warning/30'}>{r.payment}</Badge>
+                    <Badge variant="outline" className={r.paymentKind === 'cash' ? 'bg-success/15 text-success border-success/30' : r.paymentKind === 'digital' ? 'bg-info/15 text-info border-info/30' : 'bg-warning/15 text-warning border-warning/30'}>{r.payment}</Badge>
+                    {r.movement !== 'بيع' && <span className="block text-[10px] text-muted-foreground mt-0.5">{r.movement}</span>}
                   </TableCell>
                   <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{r.items}</span></TableCell>
                   <TableCell className="text-end text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(r.profit)}</span></TableCell>

@@ -8,5 +8,5 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | file | role | exports | local deps |
 |---|---|---|---|
 | `native-sqlite.ts` | Capacitor SQLite connection and native-storage support check. | isNativeStorageSupported, getNativeDB | schema |
-| `sales-storage-bridge.ts` | Records sales into native SQLite and marks them synced. | stockUnitsForSaleItem, recordSaleInNativeSQLite, markSaleAsSyncedInNativeSQLite · 2 types | native-sqlite |
-| `schema.ts` | Native SQLite schema initialization. | initNativeSchema | — |
+| `sales-storage-bridge.ts` | Records sales into native SQLite in one plugin transaction (executeSet) and marks them synced. | stockUnitsForSaleItem, recordSaleInNativeSQLite, markSaleAsSyncedInNativeSQLite · 2 types | native-sqlite |
+| `schema.ts` | Native SQLite schema initialization (adds missing columns only). | initNativeSchema | — |

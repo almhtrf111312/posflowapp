@@ -80,10 +80,16 @@ export async function initNativeSchema(db: SQLiteDBConnection): Promise<void> {
   await db.execute(schemaQuery);
 
   // ترقية تلقائية آمنة للأجهزة التي تمتلك الجدول مسبقاً
+  // Review of 1.5.307: add a column only when it is missing (the blind ALTER logged «duplicate column name» on every start)
+  let existing = new Set<string>();
   try {
-    await db.execute('ALTER TABLE local_products ADD COLUMN image TEXT;');
-  } catch (_) { /* intentionally empty */ }
-  try {
-    await db.execute('ALTER TABLE local_products ADD COLUMN raw_data TEXT;');
-  } catch (_) { /* intentionally empty */ }
+    const info = await db.query('PRAGMA table_info(local_products);');
+    existing = new Set((info.values ?? []).map((c: { name?: string }) => String(c.name)));
+  } catch (_) { /* unknown: try the ALTERs below, they stay guarded */ }
+  for (const column of ['image', 'raw_data']) {
+    if (existing.has(column)) continue;
+    try {
+      await db.execute(`ALTER TABLE local_products ADD COLUMN ${column} TEXT;`);
+    } catch (_) { /* intentionally empty */ }
+  }
 }

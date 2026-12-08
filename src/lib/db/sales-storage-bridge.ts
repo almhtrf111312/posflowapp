@@ -51,73 +51,77 @@ export async function recordSaleInNativeSQLite(sale: NativeSaleRecord): Promise<
   const db = await getNativeDB();
   if (!db) return false;
 
-  try {
-    await db.execute('BEGIN TRANSACTION;');
+  // Review of 1.5.307 (device logcat «no current transaction»): the plugin wraps EVERY execute()/run() in its own native
+  // transaction by default, so a manual BEGIN/COMMIT sent through them broke that wrapping (the commit/rollback ran with no
+  // transaction, the steps were not one unit, and a failed ROLLBACK threw out of the catch). executeSet(set, true) is the
+  // plugin's single atomic transaction: all statements or none.
+  const set: Array<{ statement: string; values: unknown[] }> = [];
 
-    // 1. إدراج الفاتورة بحالة pending
-    await db.run(
-      `INSERT OR REPLACE INTO local_invoices (
+  // 1. إدراج الفاتورة بحالة pending
+  set.push({
+    statement: `INSERT OR REPLACE INTO local_invoices (
         id, invoice_number, customer_id, customer_name,
         subtotal, discount, tax_amount, total_amount,
         paid_amount, remaining_amount, currency, exchange_rate,
         payment_type, sync_status, cashier_name, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);`,
-      [
-        sale.id,
-        sale.invoiceNumber,
-        sale.customerId || null,
-        sale.customerName || 'عميل نقدي',
-        Number(sale.subtotal) || 0,
-        Number(sale.discount) || 0,
-        Number(sale.taxAmount) || 0,
-        Number(sale.totalAmount) || 0,
-        Number(sale.paidAmount) || 0,
-        Number(sale.remainingAmount) || 0,
-        sale.currency || 'USD',
-        Number(sale.exchangeRate) || 1,
-        sale.paymentType || 'cash',
-        sale.cashierName || null,
-        sale.createdAt || new Date().toISOString(),
-      ]
-    );
+    values: [
+      sale.id,
+      sale.invoiceNumber,
+      sale.customerId || null,
+      sale.customerName || 'عميل نقدي',
+      Number(sale.subtotal) || 0,
+      Number(sale.discount) || 0,
+      Number(sale.taxAmount) || 0,
+      Number(sale.totalAmount) || 0,
+      Number(sale.paidAmount) || 0,
+      Number(sale.remainingAmount) || 0,
+      sale.currency || 'USD',
+      Number(sale.exchangeRate) || 1,
+      sale.paymentType || 'cash',
+      sale.cashierName || null,
+      sale.createdAt || new Date().toISOString(),
+    ],
+  });
 
-    // 2. إدراج بنود الفاتورة وخصم المخزون المحلي من local_products
-    for (const item of sale.items) {
-      const itemId = item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await db.run(
-        `INSERT OR REPLACE INTO local_invoice_items (
+  // 2. إدراج بنود الفاتورة وخصم المخزون المحلي من local_products
+  for (const item of sale.items) {
+    const itemId = item.id || `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    set.push({
+      statement: `INSERT OR REPLACE INTO local_invoice_items (
           id, invoice_id, product_id, product_name,
           quantity, unit_price, cost_price, total_price, is_box
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [
-          itemId,
-          sale.id,
-          item.productId,
-          item.productName,
-          Number(item.quantity) || 0,
-          Number(item.unitPrice) || 0,
-          Number(item.costPrice) || 0,
-          Number(item.totalPrice) || 0,
-          item.isBox ? 1 : 0,
-        ]
-      );
+      values: [
+        itemId,
+        sale.id,
+        item.productId,
+        item.productName,
+        Number(item.quantity) || 0,
+        Number(item.unitPrice) || 0,
+        Number(item.costPrice) || 0,
+        Number(item.totalPrice) || 0,
+        item.isBox ? 1 : 0,
+      ],
+    });
 
-      // خصم الكمية المباعة من جدول المنتجات المحلي في SQLite
-      const stockUnits = stockUnitsForSaleItem(item);
-      if (item.productId && stockUnits > 0) {
-        await db.run(
-          `UPDATE local_products
+    // خصم الكمية المباعة من جدول المنتجات المحلي في SQLite
+    const stockUnits = stockUnitsForSaleItem(item);
+    if (item.productId && stockUnits > 0) {
+      set.push({
+        statement: `UPDATE local_products
            SET stock = MAX(0, stock - ?)
            WHERE id = ?;`,
-          [stockUnits, item.productId]
-        );
-      }
+        values: [stockUnits, item.productId],
+      });
     }
+  }
 
-    await db.execute('COMMIT;');
+  try {
+    await db.executeSet(set, true);
     return true;
   } catch (error) {
-    await db.execute('ROLLBACK;');
+    // the plugin rolled the whole set back; nothing to undo here
     console.error('❌ [NativeSQLite] فشل تسجيل البيع الذري محلياً:', error);
     return false;
   }

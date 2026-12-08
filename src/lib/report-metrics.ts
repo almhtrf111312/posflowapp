@@ -10,7 +10,7 @@
  * - الربح السالب (بيع بخسارة) يظهر بقيمته ولا يُخفى كصفر.
  */
 
-import { isCountedAsOf, computeProfitSummary, type ProfitEngineInput } from './profit-engine';
+import { isCountedAsOf, computeProfitSummary, defaultDayOf, type ProfitEngineInput } from './profit-engine';
 
 const num = (v: unknown): number => {
   const n = Number(v);
@@ -384,7 +384,9 @@ export function customerSalesRows(
 
 /** One cashier's row in the cashier performance report. */
 export interface CashierPerformanceRow {
-  name: string; invoiceCount: number; totalSales: number; totalProfit: number; cashSales: number; debtSales: number;
+  name: string; invoiceCount: number; totalSales: number; totalProfit: number;
+  /** Cash drawer sales only (review of 1.5.307: digital payments were counted here). */
+  cashSales: number; digitalSales: number; debtSales: number;
 }
 
 /**
@@ -394,7 +396,7 @@ export interface CashierPerformanceRow {
  */
 export function cashierPerformanceRows(
   invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>,
-  invoices: Array<{ id: string; cashierName?: string; paymentType?: string }>,
+  invoices: Array<{ id: string; cashierName?: string; paymentType?: string; paymentMethod?: string }>,
   unknownLabel: string,
 ): CashierPerformanceRow[] {
   const byId = new Map(invoices.map(inv => [inv.id, inv]));
@@ -402,12 +404,15 @@ export function cashierPerformanceRows(
   for (const r of invoiceSales) {
     const inv = byId.get(r.id);
     const name = inv?.cashierName || unknownLabel;
-    if (!map[name]) map[name] = { name, invoiceCount: 0, totalSales: 0, totalProfit: 0, cashSales: 0, debtSales: 0 };
+    if (!map[name]) map[name] = { name, invoiceCount: 0, totalSales: 0, totalProfit: 0, cashSales: 0, digitalSales: 0, debtSales: 0 };
     const row = map[name];
     row.invoiceCount += r.orders;
     row.totalSales = round8m(row.totalSales + num(r.salesWithTax));
     row.totalProfit = round8m(row.totalProfit + num(r.realizedProfit));
-    if (inv?.paymentType === 'cash') row.cashSales = round8m(row.cashSales + num(r.salesWithTax));
+    // Same split as the daily closing: cash drawer / digital / credit (an invoice is in exactly one)
+    const kind = inv ? invoicePaymentKind(inv) : 'debt';
+    if (kind === 'cash') row.cashSales = round8m(row.cashSales + num(r.salesWithTax));
+    else if (kind === 'digital') row.digitalSales = round8m(row.digitalSales + num(r.salesWithTax));
     else row.debtSales = round8m(row.debtSales + num(r.salesWithTax));
   }
   return Object.values(map).sort((a, b) => b.totalSales - a.totalSales);
@@ -417,6 +422,8 @@ export function cashierPerformanceRows(
 export interface DailyClosingFigures {
   sales: number; maintenance: number; cash: number; digital: number; debt: number;
   orders: number; realizedProfit: number; netProfit: number;
+  /** Invoices sold that day per type, from the engine (a sale refunded later still counts on its sale day, D-47 (11)). */
+  saleOrders: number; maintenanceOrders: number;
 }
 
 /**
@@ -433,14 +440,18 @@ export function dailyClosingFigures(
   const { day, ...rest } = input;
   const summary = computeProfitSummary({ ...rest, range: { from: day, to: day } });
   const byId = new Map(input.invoices.map(inv => [inv.id, inv]));
-  const out: DailyClosingFigures = { sales: 0, maintenance: 0, cash: 0, digital: 0, debt: 0, orders: summary.orders, realizedProfit: summary.realizedProfit, netProfit: summary.netProfit };
+  const out: DailyClosingFigures = {
+    sales: 0, maintenance: 0, cash: 0, digital: 0, debt: 0, orders: summary.orders, realizedProfit: summary.realizedProfit, netProfit: summary.netProfit,
+    saleOrders: 0, maintenanceOrders: 0,
+  };
   for (const r of summary.invoiceSales) {
     const inv = byId.get(r.id);
     if (!inv) continue;
     const v = num(r.salesWithTax);
-    if (inv.type === 'maintenance') out.maintenance += v; else out.sales += v;
-    if (inv.paymentType === 'debt') out.debt += v;
-    else if (inv.paymentMethod === 'digital') out.digital += v;
+    if (inv.type === 'maintenance') { out.maintenance += v; out.maintenanceOrders += r.orders; } else { out.sales += v; out.saleOrders += r.orders; }
+    const kind = invoicePaymentKind(inv);
+    if (kind === 'debt') out.debt += v;
+    else if (kind === 'digital') out.digital += v;
     else out.cash += v;
   }
   out.sales = round8m(out.sales); out.maintenance = round8m(out.maintenance);
@@ -448,10 +459,135 @@ export function dailyClosingFigures(
   return out;
 }
 
+/**
+ * The day's final net result (review of 1.5.307): engine net (realized − counted expenses − bad-debt loss) + the FX difference
+ * of the day's collections (D-06) + the inventory valuation adjustment (ACC-08), 8 decimals. ONE formula for the daily
+ * closing card, the daily closing report and the dashboard (each had its own copy).
+ */
+export function netWithAdjustments(engineNetProfit: number, fxDifference: number, inventoryAdjustment: number): number {
+  return round8m(num(engineNetProfit) + num(fxDifference) + num(inventoryAdjustment));
+}
+
+/** Daily closing figures of one day plus its FX difference, inventory adjustment and final net (one source for card + report). */
+export function dailyClosingResult(
+  input: Parameters<typeof dailyClosingFigures>[0] & {
+    fxDifferences?: Array<{ date: string; amountUsd: number }>;
+    inventoryAdjustments?: Array<{ date: string; amountUsd: number }>;
+  },
+): DailyClosingFigures & { fxDifference: number; inventoryAdjustment: number; finalNetProfit: number } {
+  const { fxDifferences, inventoryAdjustments, ...rest } = input;
+  const figures = dailyClosingFigures(rest);
+  const dayOf = input.dayOf ?? defaultDayOf;
+  const fxDifference = ledgerTotal(fxDifferences, input.day, input.day, dayOf);
+  const inventoryAdjustment = ledgerTotal(inventoryAdjustments, input.day, input.day, dayOf);
+  return { ...figures, fxDifference, inventoryAdjustment, finalNetProfit: netWithAdjustments(figures.netProfit, fxDifference, inventoryAdjustment) };
+}
+
+/** The period right before `from..to`, with the same number of days (sales growth comparison). Dates are local YYYY-MM-DD. */
+export function previousPeriodRange(from: string, to: string): { from: string; to: string } {
+  const parse = (v: string) => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); };
+  const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const fromDate = parse(from);
+  const durationDays = Math.max(1, Math.round((parse(to).getTime() - fromDate.getTime()) / 86400000) + 1);
+  const prevTo = new Date(fromDate); prevTo.setDate(prevTo.getDate() - 1);
+  const prevFrom = new Date(prevTo); prevFrom.setDate(prevFrom.getDate() - durationDays + 1);
+  return { from: ymd(prevFrom), to: ymd(prevTo) };
+}
+
+/** Sales growth in percent vs the previous period; null when the previous period had no positive sales (no base). */
+export function salesGrowthPercent(current: number, previous: number): number | null {
+  if (!(num(previous) > 0)) return null;
+  return ((num(current) - num(previous)) / num(previous)) * 100;
+}
+
+/** How an invoice was paid: cash drawer, digital (paymentType cash + paymentMethod digital) or credit. */
+export type PaymentKind = 'cash' | 'digital' | 'debt';
+export function invoicePaymentKind(inv: { paymentType?: string; paymentMethod?: string }): PaymentKind {
+  if (inv.paymentType === 'debt') return 'debt';
+  if (inv.paymentMethod === 'digital') return 'digital';
+  return 'cash';
+}
+
+/**
+ * Report payment filter (review of 1.5.307): 'cash' = cash drawer only, 'digital' = digital payments, 'debt' = credit — the
+ * daily closing's split. Was a literal paymentType compare: a digital sale passed 'cash' and 'digital' did not exist.
+ */
+export function matchesPaymentFilter(inv: { paymentType?: string; paymentMethod?: string }, filter: string): boolean {
+  if (!filter || filter === 'all') return true;
+  if (filter === 'cash' || filter === 'digital' || filter === 'debt') return invoicePaymentKind(inv) === filter;
+  return inv.paymentType === filter || inv.paymentMethod === filter;
+}
+
+/**
+ * Report status filter (review of 1.5.307): the UI option 'completed' means a settled sale, stored as 'paid' (the data has
+ * no 'completed', so the filter emptied the report); 'pending' also matches 'partially_paid'. Other values compare literally.
+ */
+export function matchesStatusFilter(status: string | undefined, filter: string): boolean {
+  if (!filter || filter === 'all') return true;
+  if (filter === 'completed') return status === 'paid' || status === 'completed';
+  if (filter === 'pending') return status === 'pending' || status === 'partially_paid';
+  return status === filter;
+}
+
+/**
+ * The same status filter on debts (debts export): 'completed' = fully paid, 'pending' = still open (due, partially paid or
+ * overdue). Was a literal compare: debts are never 'completed'/'pending', so either option exported nothing.
+ */
+export function matchesDebtStatusFilter(status: string | undefined, filter: string): boolean {
+  if (!filter || filter === 'all') return true;
+  if (filter === 'completed') return status === 'fully_paid';
+  if (filter === 'pending') return status === 'due' || status === 'partially_paid' || status === 'overdue';
+  return status === filter;
+}
+
+/** What a row of the sales export / detailed sales list is in the range. */
+export type MovementKind = 'sale' | 'maintenance' | 'refund' | 'collection';
+export interface PeriodInvoiceRow {
+  id: string; createdAt: string; customerName?: string; cashierName?: string; paymentType?: string; paymentKind: PaymentKind;
+  type?: string; movement: MovementKind;
+  /** 1 on the sale day, 0 for a refund or a collection of an earlier sale. */
+  orders: number;
+  itemsCount: number;
+  /** Sales with tax in the range (negative for a refund), realized profit in the range, discount (sale day only). */
+  total: number; profit: number; discount: number;
+}
+
+/**
+ * Rows of the sales/profit export and the detailed sales list (review of 1.5.307, Gemini A): one row per invoice from the
+ * engine's per-invoice figures of the range, so the rows add up to the cards (sales, realized profit, invoices). A sale
+ * refunded later stays on its sale day; a refund or a collection in the range is its own row. Was: invoices CREATED in the
+ * range with their current total and profit to date, refunded ones dropped.
+ */
+export function periodInvoiceRows(
+  invoiceSales: Array<{ id: string; salesWithTax: number; orders: number; realizedProfit?: number }>,
+  invoices: Array<{
+    id: string; createdAt: string; type?: string; paymentType?: string; paymentMethod?: string; customerName?: string;
+    cashierName?: string; discount?: number; items?: unknown[];
+  }>,
+): PeriodInvoiceRow[] {
+  const byId = new Map(invoices.map(inv => [inv.id, inv]));
+  const rows: PeriodInvoiceRow[] = [];
+  for (const r of invoiceSales) {
+    const inv = byId.get(r.id);
+    if (!inv) continue;
+    const total = round8m(num(r.salesWithTax));
+    const movement: MovementKind = r.orders > 0
+      ? (inv.type === 'maintenance' ? 'maintenance' : 'sale')
+      : (Math.abs(total) > 1e-9 ? 'refund' : 'collection');
+    rows.push({
+      id: inv.id, createdAt: inv.createdAt, customerName: inv.customerName, cashierName: inv.cashierName,
+      paymentType: inv.paymentType, paymentKind: invoicePaymentKind(inv), type: inv.type, movement,
+      orders: r.orders, itemsCount: Array.isArray(inv.items) ? inv.items.length : 0,
+      total, profit: round8m(num(r.realizedProfit)), discount: r.orders > 0 ? num(inv.discount) : 0,
+    });
+  }
+  return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
 export interface ReportFilters { status: string; cashierId: string; paymentType: string; search?: string }
 
 type FilterableInvoice = ReportInvoice & {
-  id: string; createdAt: string; paymentType?: string; cashierName?: string; customerName?: string;
+  id: string; createdAt: string; paymentType?: string; paymentMethod?: string; cashierName?: string; customerName?: string;
   /** From withProfitSnapshots: a sale refunded after the period end is still a sale of that period (D-12). */
   originalProfit?: number | null; refundedAt?: string | null;
 };
@@ -468,9 +604,9 @@ export function reportInvoiceSet<T extends FilterableInvoice>(
     // A refunded invoice is NOT dropped here: it is still a sale of a period that ended before its refund (D-12). The
     // as-of-period-end check below decides, like the profit engine (audit 1.5.303 #3: cashier filter dropped it).
     if (inv.status === 'cancelled') return false;
-    if (filters.status !== 'all' && inv.status !== filters.status) return false;
+    if (!matchesStatusFilter(inv.status, filters.status)) return false;
     if (filters.cashierId !== 'all' && (inv.cashierName || unspecifiedLabel) !== filters.cashierId) return false;
-    if (filters.paymentType !== 'all' && inv.paymentType !== filters.paymentType) return false;
+    if (!matchesPaymentFilter(inv, filters.paymentType)) return false;
     if (filters.search) {
       const q = filters.search.toLowerCase();
       if (!((inv.customerName || '').toLowerCase().includes(q) || inv.id.toLowerCase().includes(q))) return false;

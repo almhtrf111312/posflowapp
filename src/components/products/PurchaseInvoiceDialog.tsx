@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
@@ -670,6 +671,34 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
     setShowItemForm(true);
   };
 
+  // Review of 1.5.307 (device report): this full-screen page had no dialog role and ignored the Android Back button, so it
+  // stayed over the app. Back / Escape now go from step 3 to the items, otherwise close like the close button (an empty
+  // draft is removed there). Ignored while saving or while the camera preview is open.
+  const backActionRef = useRef<() => void>(() => {});
+  backActionRef.current = () => {
+    if (loading || showCameraPreview) return;
+    if (step === 'finalize') backToItems();
+    else handleOpenChange(false);
+  };
+  useEffect(() => {
+    if (!open) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+    if (Capacitor.isNativePlatform()) {
+      import('@capacitor/app')
+        .then(({ App }) => App.addListener('backButton', () => backActionRef.current()))
+        .then(h => { if (cancelled) void h.remove(); else handle = h; })
+        .catch(err => console.warn('[PurchaseInvoiceDialog] backButton listener failed:', err));
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') backActionRef.current(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', onKey);
+      if (handle) void handle.remove();
+    };
+  }, [open]);
+
   const [showCameraPreview, setShowCameraPreview] = useState(false);
   
   const handleCameraCapture = () => {
@@ -686,6 +715,8 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   return createPortal(
     <>
       <div
+        role="dialog"
+        aria-modal="true"
         className={cn(
           "fixed inset-0 z-50 h-[100dvh] w-full bg-background flex flex-col overflow-hidden animate-in fade-in-50 duration-150 pt-[var(--app-safe-top,0px)]",
           showCameraPreview && "hidden"

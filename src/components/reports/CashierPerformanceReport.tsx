@@ -52,11 +52,13 @@ export function CashierPerformanceReport({
         { header: 'الربح المحقق', key: 'totalProfit', width: 15, kind: 'money' as const },
         { header: 'متوسط الفاتورة', key: 'avgInvoice', width: 15, kind: 'money' as const },
         { header: 'مبيعات نقدية', key: 'cashSales', width: 15, kind: 'money' as const },
+        { header: 'مبيعات رقمية', key: 'digitalSales', width: 15, kind: 'money' as const },
         { header: 'مبيعات آجلة', key: 'debtSales', width: 15, kind: 'money' as const },
       ],
       data: data.map(c => ({
         ...c,
-        avgInvoice: c.invoiceCount > 0 ? Math.round(c.totalSales / c.invoiceCount) : 0,
+        // money: not rounded to whole units (was Math.round: an average of 12.5 exported as 13)
+        avgInvoice: c.invoiceCount > 0 ? c.totalSales / c.invoiceCount : 0,
       })),
       totals: { totalSales, totalProfit, invoiceCount: totalInvoices },
       title: 'تقرير أداء الكاشير',
@@ -85,10 +87,13 @@ export function CashierPerformanceReport({
         { header: 'المبيعات', key: 'totalSales', kind: 'money' as const },
         { header: 'الربح', key: 'totalProfit', kind: 'money' as const },
         { header: 'متوسط الفاتورة', key: 'avgInvoice', kind: 'money' as const },
+        { header: 'نقدي', key: 'cashSales', kind: 'money' as const },
+        { header: 'رقمي', key: 'digitalSales', kind: 'money' as const },
+        { header: 'آجل', key: 'debtSales', kind: 'money' as const },
       ],
       data: data.map(c => ({
         ...c,
-        avgInvoice: c.invoiceCount > 0 ? Math.round(c.totalSales / c.invoiceCount) : 0,
+        avgInvoice: c.invoiceCount > 0 ? c.totalSales / c.invoiceCount : 0,
       })),
       totals: { totalSales, totalProfit, invoiceCount: totalInvoices },
       summary: [
@@ -153,6 +158,7 @@ export function CashierPerformanceReport({
                 <TableHead className="text-end">{t('reports.profitLabel') || 'الربح'}</TableHead>
                 <TableHead className="text-end">{t('reports.avgInvoice') || 'متوسط الفاتورة'}</TableHead>
                 <TableHead className="text-end">{t('reports.cashSales') || 'نقدي'}</TableHead>
+                <TableHead className="text-end">{t('reports.digitalSales' as never) || 'المبيعات الرقمية'}</TableHead>
                 <TableHead className="text-end">{t('reports.creditSales') || 'آجل'}</TableHead>
               </TableRow>
             </TableHeader>
@@ -166,6 +172,7 @@ export function CashierPerformanceReport({
                   <TableCell className="text-end text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(c.totalProfit)}</span></TableCell>
                   <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(c.invoiceCount > 0 ? c.totalSales / c.invoiceCount : 0)}</span></TableCell>
                   <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(c.cashSales)}</span></TableCell>
+                  <TableCell className="text-end text-info"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(c.digitalSales)}</span></TableCell>
                   <TableCell className="text-end text-warning"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(c.debtSales)}</span></TableCell>
                 </TableRow>
               ))}
@@ -176,7 +183,7 @@ export function CashierPerformanceReport({
                 <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{totalInvoices}</span></TableCell>
                 <TableCell className="text-end"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(totalSales)}</span></TableCell>
                 <TableCell className="text-end text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(totalProfit)}</span></TableCell>
-                <TableCell colSpan={3} />
+                <TableCell colSpan={4} />
               </TableRow>
             </TableFooter>
           </Table>

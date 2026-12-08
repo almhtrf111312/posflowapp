@@ -37,7 +37,7 @@ import { EVENTS } from '@/lib/events';
 import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
-import { ledgerTotal } from '@/lib/report-metrics';
+import { ledgerTotal, netWithAdjustments } from '@/lib/report-metrics';
 import { loadProfitLedgerCloud, partialRefundsForEngine, withProfitSnapshots } from '@/lib/cloud/profit-ledger-cloud';
 
 const DASHBOARD_CACHE_KEY = 'posflow_dashboard_stats_cache_v1';
@@ -208,7 +208,8 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
         .reduce((sum, f) => sum + f.amountUsd, 0);
       // ACC-08 (review of 1.5.305): today's inventory valuation adjustment is in the net, like Reports and the daily closing
       const todayInventoryAdjustment = ledgerTotal(profitLedger.inventoryAdjustments, todayLocalYMD, todayLocalYMD, toLocalDateString);
-      const netProfit = todaySummary.netProfit + todayFxDifference + todayInventoryAdjustment;
+      // Review of 1.5.307: the same final-net function as the daily closing card and report (8 decimals)
+      const netProfit = netWithAdjustments(todaySummary.netProfit, todayFxDifference, todayInventoryAdjustment);
       const pendingProfit = todaySummary.pendingProfit;
       const todayBadDebtLoss = todaySummary.badDebtLoss;
 

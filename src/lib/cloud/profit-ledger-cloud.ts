@@ -50,7 +50,15 @@ export interface ProfitLedger {
   profitSnapshots?: Array<{ invoiceId: string; grossProfit: number; recordedAt: string; reversedAt: string | null }>;
   /** When the ledger was last fetched from the server; 0 if never. */
   fetchedAt: number;
+  /**
+   * Optional sections the last fetch could NOT read (review of 1.5.307, Gemini B): they hold the previous saved copy of the
+   * same user (or nothing if none), never a silent empty list. The reports show a notice while this is not empty.
+   */
+  staleSections?: LedgerOptionalSection[];
 }
+
+/** Sections read apart from the payments and write-offs: a failure in one never blocks the ledger. */
+export type LedgerOptionalSection = 'profitSnapshots' | 'inventoryAdjustments' | 'partialRefunds' | 'refundMovements';
 
 const CACHE_KEY = 'posflow_profit_ledger_v1';
 const CACHE_TTL_MS = 20000;
@@ -86,6 +94,7 @@ export function loadProfitLedgerLocally(): ProfitLedger {
       partialRefunds: Array.isArray(parsed.partialRefunds) ? parsed.partialRefunds : [],
       refundMovements: Array.isArray(parsed.refundMovements) ? parsed.refundMovements : [],
       fetchedAt: Number(parsed.fetchedAt) || 0,
+      staleSections: Array.isArray(parsed.staleSections) ? parsed.staleSections : [],
     };
   } catch {
     return EMPTY_LEDGER;
@@ -121,15 +130,33 @@ async function fetchAllRows(table: string, columns: string, filter?: { column: s
   return rows;
 }
 
+/**
+ * Review of 1.5.307 (Gemini B): an optional section that failed to load keeps the previous saved copy of the same user and is
+ * marked stale. Was `.catch(() => [])` and the empty list overwrote the cache: one failed read of the activity log dropped
+ * every partial refund from the reports (sales and profit of their days) until the next good fetch.
+ */
+export function keepCachedSections(fresh: ProfitLedger, previous: ProfitLedger, failed: LedgerOptionalSection[]): ProfitLedger {
+  if (failed.length === 0) return { ...fresh, staleSections: [] };
+  const out: ProfitLedger = { ...fresh, staleSections: [...failed] };
+  for (const key of failed) out[key] = (previous[key] ?? []) as never;
+  return out;
+}
+
 async function fetchLedger(userId: string): Promise<ProfitLedger> {
+  const failed: LedgerOptionalSection[] = [];
+  const optional = (section: LedgerOptionalSection, read: Promise<Record<string, unknown>[]>) => read.catch((err) => {
+    console.warn(`[ProfitLedger] ${section} could not be read, keeping the saved copy:`, err);
+    failed.push(section);
+    return [] as Record<string, unknown>[];
+  });
   // Original profit records: read separately so a failure never blocks the payments and write-offs.
-  const snapshotRows = await fetchAllRows('profit_records', 'invoice_id, gross_profit, revenue, recorded_at, is_reversed, reversed_at').catch(() => []);
+  const snapshotRows = await optional('profitSnapshots', fetchAllRows('profit_records', 'invoice_id, gross_profit, revenue, recorded_at, is_reversed, reversed_at'));
   // Read apart too: neither may block the payments and write-offs.
   const [valuationRows, partialRefundRows, movementRows] = await Promise.all([
-    fetchAllRows('inventory_valuation_adjustments', 'variance_usd, created_at, source_type',
-      { column: 'source_type', values: [...INVENTORY_ADJUSTMENT_SOURCES] }).catch(() => []),
-    fetchAllRows('activity_log', 'entity_name, metadata, created_at', { column: 'action_type', values: ['partial_refund'] }).catch(() => []),
-    fetchAllRows('stock_movements', 'invoice_number, product_id, quantity_delta, created_at', { column: 'movement_type', values: ['partial_refund'] }).catch(() => []),
+    optional('inventoryAdjustments', fetchAllRows('inventory_valuation_adjustments', 'variance_usd, created_at, source_type',
+      { column: 'source_type', values: [...INVENTORY_ADJUSTMENT_SOURCES] })),
+    optional('partialRefunds', fetchAllRows('activity_log', 'entity_name, metadata, created_at', { column: 'action_type', values: ['partial_refund'] })),
+    optional('refundMovements', fetchAllRows('stock_movements', 'invoice_number, product_id, quantity_delta, created_at', { column: 'movement_type', values: ['partial_refund'] })),
   ]);
   const [debts, payments, writeoffs] = await Promise.all([
     fetchAllRows('debts', 'id, invoice_id, is_cash_debt'),
@@ -221,8 +248,10 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
     fetchedAt: Date.now(),
   };
 
-  saveLedger(userId, ledger);
-  return ledger;
+  // Same user's saved copy (loadProfitLedgerLocally checks the user) for any section that failed above
+  const merged = keepCachedSections(ledger, loadProfitLedgerLocally(), failed);
+  saveLedger(userId, merged);
+  return merged;
 }
 
 /**

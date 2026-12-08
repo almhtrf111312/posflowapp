@@ -226,9 +226,7 @@ export interface SyncQueueStatus {
 // ============= State =============
 
 let isProcessing = false;
-let processingStartedAt: number | null = null;
 let lastSyncTime: string | null = null;
-const PROCESSING_LOCK_STALE_MS = 60_000;
 const OPERATION_TIMEOUT_MS = 25_000;
 
 // ============= Core Functions =============
@@ -633,14 +631,8 @@ export const processQueue = async (
   }
 
   if (isProcessing) {
-    if (processingStartedAt && Date.now() - processingStartedAt > PROCESSING_LOCK_STALE_MS) {
-      console.warn('[SyncQueue] Stale processing lock detected (>60s), resetting lock');
-      isProcessing = false;
-      processingStartedAt = null;
-    } else {
-      console.log('[SyncQueue] Already processing, skipping...');
-      return { processed: 0, failed: 0 };
-    }
+    console.log('[SyncQueue] Already processing, skipping...');
+    return { processed: 0, failed: 0 };
   }
 
   // الحساب غير مدفوع (تجربة/منتهٍ/غير مفعّل): لا إرسال، والعمليات تبقى في الطابور كما هي
@@ -680,8 +672,11 @@ export const processQueue = async (
     if (await enforceDataEpoch()) return { processed: 0, failed: 0 };
   } catch { /* never block the queue on this check */ }
   
+  // Another run may have acquired the lock while this one awaited the epoch check.
+  if (isProcessing || getCurrentUserId() !== sessionUserId || getKnownTenantId() !== sessionTenant) {
+    return { processed: 0, failed: 0 };
+  }
   isProcessing = true;
-  processingStartedAt = Date.now();
   emitEvent(EVENTS.SYNC_QUEUE_UPDATED, getQueueStatus());
   
   let processed = 0;
@@ -792,6 +787,7 @@ export const processQueue = async (
           if (operation.id === targetOperationId) {
             targetSuccess = false;
           }
+          if (operation.retryCount + 1 < operation.maxRetries) break;
         }
       } catch (error) {
         const errorMessage = extractErrorMessage(error);
@@ -864,6 +860,8 @@ export const processQueue = async (
           targetSuccess = false;
         }
         console.error(`[SyncQueue] Failed operation ${operation.id} (${operation.type}):`, errorMessage);
+        // A later close must wait for an earlier deposit that can still be retried.
+        if (!terminal && operation.retryCount + 1 < operation.maxRetries) break;
       }
     }
     
@@ -871,7 +869,6 @@ export const processQueue = async (
     
   } finally {
     isProcessing = false;
-    processingStartedAt = null;
     emitEvent(EVENTS.SYNC_QUEUE_UPDATED, getQueueStatus());
   }
   

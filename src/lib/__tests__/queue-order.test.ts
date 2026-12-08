@@ -164,6 +164,34 @@ type QOp = { id: string; type: string; status: string; retryCount: number; maxRe
     clear();
     put('parked', 1, { kind: 'out', amount: 1 }, { status: 'failed', retryCount: 3, errorClass: 'reconciliation' });
     ok('7 an operation parked for manual reconciliation is not a backlog', sq.hasQueueBacklog() === false);
+    clear();
+    put('first-run', 1, { kind: 'in', amount: 10 });
+    put('second-run', 2, { kind: 'in', amount: 10 });
+    let calls = 0, active = 0, maxActive = 0;
+    const slowPost = async () => {
+      calls++;
+      maxActive = Math.max(maxActive, ++active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active--;
+      return true;
+    };
+    await Promise.all([sq.processQueue(slowPost), sq.processQueue(slowPost)]);
+    ok('8 concurrent queue starts never send two operations at once', maxActive === 1 && calls === 2, `${maxActive}/${calls}`);
+
+    clear();
+    put('old-deposit', 1, { kind: 'in', amount: 100 });
+    put('new-close', 2, {}, { type: 'shift_close' });
+    const sends: string[] = [];
+    await sq.processQueue(async (op: QOp) => {
+      sends.push(op.id);
+      if (op.id === 'old-deposit') throw new Error('خطأ عابر في الخادم');
+      return true;
+    });
+    ok('9 shift close waits behind a retryable older deposit', sends.join(',') === 'old-deposit'
+      && byId('new-close')?.status === 'pending', sends.join(','));
+    sends.length = 0;
+    await sq.processQueue(async (op: QOp) => { sends.push(op.id); return true; });
+    ok('9 rerun sends the deposit before the shift close', sends.join(',') === 'old-deposit,new-close', sends.join(','));
   } finally {
     await server.close();
   }

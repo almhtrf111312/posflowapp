@@ -2304,6 +2304,16 @@ export async function runQaFixes(k, newWorldFn) {
     check('FXTIME before the shift opened: the shift opening time (20 days)', await ageDays(o4), 20, 0.001);
     const o5 = w.op('fxt5'); await fxAt(o5, `(${days(8)})::timestamptz`);
     check('FXTIME inside a closed period: the posting time', await ageDays(o5), 0, 0.001);
+    // 22:00 UTC is already the next calendar day for an Istanbul close.
+    await w.one(`select public.close_accounting_period_atomic(current_date - 4, current_date - 4, 'Europe/Istanbul') r`);
+    const localClosed = w.op('fxt-local-closed');
+    await fxAt(localClosed, `((current_date - 5 + time '22:00') at time zone 'UTC')`);
+    check('FXTIME local closed day on previous UTC date uses posting time', await ageDays(localClosed), 0, 0.001);
+    const utcClosedOnly = w.op('fxt-utc-only');
+    await fxAt(utcClosedOnly, `((current_date - 4 + time '22:00') at time zone 'UTC')`);
+    const rightDate = await w.one(`select bool_and(created_at = ((current_date - 4 + time '22:00') at time zone 'UTC')) ok
+      from public.shift_transactions where shift_id=$1 and reference_id=$2`, [sh, utcClosedOnly]);
+    check('FXTIME preserves the exchange after the closed day in Istanbul', rightDate.ok, true);
     const o6 = w.op('fxt6');
     await w.one(`select public.record_shift_fx_atomic($1::uuid,'USD',10,10,'TRY',340,10,$2) r`, [sh, o6]);
     check('FXTIME the 8-argument call of older app versions still works (now)', await ageDays(o6), 0, 0.001);

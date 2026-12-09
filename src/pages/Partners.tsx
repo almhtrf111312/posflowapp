@@ -262,6 +262,13 @@ export default function Partners() {
       return;
     }
 
+    // Round 5 (2026-12-10): a share typed into the email box was saved as email «80». Reject a non-email value.
+    const cleanEmail = formData.email?.trim();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast.error(t('profile.invalidEmail'));
+      return;
+    }
+
     // 🔒 التحقق من عدم وجود الاسم محلياً وسحابياً لمنع التكرار
     const isDuplicate = partners.some(
       p => p.name.trim().toLowerCase() === cleanName.toLowerCase()
@@ -323,6 +330,13 @@ export default function Partners() {
     const cleanName = formData.name.trim();
     if (!selectedPartner || !cleanName) {
       toast.error(t('partners.fillRequiredFields'));
+      return;
+    }
+
+    // Round 5 (2026-12-10): a share typed into the email box was saved as email «80». Reject a non-email value.
+    const cleanEmail = formData.email?.trim();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast.error(t('profile.invalidEmail'));
       return;
     }
 

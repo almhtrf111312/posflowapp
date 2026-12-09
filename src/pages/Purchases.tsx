@@ -55,6 +55,12 @@ export default function Purchases() {
     };
   }, [loadData, deferWhileHidden]);
 
+  // Round 5 (2026-12-10): each abandoned start of the purchase wizard left an empty cancelled draft (no lines, total 0);
+  // 9 rows «R5-001» showed for one real invoice. Those carry no money and no stock, so they are not listed or counted.
+  // A cancelled invoice that had a value stays visible as history.
+  const visibleInvoices = invoices.filter((invoice) =>
+    !(invoice.status === 'cancelled' && !(Number(invoice.actual_grand_total) > 0) && !(Number(invoice.expected_grand_total) > 0)));
+
   const totalPurchases = invoices.reduce((sum, invoice) => {
     const isPosted = ['finalized', 'completed'].includes(invoice.status);
     if (!isPosted || invoice.payment_status === 'cancelled' || invoice.replaced_by) return sum;
@@ -109,7 +115,7 @@ export default function Purchases() {
               <span className="text-xs text-muted-foreground font-medium">{t('purchases.totalInvoices')}</span>
             </div>
             <p className="text-base sm:text-xl font-bold text-foreground">
-              <span dir="ltr" className="inline-block tabular-nums">{invoices.length}</span>
+              <span dir="ltr" className="inline-block tabular-nums">{visibleInvoices.length}</span>
             </p>
           </div>
         </div>
@@ -132,7 +138,7 @@ export default function Purchases() {
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 animate-spin text-primary" />
           </div>
-        ) : invoices.length === 0 ? (
+        ) : visibleInvoices.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center py-10 px-4 rounded-2xl border border-dashed border-border/70 bg-muted/20">
             <Truck className="w-12 h-12 text-muted-foreground/50 mb-3" />
             <h3 className="text-sm sm:text-base font-semibold text-foreground">{t('purchases.noInvoices')}</h3>
@@ -140,7 +146,7 @@ export default function Purchases() {
           </div>
         ) : (
           <div className="space-y-3">
-            {invoices.map((invoice) => (
+            {visibleInvoices.map((invoice) => (
               <div
                 key={invoice.id}
                 onClick={() => {

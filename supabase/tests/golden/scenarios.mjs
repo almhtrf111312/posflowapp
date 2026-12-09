@@ -1242,9 +1242,9 @@ export async function runQaFixes(k, newWorldFn) {
   {
     const w = await newWorldFn();
     const g = await w.one(`select has_function_privilege('authenticated','public.revert_invoice_partner_profits_atomic(uuid,numeric,jsonb)','EXECUTE') a,
-      has_function_privilege('anon','public.create_manual_debt_atomic(uuid,text,text,text,numeric,date,text,boolean)','EXECUTE') b,
+      has_function_privilege('anon','public.create_manual_debt_atomic(uuid,text,text,text,numeric,date,text,boolean,timestamptz)','EXECUTE') b,
       has_function_privilege('anon','public.record_sale_profit_snapshot(text)','EXECUTE') c,
-      has_function_privilege('authenticated','public.create_manual_debt_atomic(uuid,text,text,text,numeric,date,text,boolean)','EXECUTE') d`);
+      has_function_privilege('authenticated','public.create_manual_debt_atomic(uuid,text,text,text,numeric,date,text,boolean,timestamptz)','EXECUTE') d`);
     check('SEC revert helper: no client EXECUTE', g.a, false);
     check('SEC anon cannot run manual debt / snapshot RPCs', `${g.b}:${g.c}`, 'false:false');
     check('SEC authenticated keeps manual debt RPC', g.d, true);
@@ -2151,6 +2151,9 @@ export async function runQaFixes(k, newWorldFn) {
     const rc = await w.one(`select coalesce(sum((metadata->>'refund_amount')::numeric),0)::float8 r from public.activity_log where action_type='partial_refund' and entity_name=$1`, [c.invoice_number]);
     check('RL merged lines: returning all 4 gives back the 44 paid', rc.r, 44);
     // red proof: the pre-image (rollback) keeps the first price -> 4 x 10 with amount 44
+    // The md5 pins below describe the functions before W-19 (20261209010000 edits both): undo W-19 with its own rollback
+    // first, so these older reverse patches run on exactly the definitions they were written for.
+    await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/ROLLBACK_20261209010000_operations_keep_occurred_time.sql', import.meta.url), 'utf8'));
     const salePatched = await saleMd5();
     await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/rollbacks/ROLLBACK_20261207140000_sale_merged_line_weighted_price.sql', import.meta.url), 'utf8'));
     check('RL sale rollback restores the live pre-image md5 9ddcf70b…', await saleMd5(), '9ddcf70b07c72fd4f95d0e58a29f8fb7');

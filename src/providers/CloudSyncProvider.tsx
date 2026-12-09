@@ -10,6 +10,7 @@ import { EVENTS, emitEvent, emitAppRefresh } from '@/lib/events';
 import { useRealtimeSync } from '@/hooks/use-realtime-sync';
 import { executePendingCloudClear } from '@/lib/clear-demo-data';
 import { processQueue, getQueueStatus, getFailedOperations, loadQueue, configureSyncNetwork, SYNC_REQUEST_EVENT } from '@/lib/sync-queue';
+import { queuedOccurredAt } from '@/lib/occurred-at';
 import { processDebtSaleBundleFromQueue } from '@/lib/cloud/debt-sale-handler';
 import { processCashSaleBundleFromQueue } from '@/lib/cloud/cash-sale-handler';
 import { processQuickPurchaseFromQueue, processPurchaseInvoiceFromQueue } from '@/lib/cloud/purchase-queue-processor';
@@ -506,15 +507,17 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
         if (operation.type === 'invoice_create') {
           return await processCashSaleBundleFromQueue((operation.data as unknown) as Parameters<typeof processCashSaleBundleFromQueue>[0]);
         }
+        // W-19: a replayed operation keeps the time it was made (the server clamps it)
+        const occurredAt = queuedOccurredAt(operation);
         if (operation.type === 'quick_purchase') {
-          return await processQuickPurchaseFromQueue((operation.data as unknown) as Parameters<typeof processQuickPurchaseFromQueue>[0]);
+          return await processQuickPurchaseFromQueue((operation.data as unknown) as Parameters<typeof processQuickPurchaseFromQueue>[0], occurredAt);
         }
         if (operation.type === 'purchase_invoice') {
-          return await processPurchaseInvoiceFromQueue((operation.data as unknown) as Parameters<typeof processPurchaseInvoiceFromQueue>[0], operation.id);
+          return await processPurchaseInvoiceFromQueue((operation.data as unknown) as Parameters<typeof processPurchaseInvoiceFromQueue>[0], operation.id, occurredAt);
         }
         if (operation.type === 'invoice_refund') {
           const { invoiceNumber, shiftId } = operation.data as { invoiceNumber: string; shiftId?: string | null };
-          const res = await refundInvoiceCloud(invoiceNumber, 'offline-sync', shiftId ?? null);
+          const res = await refundInvoiceCloud(invoiceNumber, 'offline-sync', shiftId ?? null, occurredAt);
           if (res === true || (typeof res === 'object' && (res.success || res.alreadyRefunded === true))) return true;
           throw new Error(typeof res === 'object' ? res.error : 'فشل الاسترداد على الخادم');
         }
@@ -522,7 +525,7 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
           const { invoiceNumber, itemsToRefund, operationId, shiftId } = operation.data as {
             invoiceNumber: string; itemsToRefund: PartialRefundItem[]; operationId?: string; shiftId?: string | null;
           };
-          const res = await refundInvoicePartialCloud(invoiceNumber, itemsToRefund, operationId || `legacy-${operation.id}`, shiftId ?? null);
+          const res = await refundInvoicePartialCloud(invoiceNumber, itemsToRefund, operationId || `legacy-${operation.id}`, shiftId ?? null, occurredAt);
           if (!res.success) throw new Error(res.error || 'فشل الاسترداد الجزئي');
           return true;
         }

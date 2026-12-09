@@ -395,8 +395,8 @@ export const addDebtCloud = async (
 };
 
 /** Calls create_manual_debt_atomic with the client payload (same id online and on queue replay). Exported for the queue processor. */
-export async function createManualDebtRpc(payload: Record<string, unknown>): Promise<CloudDebt | null> {
-  return submitManualDebt(supabase, payload);
+export async function createManualDebtRpc(payload: Record<string, unknown>, occurredAt?: string | null): Promise<CloudDebt | null> {
+  return submitManualDebt(supabase, payload, occurredAt);
 }
 
 // Add debt from invoice

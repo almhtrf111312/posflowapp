@@ -15,8 +15,8 @@ const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 /** Finalize through the atomic server function; a false result must keep the operation in the queue. */
-async function finalizeOrThrow(invoiceId: string, replaceItems?: Parameters<typeof finalizePurchaseInvoiceCloud>[1]): Promise<void> {
-  const ok = await finalizePurchaseInvoiceCloud(invoiceId, replaceItems);
+async function finalizeOrThrow(invoiceId: string, replaceItems?: Parameters<typeof finalizePurchaseInvoiceCloud>[1], occurredAt?: string | null): Promise<void> {
+  const ok = await finalizePurchaseInvoiceCloud(invoiceId, replaceItems, occurredAt);
   if (!ok) throw new Error('فشل اعتماد فاتورة المشتريات على الخادم');
 }
 
@@ -62,13 +62,15 @@ interface PurchaseInvoiceData {
   createSupplierByName?: boolean;
 }
 
-export async function processQuickPurchaseFromQueue(data: QuickPurchaseData): Promise<boolean> {
+export async function processQuickPurchaseFromQueue(data: QuickPurchaseData, occurredAt?: string | null): Promise<boolean> {
   if (!isUuid(data.operationId) || !data.paymentMethod) {
     throw new Error('عملية شراء قديمة تحتاج مطابقة الفاتورة والمخزون قبل إعادة إرسالها');
   }
   const { data: result, error } = await supabase.rpc('process_quick_purchase_atomic' as never, {
     _operation_id: data.operationId,
     _purchase: data,
+    // W-19: the purchase keeps the time it was made (the server clamps it)
+    ...(occurredAt ? { _occurred_at: occurredAt } : {}),
   } as never);
   if (error) throw new Error(extractErrorMessage(error));
   const confirmation = result as { success?: boolean; cash_amount?: number; shift_id?: string } | null;
@@ -94,7 +96,7 @@ export async function processQuickPurchaseFromQueue(data: QuickPurchaseData): Pr
   return true;
 }
 
-export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData, operationId?: string): Promise<boolean> {
+export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData, operationId?: string, occurredAt?: string | null): Promise<boolean> {
   const { data: { user }, error: authErr } = await supabase.auth.getUser();
   if (authErr || !user) {
     throw new Error('المستخدم غير مسجل الدخول لمزامنة فاتورة المشتريات');
@@ -204,7 +206,7 @@ export async function processPurchaseInvoiceFromQueue(data: PurchaseInvoiceData,
 
   // Review 2026-12-06 (migration 20261206170000): the queued items replace the draft's items and the invoice is finalized
   // in ONE server transaction. A cut can no longer leave an empty or partial draft; a replay after a lost answer is a no-op.
-  await finalizeOrThrow(invoiceId as string, itemRows);
+  await finalizeOrThrow(invoiceId as string, itemRows, occurredAt);
   return true;
 }
 

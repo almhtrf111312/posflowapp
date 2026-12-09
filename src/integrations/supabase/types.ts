@@ -3838,6 +3838,7 @@ export type Database = {
           _original_currency?: string
           _paid_from?: string
           _shift_id?: string
+          _occurred_at?: string
         }
         Returns: Json
       }
@@ -3846,7 +3847,7 @@ export type Database = {
         Returns: number
       }
       apply_store_credit_to_debt_atomic: {
-        Args: { _amount: number; _debt_id: string; _operation_id: string }
+        Args: { _amount: number; _debt_id: string; _operation_id: string; _occurred_at?: string }
         Returns: Json
       }
       approve_subscription_request_atomic: {
@@ -3984,6 +3985,7 @@ export type Database = {
           _decision?: string
           _shift_id: string
           _variance_reason?: string
+          _occurred_at?: string
         }
         Returns: Json
       }
@@ -4018,6 +4020,7 @@ export type Database = {
           _due_date?: string | null
           _notes?: string | null
           _is_cash_debt?: boolean
+          _occurred_at?: string
         }
         Returns: Json
       }
@@ -4039,7 +4042,7 @@ export type Database = {
         Returns: Json
       }
       delete_expense_atomic: {
-        Args: { _expense_id: string; _reason?: string; _shift_id?: string }
+        Args: { _expense_id: string; _reason?: string; _shift_id?: string; _occurred_at?: string }
         Returns: Json
       }
       delete_owner_cascade: { Args: { _owner_id: string }; Returns: boolean }
@@ -4066,7 +4069,7 @@ export type Database = {
         Returns: string
       }
       finalize_purchase_invoice_atomic: {
-        Args: { _invoice_id: string }
+        Args: { _invoice_id: string; _occurred_at?: string }
         Returns: Json
       }
       get_boss_owners: {
@@ -4157,6 +4160,7 @@ export type Database = {
           _invoice_number: string
           _operation_id: string
           _reason: string
+          _occurred_at?: string
         }
         Returns: string
       }
@@ -4199,6 +4203,7 @@ export type Database = {
           _partner_id: string
           _shift_id?: string
           _withdrawal_type: string
+          _occurred_at?: string
         }
         Returns: Json
       }
@@ -4226,6 +4231,7 @@ export type Database = {
           _operation_id: string
           _rate?: number
           _shift_id: string
+          _occurred_at?: string
         }
         Returns: string
       }
@@ -4320,7 +4326,7 @@ export type Database = {
         }[]
       }
       process_quick_purchase_atomic: {
-        Args: { _operation_id: string; _purchase: Json }
+        Args: { _operation_id: string; _purchase: Json; _occurred_at?: string }
         Returns: Json
       }
       purchase_return_atomic: {
@@ -4363,11 +4369,12 @@ export type Database = {
           _operation_id: string
           _payment_method?: string
           _shift_id?: string
+          _occurred_at?: string
         }
         Returns: Json
       }
       settle_invoice_debts_atomic: {
-        Args: { _invoice_number: string; _shift_id: string; _operation_id: string }
+        Args: { _invoice_number: string; _shift_id: string; _operation_id: string; _occurred_at?: string }
         Returns: number
       }
       record_shift_fx_atomic: {
@@ -4407,6 +4414,7 @@ export type Database = {
           _settlement_mode?: string
           _shift_id?: string
           _source?: string
+          _occurred_at?: string
         }
         Returns: {
           already_refunded: boolean
@@ -4431,6 +4439,7 @@ export type Database = {
           _operation_id: string
           _settlement_mode?: string
           _shift_id?: string
+          _occurred_at?: string
         }
         Returns: Json
       }
@@ -4526,7 +4535,7 @@ export type Database = {
         Returns: boolean
       }
       writeoff_debt_atomic: {
-        Args: { _debt_id: string; _operation_id: string; _reason: string }
+        Args: { _debt_id: string; _operation_id: string; _reason: string; _occurred_at?: string }
         Returns: Json
       }
     }

@@ -60,6 +60,7 @@ const REGISTERED = [
   { file: 'backup-restore.test.ts', kind: 'production', covers: 'W-15: unsupported full restore fails before any database or image write; the backup file is complete or refused (a money table that cannot be read fails the backup, others are listed in readFailures; inventory valuation adjustments included)' },
   { file: 'export-files.test.ts', kind: 'production', covers: 'audit 2026-12-08 (D-50): the real Excel file read back and the PDF table body carry one row per movement with its own date; an expense-only period exports' },
   { file: 'invoice-realtime.test.ts', kind: 'production', covers: 'Q-3: a cashier\'s invoice reported by realtime makes the owner\'s next invoices load read the server at once (not after the 30 s cache window); a signal during a running read gets exactly one more read' },
+  { file: 'occurred-time.test.ts', kind: 'production', covers: 'W-19 (owner 2026-12-09): every queued money operation (shift close, expense and its reversal, debt, debt payment, write-off, store credit issue/apply/payout, partner withdrawal, drawer movement, stock adjustment, full/partial refund, quick purchase) is replayed with the time it was made (_occurred_at = queue time); online calls send none' },
   { file: 'comprehensive-accounting-audit.test.ts', kind: 'model', covers: 'accounting spec model (self-contained; see KD-02)' },
 ];
 // Not financial: allowed to exist outside the gate. Anything else unlisted fails the gate.

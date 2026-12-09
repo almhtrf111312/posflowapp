@@ -5,6 +5,7 @@ import { filterTablePayload, getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isClosedShiftRefusal, tagClosedShiftRefusal } from '@/lib/closed-shift-refusal';
 import { invalidatePartnersCache } from './partners-cloud';
 import { writeShiftTransactionRow } from './cashbox-cloud';
+import { queuedOccurredAt, withOccurredAt } from '@/lib/occurred-at';
 
 const sb = supabase;
 
@@ -64,6 +65,8 @@ export function closedShiftError(message: string, what: string): Error {
 
 export async function processGenericQueuedOperation(operation: QueuedOperation): Promise<boolean> {
   const data = operation.data;
+  // W-19: every replayed money RPC carries the time the operation was made (the server clamps it).
+  const occurredAt = queuedOccurredAt(operation);
 
   switch (operation.type) {
     case 'profit_record': {
@@ -107,13 +110,13 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       // The close always goes through the atomic server function, which recomputes expected balance and variance.
       const actualBalance = Number(data.actualBalance ?? data.actual_balance ?? 0);
       const rawReason = data.varianceReason ?? data.variance_reason ?? null;
-      const { data: closeResult, error: closeError } = await sb.rpc('close_cash_shift_atomic', {
+      const { data: closeResult, error: closeError } = await sb.rpc('close_cash_shift_atomic', withOccurredAt({
         _shift_id: shiftId,
         _actual_balance: Number.isFinite(actualBalance) ? actualBalance : 0,
         _variance_reason: rawReason ? String(rawReason) : null,
         _decision: data.decision === 'defer' ? 'defer' : 'accept',
         _counts: Array.isArray(data.counts) && data.counts.length > 0 ? data.counts : null,
-      });
+      }, occurredAt));
       if (closeError) throw new Error(closeError.message);
       if (!(closeResult as { success?: boolean } | null)?.success) {
         throw new Error('فشل إقفال الوردية على الخادم');
@@ -126,14 +129,14 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       if (!ownerId) throw new Error('No owner id');
       // Older queued rows have no id: the queue operation id keeps retries idempotent
       const rowId = isUuid(cleanData.id) ? cleanData.id : (isUuid(operation.id) ? operation.id : undefined);
-      await writeShiftTransactionRow({ ...cleanData, ...(rowId ? { id: rowId } : {}), user_id: ownerId });
+      await writeShiftTransactionRow({ ...cleanData, ...(rowId ? { id: rowId } : {}), user_id: ownerId }, occurredAt);
       return true;
     }
     case 'expense': {
       // نوع قديم: لا إدخال مباشر على جدول expenses. يمرّ عبر الدالة الذرية (قفل الفترة، حصص الشركاء، منع التكرار).
       const amount = Number(data.amount);
       if (!(amount > 0)) throw new Error('Invalid legacy expense operation');
-      const { error } = await sb.rpc('add_expense_atomic', {
+      const { error } = await sb.rpc('add_expense_atomic', withOccurredAt({
         _operation_id: String(data.id || data.operationId || operation.id),
         _expense_type: String(data.expense_type || data.type || 'other'),
         _amount: amount,
@@ -145,7 +148,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
           _original_amount: data.original_amount != null ? Number(data.original_amount) : null,
           _exchange_rate: data.exchange_rate != null ? Number(data.exchange_rate) : null,
         } : {}),
-      });
+      }, occurredAt));
       if (error) throw new Error(error.message);
       return true;
     }
@@ -153,12 +156,12 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       // F-25: replay through the atomic RPC with the same client id (idempotent), never a direct insert into debts.
       if (!data.id) throw new Error('دين مؤجل بلا معرّف. يلزم مطابقته يدويًا.');
       const { createManualDebtRpc } = await import('./debts-cloud');
-      await createManualDebtRpc(data as Record<string, unknown>);
+      await createManualDebtRpc(data as Record<string, unknown>, occurredAt);
       return true;
     }
     case 'expense_atomic': {
       const { uniqueKey: _u, ...args } = data;
-      const { error } = await sb.rpc('add_expense_atomic', args as unknown as RpcArgs<'add_expense_atomic'>);
+      const { error } = await sb.rpc('add_expense_atomic', withOccurredAt(args, occurredAt) as unknown as RpcArgs<'add_expense_atomic'>);
       if (error && args._shift_id && isClosedShiftRefusal(error.message)) {
         // F-20: the drawer shift was closed before this offline expense synced. It is NOT moved to another drawer and NOT
         // recorded without a drawer on its own: it stays pending (same operation id) for the owner's manual reconciliation.
@@ -180,7 +183,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
           throw new Error('دفعة نقدية مؤجلة بلا وردية أصلية. يلزم مطابقتها قبل ترحيلها.');
         }
       }
-      const { error } = await sb.rpc('record_debt_payment_atomic', {
+      const { error } = await sb.rpc('record_debt_payment_atomic', withOccurredAt({
         _debt_id: String(data.debtId),
         _amount: Number(data.amount),
         _operation_id: String(data.operationId),
@@ -189,7 +192,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         _currency_amount: data.currencyAmount != null ? Number(data.currencyAmount) : null,
         _exchange_rate: data.exchangeRate != null ? Number(data.exchangeRate) : null,
         _payment_method: paymentMethod,
-      });
+      }, occurredAt));
       if (error) throw closedShiftError(error.message, 'تسديد دين');
       return true;
     }
@@ -197,14 +200,14 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       // Replays the user's store-credit action with its ORIGINAL operation id: the server returns the first result for a repeated id.
       const { creditRpcCall } = await import('../store-credit-op');
       const call = creditRpcCall(data as unknown as import('../store-credit-op').CreditOpData);
-      const { error } = await (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>)(call.fn, call.args);
+      const { error } = await (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ error: { message?: string } | null }>)(call.fn, withOccurredAt(call.args, occurredAt));
       if (error) throw new Error(error.message || 'فشلت عملية رصيد العميل');
       return true;
     }
     case 'partner_withdrawal': {
       if (!data.partnerId || !data.operationId) throw new Error('Invalid partner withdrawal');
       // _operation_id يمنع تكرار السحب إن أُعيدت المحاولة (الخادم يرد already_processed)
-      const { data: wRes, error } = await sb.rpc('partner_withdrawal_atomic', {
+      const { data: wRes, error } = await sb.rpc('partner_withdrawal_atomic', withOccurredAt({
         _partner_id: String(data.partnerId),
         _amount: Number(data.amount),
         _withdrawal_type: String(data.withdrawalType),
@@ -214,7 +217,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         _original_amount: data.originalAmount != null ? Number(data.originalAmount) : null,
         _exchange_rate: data.exchangeRate != null ? Number(data.exchangeRate) : null,
         _operation_id: String(data.operationId),
-      });
+      }, occurredAt));
       if (error) throw closedShiftError(error.message, 'سحب شريك');
       const wr = (wRes || {}) as { success?: boolean; error?: string; message?: string };
       if (!wr.success) throw closedShiftError(wr.error || wr.message || 'رفض الخادم عملية السحب', 'سحب شريك');
@@ -239,11 +242,11 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       if (!debtId) throw new Error('Missing debt id for writeoff');
       
       // استدعاء المعالجة الذرية لشطب الدين سحابياً
-      const { error } = await sb.rpc('writeoff_debt_atomic', {
+      const { error } = await sb.rpc('writeoff_debt_atomic', withOccurredAt({
         _debt_id: debtId,
         _reason: reason,
         _operation_id: String(data.operationId || operation.id)
-      });
+      }, occurredAt));
       if (error) {
         // لا شطب بتحديث مباشر للجدول: الشطب يمر بالدالة الذرية فقط (صلاحية المالك، قيد الدين المعدوم، حصص الشركاء)
         throw new Error(error.message);
@@ -299,7 +302,7 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
         }
         if (stock) {
           const { adjustStockCloud } = await import('./products-cloud');
-          await adjustStockCloud(String(data.id), stock);
+          await adjustStockCloud(String(data.id), stock, occurredAt);
         }
         return true;
       }
@@ -354,11 +357,11 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
     }
     case 'expense_reverse': {
       if (!data.id) throw new Error('Missing expense id');
-      const { data: revResult, error } = await sb.rpc('delete_expense_atomic', {
+      const { data: revResult, error } = await sb.rpc('delete_expense_atomic', withOccurredAt({
         _expense_id: String(data.id),
         _reason: String(data.reason || 'تراجع بواسطة المستخدم'),
         _shift_id: typeof data.shiftId === 'string' && data.shiftId.trim().length > 0 ? data.shiftId.trim() : null,
-      });
+      }, occurredAt));
       if (error) throw closedShiftError(error.message, 'تراجع عن مصروف');
       const serverResult = (revResult || {}) as { success?: boolean; error?: string };
       if (!serverResult.success) {

@@ -378,6 +378,7 @@ export async function loadPurchaseInvoiceWithItems(invoiceId: string): Promise<{
 export async function finalizePurchaseInvoiceCloud(
   invoiceId: string,
   replaceItems?: Array<Pick<PurchaseInvoiceItem, 'product_name' | 'quantity' | 'cost_price'> & Partial<Pick<PurchaseInvoiceItem, 'product_id' | 'barcode' | 'category' | 'sale_price' | 'serials'>>>,
+  occurredAt?: string | null,
 ): Promise<boolean> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return false;
@@ -397,8 +398,8 @@ export async function finalizePurchaseInvoiceCloud(
   // A thrown error means nothing was applied; a retry on a finalized invoice is a no-op.
   const { data: rpcData, error: rpcError } = replaceItems
     ? await (supabase.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>)(
-        'finalize_purchase_invoice_with_items_atomic', { _invoice_id: invoiceId, _items: replaceItems })
-    : await supabase.rpc('finalize_purchase_invoice_atomic', { _invoice_id: invoiceId });
+        'finalize_purchase_invoice_with_items_atomic', { _invoice_id: invoiceId, _items: replaceItems, ...(occurredAt ? { _occurred_at: occurredAt } : {}) })
+    : await supabase.rpc('finalize_purchase_invoice_atomic', { _invoice_id: invoiceId, ...(occurredAt ? { _occurred_at: occurredAt } : {}) });
   void import('../sync-history').then(m => m.logDirectSync(`direct-pinv-${invoiceId}`, 'purchase_invoice', 'فاتورة شراء', !rpcError, rpcError?.message, undefined, 'purchase'));
   if (rpcError) throw rpcError;
 

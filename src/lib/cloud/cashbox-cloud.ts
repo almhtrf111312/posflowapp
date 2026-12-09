@@ -167,7 +167,7 @@ export const closeShiftCloud = async (params: {
  * The server keeps the old rules: same id = same movement; a repeated (shift, type, reference) is the same sale, or is kept
  * under reference#<id> for other types. A closed shift is refused with (F-20): the queue parks it for manual reconciliation.
  */
-export const writeShiftTransactionRow = async (row: Record<string, unknown>): Promise<void> => {
+export const writeShiftTransactionRow = async (row: Record<string, unknown>, occurredAt?: string | null): Promise<void> => {
   const id = typeof row.id === 'string' && row.id ? row.id : crypto.randomUUID();
   const { error } = await sb.rpc('record_shift_movement_atomic' as never, {
     _id: id,
@@ -179,6 +179,8 @@ export const writeShiftTransactionRow = async (row: Record<string, unknown>): Pr
     _currency: row.currency ?? null,
     _currency_amount: row.currency_amount ?? null,
     _exchange_rate: row.exchange_rate ?? null,
+    // W-19: a queued movement keeps the time it was made (sent only by the queue replay)
+    ...(occurredAt ? { _occurred_at: occurredAt } : {}),
   } as never);
   if (error) throw error;
 };

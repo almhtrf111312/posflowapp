@@ -978,7 +978,7 @@ const refundInFlight = new Set<string>();
 // Refund invoice - marks as refunded, restores stock, settles debts, reverses customer stats
 // ✅ حالة الاسترداد مثبتة افتراضياً على 'good' (سليم) بحيث تعود الكميات دائماً للمخزون بشكل مباشر
 export const refundInvoiceCloud = async (
-  id: string, source: 'online' | 'offline-sync' = 'online', shiftId?: string | null,
+  id: string, source: 'online' | 'offline-sync' = 'online', shiftId?: string | null, occurredAt?: string | null,
 ): Promise<RefundResult | boolean> => {
   // ✅ Client-side mutex - reject duplicate concurrent calls immediately
   if (refundInFlight.has(id)) {
@@ -987,14 +987,14 @@ export const refundInvoiceCloud = async (
   }
   refundInFlight.add(id);
   try {
-    return await refundInvoiceCloudImpl(id, source, shiftId);
+    return await refundInvoiceCloudImpl(id, source, shiftId, occurredAt);
   } finally {
     refundInFlight.delete(id);
   }
 };
 
 const refundInvoiceCloudImpl = async (
-  id: string, source: 'online' | 'offline-sync', shiftId?: string | null,
+  id: string, source: 'online' | 'offline-sync', shiftId?: string | null, occurredAt?: string | null,
 ): Promise<RefundResult | boolean> => {
   if (isGuestDemoMode()) {
     const invoices = loadInvoicesFromLocalCache() || invoicesCache || [];
@@ -1045,6 +1045,8 @@ const refundInvoiceCloudImpl = async (
     _invoice_number: id,
     _source: source,
     _shift_id: activeShiftId,
+    // W-19: a queued refund keeps the time it was made (sent only by the queue replay)
+    ...(occurredAt ? { _occurred_at: occurredAt } : {}),
   });
   if (error) {
     console.error('[refundInvoiceCloud] Atomic refund failed:', error);
@@ -1158,6 +1160,7 @@ export const refundInvoicePartialCloud = async (
   itemsToRefund: PartialRefundItem[],
   operationId?: string,
   shiftId?: string | null,
+  occurredAt?: string | null,
 ): Promise<PartialRefundResult> => {
   const fail = (error: string): PartialRefundResult => ({ success: false, error, refundedAmount: 0, cashToRefund: 0, debtReduced: 0, restoredItemsCount: 0, restoredUnitsCount: 0, isFullyRefunded: false, newInvoiceTotal: 0 });
 
@@ -1181,6 +1184,8 @@ export const refundInvoicePartialCloud = async (
     _items: items,
     _operation_id: opId,
     _shift_id: activeShiftId,
+    // W-19: a queued refund keeps the time it was made (sent only by the queue replay)
+    ...(occurredAt ? { _occurred_at: occurredAt } : {}),
   });
   if (error) {
     void import('../sync-history').then(m => m.logDirectSync(`direct-prefund-${opId}`, 'invoice_refund_partial', `استرداد جزئي ${invoiceNumber}`, false, error.message, undefined, 'sale'));

@@ -994,7 +994,7 @@ export const addProductCloud = async (product: Omit<Product, 'id' | 'status'>): 
  * apply once; with `seen` the server applies the difference to the current stock. Throws on a server refusal so the
  * caller can queue it (a negative result is refused and stays visible in the queue).
  */
-export const adjustStockCloud = async (productId: string, change: StockChange): Promise<boolean> => {
+export const adjustStockCloud = async (productId: string, change: StockChange, occurredAt?: string | null): Promise<boolean> => {
   const { error } = await sb.rpc('adjust_stock_atomic' as never, {
     _operation_id: change.operationId,
     _product_id: productId,
@@ -1002,6 +1002,8 @@ export const adjustStockCloud = async (productId: string, change: StockChange): 
     _seen_quantity: change.seen,
     _reason: null,
     _source: change.source || 'manual_adjustment',
+    // W-19: a queued adjustment keeps the time it was made (sent only by the queue replay)
+    ...(occurredAt ? { _occurred_at: occurredAt } : {}),
   } as never);
   if (error) throw error;
   return true;

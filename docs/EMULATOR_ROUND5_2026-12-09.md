@@ -18,7 +18,8 @@
 >    - التزويد السريع.
 >    - الصيانة.
 >
-> **شرط مهم للمالك:** التصليحات لازم تكون **منشورة** قبل ما يبلّش. الشرط تحت بالخطوة A2.
+> **للمالك:** التصليحات منشورة كتحديث مباشر **`1.5.310-w66`** (قناة مستقر). ما في APK جديد: بيثبّت 1.5.310 وبياخد w66 من التحديث المباشر.
+> بند B4 (التحديث المباشر) بيحتاج **نسخة واجهة أحدث من w66** (w67). انشرها لما يخلّص A وB1–B3.
 
 ---
 
@@ -26,7 +27,7 @@
 
 - **Get the APK:**
   - Download the **newest** `PosFlow-v*.apk` from GitHub → `almhtrf111312/posflowapp` → Releases → «latest», or from the Telegram channel «Posflowapp».
-  - It must be **newer than 1.5.310** (for example 1.5.311 or later). Write its number.
+  - It must be **1.5.310 or newer**. Write its number.
 - **Install from scratch:** run `adb uninstall com.posflow.app`, then `adb install <apk>`.
 - **Boot:** cold boot with `emulator -avd <name> -no-snapshot-load`. Never load or save an emulator snapshot during the round.
 - **A2 is a gate (see below).** If the version is not right, STOP and report.
@@ -110,7 +111,7 @@
 | ID | Step | Expected |
 |---|---|---|
 | A1 | Step zero | Installs |
-| A2 | Owner logs in → «الإعدادات» → «تحديث التطبيق» → «تشخيص». Read the screen (`A2_diag`) | **Installed:** **newer than `v1.5.310`**. **الواجهة:** the build's own (`builtin`, or a `-w` number **newer than w65**).<br>**If the installed version is `1.5.310` → STOP:** the round-4 fixes are not in it. Report «النسخة لا تحتوي تصليحات الجولة 4» |
+| A2 | Owner logs in → «الإعدادات» → «تحديث التطبيق» → «تشخيص». Read the screen (`A2_diag`) | **Installed:** `v1.5.310` (build 698) or newer.<br>**الواجهة must be `1.5.310-w66` or newer** — the round-4 fixes are only in w66.<br>On a fresh install it shows `builtin`: press «تحقق الآن» → «تطبيق الآن» (or send the app to the background with `KEYCODE_HOME` for 5 s and reopen), then read «تشخيص» again.<br>**Still `builtin` or `w65` or lower → STOP** and report «النسخة لا تحتوي تصليحات الجولة 4» |
 | A2b | In the same screen, read «قناة التحديث» (update channel) | If it is **beta** (تجريبي): switch it to **stable** (مستقر) → save → reopen → read it again. Round 4 left it on beta |
 | A3 | Data management → «تصفير البيانات» → reason `round 5` → password → «تأكيد التصفير». Log in again if signed out | «تم تصفير جميع البيانات بنجاح» |
 | A4 | Kill + reopen. Read: products (active **and** archive), customers, invoices, purchases, debts, expenses, partners, suppliers, «الصندوق العام», sync log | All empty; drawer 0. Any leftover item is a finding: list it (`A4_stale`) |
@@ -175,7 +176,7 @@ A button passes when it is **fully visible and tappable**, which means one of th
 
 ### B4 — Live update keeps «تطبيق الآن» and never downloads twice
 
-This test only runs when the server has a **web part (الواجهة) newer** than the one in this APK.
+This test needs the app to be **running w66** (from A2) and the server to have a **newer** web part (**w67**), which the owner publishes after B1–B3. The fix lives in w66, so testing it while the app still runs `builtin` proves nothing. Before starting, write the version shown in «تشخيص».
 
 **Precondition:**
 1. Go to «تحديث التطبيق» → «تحقق الآن».

@@ -10,46 +10,22 @@ export const getLocalDateString = (d: Date = new Date()) => {
 export type DateQuickFilter = 'today' | 'week' | 'month' | 'year' | 'all' | 'custom';
 
 /**
- * فحص مطابقة تاريخ الفاتورة مع تاريخ اليوم بمعالجة فروق التوقيت المحلي وUTC ومنتصف الليل
+ * The device-local calendar day of an invoice time (YYYY-MM-DD), or null. A bare date string is already a day.
+ * Owner screenshot 2026-12-10 02:12 (UTC+3): «مبيعات اليوم» showed $62 while the day's sales were $42 — the old checks
+ * also accepted the UTC day, and at 02:12 local the UTC day is still yesterday, so yesterday's invoices counted as
+ * today. Days are local only, the same day the reports and the daily closing use.
  */
+const localDayOf = (createdAt?: string | null): string | null => {
+  if (!createdAt) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(createdAt)) return createdAt;
+  const d = new Date(createdAt);
+  return isNaN(d.getTime()) ? null : getLocalDateString(d);
+};
+
+/** Invoice made today (device-local day). */
 export function isInvoiceToday(createdAt?: string | null): boolean {
-  if (!createdAt) return false;
-  try {
-    const invDate = new Date(createdAt);
-    if (isNaN(invDate.getTime())) return false;
-    const now = new Date();
-
-    // 1. مطابقة التاريخ المحلي (نفس اليوم والشهر والسنة في توقيت جهاز المستخدم)
-    if (
-      invDate.getFullYear() === now.getFullYear() &&
-      invDate.getMonth() === now.getMonth() &&
-      invDate.getDate() === now.getDate()
-    ) {
-      return true;
-    }
-
-    // 2. مطابقة نص التاريخ المحلي toDateString
-    if (invDate.toDateString() === now.toDateString()) {
-      return true;
-    }
-
-    // 3. مطابقة تاريخ UTC (لتغطية أي فارق توقيت بين خادم Supabase وجهاز المستخدم حول منتصف الليل)
-    if (
-      invDate.getUTCFullYear() === now.getUTCFullYear() &&
-      invDate.getUTCMonth() === now.getUTCMonth() &&
-      invDate.getUTCDate() === now.getUTCDate()
-    ) {
-      return true;
-    }
-
-    // 4. مطابقة البادئة النصية (YYYY-MM-DD)
-    const localToday = getLocalDateString(now);
-    const utcToday = now.toISOString().slice(0, 10);
-    if (createdAt.startsWith(localToday) || createdAt.startsWith(utcToday)) {
-      return true;
-    }
-  } catch { /* intentionally empty */ }
-  return false;
+  const day = localDayOf(createdAt);
+  return day !== null && day === getLocalDateString(new Date());
 }
 
 /**
@@ -88,9 +64,7 @@ export function isInvoiceThisMonth(createdAt?: string | null): boolean {
     if (invDate.getFullYear() === now.getFullYear() && invDate.getMonth() === now.getMonth()) {
       return true;
     }
-    if (invDate.getUTCFullYear() === now.getUTCFullYear() && invDate.getUTCMonth() === now.getUTCMonth()) {
-      return true;
-    }
+    // (local month only: the UTC month counted the last hours of the previous month as this month)
   } catch { /* intentionally empty */ }
   return false;
 }
@@ -107,9 +81,7 @@ export function isInvoiceThisYear(createdAt?: string | null): boolean {
     if (invDate.getFullYear() === now.getFullYear()) {
       return true;
     }
-    if (invDate.getUTCFullYear() === now.getUTCFullYear()) {
-      return true;
-    }
+    // (local year only, like the month)
   } catch { /* intentionally empty */ }
   return false;
 }
@@ -119,14 +91,8 @@ export function isInvoiceThisYear(createdAt?: string | null): boolean {
  */
 export function isInvoiceCustomDate(createdAt?: string | null, targetDate?: string): boolean {
   if (!createdAt || !targetDate) return true;
-  try {
-    if (createdAt.startsWith(targetDate)) return true;
-    const invDate = new Date(createdAt);
-    if (isNaN(invDate.getTime())) return false;
-    if (getLocalDateString(invDate) === targetDate) return true;
-    if (invDate.toISOString().slice(0, 10) === targetDate) return true;
-  } catch { /* intentionally empty */ }
-  return false;
+  // Local day only (an ISO time starting with the date, or its UTC day, can be the day before or after locally).
+  return localDayOf(createdAt) === targetDate;
 }
 
 /**

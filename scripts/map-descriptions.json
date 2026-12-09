@@ -275,7 +275,7 @@
   "src/lib/full-backup.ts": "Backup file export and parsing. Blocks full restore until a safe server-side restore is available.",
   "src/lib/i18n.ts": "Translation system: languages, lazy loading, key types.",
   "src/lib/image-cache.ts": "Cache-first product image cache.",
-  "src/lib/invoice-date-filters.ts": "Date-range helpers for the invoices list filters.",
+  "src/lib/invoice-date-filters.ts": "Date-range helpers for the invoices list filters (device-local day only, like the reports).",
   "src/lib/image-upload.ts": "Image compression (WebP/JPEG), upload and signed URLs for product images.",
   "src/lib/indexeddb-cache.ts": "IndexedDB layer: offline products and pending stock deductions.",
   "src/lib/invoice-canvas-generator.ts": "Offline canvas rendering of invoice and debt-statement images.",

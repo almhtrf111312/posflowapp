@@ -206,6 +206,17 @@ export async function markAppReady(): Promise<void> {
     const cur = await updater.current();
     const version = cur?.bundle?.version || 'builtin';
     lsSet(BUNDLE_VERSION_KEY, version);
+    // Round 4 (2026-12-09): the plugin installs a bundle staged with next() only when the app goes to the background; a
+    // process kill (no background step) keeps it pending across launches while «apply now» vanished with the module state.
+    // Restore it so the sync menu offers «apply now» again (never a bundle older than the running one).
+    try {
+      const nx = await updater.getNextBundle();
+      if (nx?.id && nx.id !== cur?.bundle?.id && nx.status !== 'error' && nx.version
+        && !isBundleOlderThanCurrent(nx.version, version)) {
+        stagedBundle = { id: nx.id, version: nx.version };
+        setUpdateState({ phase: 'ready', version: nx.version, percent: 100 });
+      }
+    } catch { /* older plugin: nothing to restore */ }
     // The app started healthy on a DIFFERENT bundle than last time -> a live update was just applied. Tell the user once.
     // No toast on first launch ever (no previous), after a rollback/APK reset (back to builtin) or when nothing changed.
     if (previousVersion !== null && previousVersion !== version && version !== 'builtin') {
@@ -309,6 +320,19 @@ export async function checkForWebUpdate(opts: { force?: boolean } = {}): Promise
       } catch { /* fall through */ }
       return 'up-to-date';
     }
+
+    // Round 4 (2026-12-09): the device downloaded 1.5.310-w65 twice. A bundle of this version already on the device
+    // (not failed) is staged again instead of downloading a second copy.
+    try {
+      const existing = (await updater.list()).bundles.find((x) => x.version === target.version && x.status !== 'error' && x.id !== current?.bundle?.id);
+      if (existing) {
+        await updater.next({ id: existing.id });
+        stagedBundle = { id: existing.id, version: existing.version };
+        lsSet(TRIED_KEY, JSON.stringify([...readTried(), triedKey].slice(-20)));
+        setUpdateState({ phase: 'ready', version: existing.version, percent: 100 });
+        return 'downloaded';
+      }
+    } catch { /* fall through to a normal download */ }
 
     if (!(await verifyBundleSignature(target))) {
       try {

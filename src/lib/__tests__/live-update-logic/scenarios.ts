@@ -70,7 +70,7 @@ ok('apply-now switches to the staged bundle', (await lu.applyStagedBundleNow()) 
 
 reset(); g.__rows = [row('1.5.297-w9')];
 await lu.checkForWebUpdate();
-g.__calls.length = 0; g.__build = 686; store.set('posflow_web_last_check', '0');
+g.__calls.length = 0; g.__build = 686; g.__upd.bundles = []; store.set('posflow_web_last_check', '0'); // resetWhenUpdate deletes bundles on an APK update
 ok('same bundle taken again after an APK update', (await lu.checkForWebUpdate()) === 'downloaded' && g.__calls[0] === 'download:1.5.297-w9');
 
 reset(); g.__upd.current = { id: 'a', version: '1.5.297-w9' };
@@ -183,6 +183,22 @@ const olderRun = (lu as any).isBundleOlderThanCurrent;
 ok('running-bundle compare: wN first, builtin never blocks, no wN falls back to the version', typeof olderRun === 'function'
   && olderRun('1.5.304-w47', '1.5.305-w50') && !olderRun('1.5.304-w51', '1.5.305-w50') && !olderRun('1.5.302-w46', 'builtin')
   && olderRun('1.5.298-w12-rbtest', '1.5.298-w15') && olderRun('1.5.300', '1.5.301') && !olderRun('1.5.302', '1.5.302') && !olderRun('weird', '1.5.302-w3'));
+
+// Round 4 (2026-12-09, emulator, APK 1.5.310): 1.5.310-w65 was downloaded twice, and after a process kill «apply now»
+// vanished while the plugin still held it as the pending next bundle (it installs next() only on going to background).
+reset(); g.__rows = [row('1.5.297-w9')]; g.__upd.bundles = [{ id: 'old7', version: '1.5.297-w9', status: 'pending' }];
+ok('a bundle of the same version already on the device is staged again, not downloaded twice',
+  (await lu.checkForWebUpdate()) === 'downloaded' && !dl() && g.__calls.includes('next:old7') && lu.getLiveUpdateState().phase === 'ready', g.__calls.join(','));
+reset(); g.__rows = [row('1.5.297-w9')]; g.__upd.bundles = [{ id: 'bad1', version: '1.5.297-w9', status: 'error' }];
+ok('a failed copy of that version is not reused (downloaded fresh)', (await lu.checkForWebUpdate()) === 'downloaded' && dl(), g.__calls.join(','));
+reset(); g.__upd.next = { id: 'p9', version: '1.5.310-w65', status: 'pending' }; g.__upd.current = { id: 'builtin', version: '1.5.310' };
+await lu.markAppReady();
+ok('after a restart a pending next bundle brings «apply now» back', lu.getLiveUpdateState().phase === 'ready' && lu.getLiveUpdateState().version === '1.5.310-w65');
+ok('apply-now then switches to it', (await lu.applyStagedBundleNow()) === 'applied' && g.__calls.includes('set:p9'), g.__calls.join(','));
+reset(); g.__upd.next = { id: 'p1', version: '1.5.304-w47', status: 'pending' }; g.__upd.current = { id: 'r', version: '1.5.305-w50' };
+await lu.markAppReady();
+ok('an older pending bundle is not offered after a restart', lu.getLiveUpdateState().phase !== 'ready' || lu.getLiveUpdateState().version !== '1.5.304-w47');
+g.__upd.next = undefined;
 
 console.log(`live-update-logic: ${pass} passed, ${fail} failed`);
 (globalThis as any).__luResult = { pass, fail };

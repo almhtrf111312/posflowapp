@@ -2162,7 +2162,7 @@ export default function Products() {
             </div>
 
         {/* شريط الإجراءات السفلي الثابت للراحة القصوى */}
-        <div className="sticky bottom-0 z-40 bg-card border-t border-border/80 p-3 sm:px-6 flex items-center gap-3 max-w-4xl w-full mx-auto shadow-lg">
+        <div className="sticky bottom-[var(--bottom-nav-offset,0px)] z-40 bg-card border-t border-border/80 p-3 sm:px-6 flex items-center gap-3 max-w-4xl w-full mx-auto shadow-lg">
           <Button
             type="button"
             variant="outline"

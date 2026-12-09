@@ -51,14 +51,16 @@ export function ExitConfirmDialog() {
       if (Capacitor.isNativePlatform()) {
         try {
           listenerHandle = await (await import('@capacitor/app')).App.addListener('backButton', ({ canGoBack }) => {
+            // Owner 2026-12-08: Back closes the top open window (dialog, sheet, menu, list — the cart sheet too), or lets a
+            // screen that handles Back itself (purchase invoice page, mobile side menu) do it; only then navigation/exit.
+            // Round 4 (2026-12-09): this runs BEFORE the 2 s suppression below, which only guards the exit prompt; it used to
+            // swallow Back entirely, so the cart reopened within 2 s of closing it (or a sale) did not close on Back.
+            if (handleAppBack()) return;
+
             // 🛡️ إذا كان هناك كبت نشط (مثل إغلاق سلة أو إتمام عملية بيع)، لا نظهر إشعار الخروج
             if ((window as unknown as { __posSuppressExitUntil?: number }).__posSuppressExitUntil && Date.now() < (window as unknown as { __posSuppressExitUntil?: number }).__posSuppressExitUntil) {
               return;
             }
-
-            // Owner 2026-12-08: Back closes the top open window (dialog, sheet, menu, list — the cart sheet too), or lets a
-            // screen that handles Back itself (purchase invoice page, mobile side menu) do it; only then navigation/exit.
-            if (handleAppBack()) return;
 
             // 🛡️ نافذة مخصصة أخرى مفتوحة بلا معالج رجوع (مثل إعداد رمز القفل): لا تنقل ولا تظهر إشعار الخروج
             const hasOpenModal = document.querySelector('[role="dialog"], [role="alertdialog"]');

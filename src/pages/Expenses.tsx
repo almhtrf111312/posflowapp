@@ -899,7 +899,7 @@ export default function Expenses() {
                   <div className="flex flex-wrap gap-1.5">
                     {expense.distributions.map(dist => (
                       <span key={dist.partnerId} className="px-2 py-0.5 bg-muted/70 border border-border/50 rounded-lg text-xs font-mono font-medium text-foreground">
-                        {dist.partnerName}: <span dir="ltr" className="inline-block tabular-nums">${dist.amount.toFixed(0)} ({dist.percentage.toFixed(0)}%)</span>
+                        {dist.partnerName}: <span dir="ltr" className="inline-block tabular-nums">{formatCurrency(dist.amount)} ({dist.percentage.toFixed(0)}%)</span>
                       </span>
                     ))}
                   </div>

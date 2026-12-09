@@ -48,11 +48,13 @@ export function FullScreenSheet({
         <div className={bodyClassName ?? 'max-w-2xl w-full mx-auto p-4 sm:p-6 pb-28 space-y-4'}>
           {children}
         </div>
+        {/* Phone bottom bar (round 4, 2026-12-09): without a footer the body scrolls its last item above the bar. */}
+        {!footer && <div aria-hidden className="h-[var(--bottom-nav-offset,0px)]" />}
       </div>
 
-      {/* Sticky footer */}
+      {/* Sticky footer — lifted above the phone bottom bar while it shows (--bottom-nav-offset is 0 in side-menu mode). */}
       {footer && (
-        <div className="shrink-0 border-t border-border/80 bg-card px-4 py-3 sm:px-6 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+        <div className="shrink-0 border-t border-border/80 bg-card px-4 py-3 sm:px-6 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem+var(--bottom-nav-offset,0px))]">
           <div className="max-w-2xl w-full mx-auto flex gap-2 justify-end">{footer}</div>
         </div>
       )}

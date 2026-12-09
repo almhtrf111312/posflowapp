@@ -1473,7 +1473,7 @@ export default function Partners() {
                     <TrendingUp className="w-4 h-4 text-success" />
                     <p className="text-xs text-muted-foreground">{t('partners.profits')}</p>
                   </div>
-                  <p className="text-xl font-bold text-success">$${formatNumber(selectedPartner.currentBalance || 0)}</p>
+                  <p className="text-xl font-bold text-success">{formatCurrency(selectedPartner.currentBalance || 0)}</p>
                   {withdrawCurrency !== 'USD' && (
                     <p className="text-xs font-semibold text-success/80 mt-0.5">
                       ≈ {formatNumber(fromUsd(selectedPartner.currentBalance || 0, withdrawCurrency))} {withdrawCurrency}
@@ -1485,7 +1485,7 @@ export default function Partners() {
                     <PiggyBank className="w-4 h-4 text-info" />
                     <p className="text-xs text-muted-foreground">{t('partners.capital')}</p>
                   </div>
-                  <p className="text-xl font-bold text-info">$${formatNumber(selectedPartner.currentCapital || 0)}</p>
+                  <p className="text-xl font-bold text-info">{formatCurrency(selectedPartner.currentCapital || 0)}</p>
                   {withdrawCurrency !== 'USD' && (
                     <p className="text-xs font-semibold text-info/80 mt-0.5">
                       ≈ {formatNumber(capitalInWithdrawCurrency(selectedPartner))} {withdrawCurrency}
@@ -1525,7 +1525,7 @@ export default function Partners() {
                   <label className="text-sm font-medium">{t('partners.withdrawAmount')} ({withdrawCurrency})</label>
                   {withdrawCurrency !== 'USD' && withdrawAmount > 0 && (
                     <span className="text-xs font-bold text-primary">
-                      ≈ $${formatNumber(toUsd(withdrawAmount, withdrawCurrency))}
+                      ≈ {formatCurrency(toUsd(withdrawAmount, withdrawCurrency))}
                     </span>
                   )}
                 </div>
@@ -1713,7 +1713,7 @@ export default function Partners() {
                   </p>
                 </div>
                 <p className={cn("text-2xl font-bold", depositTarget === 'capital' ? "text-info" : "text-success")}>
-                  $${formatNumber(depositTarget === 'capital' ? (selectedPartner.currentCapital || 0) : (selectedPartner.currentBalance || 0))}
+                  {formatCurrency(depositTarget === 'capital' ? (selectedPartner.currentCapital || 0) : (selectedPartner.currentBalance || 0))}
                 </p>
                 {depositCurrency !== 'USD' && (
                   <p className="text-xs font-semibold text-muted-foreground mt-0.5">
@@ -1727,7 +1727,7 @@ export default function Partners() {
                   <label className="text-sm font-medium">{t('partners.depositAmount')} ({depositCurrency})</label>
                   {depositCurrency !== 'USD' && capitalAmount > 0 && (
                     <span className="text-xs font-bold text-primary">
-                      ≈ $${formatNumber(toUsd(capitalAmount, depositCurrency))}
+                      ≈ {formatCurrency(toUsd(capitalAmount, depositCurrency))}
                     </span>
                   )}
                 </div>

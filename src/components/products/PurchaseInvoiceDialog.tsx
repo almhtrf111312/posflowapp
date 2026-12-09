@@ -1116,7 +1116,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
         </div>
 
         {/* 3. شريط الأزرار السفلي الثابت والموحد للموبايل (Sticky Bottom Action Bar) */}
-        <div className="shrink-0 sticky bottom-0 z-40 bg-card border-t border-border/80 p-3 sm:px-6 shadow-lg">
+        <div className="shrink-0 sticky bottom-0 z-40 bg-card border-t border-border/80 p-3 sm:px-6 pb-[calc(0.75rem+var(--bottom-nav-offset,0px))] shadow-lg">
           <div className="max-w-4xl w-full mx-auto flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             {step === 'header' && (
               <>

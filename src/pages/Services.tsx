@@ -20,7 +20,7 @@ import {
   DollarSign,
   Loader2
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -705,7 +705,7 @@ export default function Services() {
         </div>
 
         {/* شريط الإجراءات السفلي الثابت */}
-        <div className="sticky bottom-0 z-40 bg-card border-t border-border/80 p-3 sm:px-6 flex items-center gap-3 max-w-4xl w-full mx-auto shadow-lg">
+        <div className="sticky bottom-[var(--bottom-nav-offset,0px)] z-40 bg-card border-t border-border/80 p-3 sm:px-6 flex items-center gap-3 max-w-4xl w-full mx-auto shadow-lg">
           <Button
             type="button"
             variant="outline"
@@ -894,15 +894,15 @@ export default function Services() {
                 <div className="p-3 bg-success/10 rounded-lg space-y-2 mb-3 md:mb-4">
                   <div className="flex justify-between text-xs md:text-sm">
                     <span className="text-muted-foreground">{t('services.amountReceived')}:</span>
-                    <span dir="ltr" className="inline-block font-bold text-success tabular-nums">${request.amountReceived}</span>
+                    <span dir="ltr" className="inline-block font-bold text-success tabular-nums">{formatCurrency(Number(request.amountReceived) || 0)}</span>
                   </div>
                   <div className="flex justify-between text-xs md:text-sm">
                     <span className="text-muted-foreground">{t('services.ourCost')}:</span>
-                    <span dir="ltr" className="inline-block text-destructive tabular-nums">-${request.partsCost || 0}</span>
+                    <span dir="ltr" className="inline-block text-destructive tabular-nums">-{formatCurrency(Number(request.partsCost) || 0)}</span>
                   </div>
                   <div className="flex justify-between text-xs md:text-sm border-t border-border pt-2">
                     <span className="font-medium">{t('services.netProfit')}:</span>
-                    <span dir="ltr" className="inline-block font-bold text-primary tabular-nums">${request.profit || 0}</span>
+                    <span dir="ltr" className="inline-block font-bold text-primary tabular-nums">{formatCurrency(Number(request.profit) || 0)}</span>
                   </div>
                   {request.paymentType === 'debt' && (
                     <div className="flex items-center gap-1 text-xs text-warning">
@@ -1082,13 +1082,13 @@ export default function Services() {
                     {selectedRequest.estimatedCost && (
                       <div className="bg-warning/10 rounded-xl p-3 text-center">
                         <p className="text-xs text-muted-foreground mb-1">التكلفة المتوقعة</p>
-                        <p dir="ltr" className="inline-block font-bold text-warning tabular-nums">${selectedRequest.estimatedCost}</p>
+                        <p dir="ltr" className="inline-block font-bold text-warning tabular-nums">{formatCurrency(Number(selectedRequest.estimatedCost) || 0)}</p>
                       </div>
                     )}
                     {selectedRequest.finalCost && (
                       <div className="bg-success/10 rounded-xl p-3 text-center">
                         <p className="text-xs text-muted-foreground mb-1">التكلفة النهائية</p>
-                        <p dir="ltr" className="inline-block font-bold text-success tabular-nums">${selectedRequest.finalCost}</p>
+                        <p dir="ltr" className="inline-block font-bold text-success tabular-nums">{formatCurrency(Number(selectedRequest.finalCost) || 0)}</p>
                       </div>
                     )}
                   </div>

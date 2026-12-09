@@ -19,7 +19,7 @@
 >    - الصيانة.
 >
 > **للمالك:** التصليحات منشورة كتحديث مباشر **`1.5.310-w66`** (قناة مستقر). ما في APK جديد: بيثبّت 1.5.310 وبياخد w66 من التحديث المباشر.
-> بند B4 (التحديث المباشر) بيحتاج **نسخة واجهة أحدث من w66** (w67). انشرها لما يخلّص A وB1–B3.
+> آخر نسخة منشورة هلأ **`1.5.310-w67`** (فيها كمان تصليح عرض الصفحات). بند B4 (التحديث المباشر) بيحتاج نسخة أحدث من اللي عليها الجهاز (w68): انشرها لما يخلّص A وB1–B3.
 
 ---
 
@@ -186,7 +186,7 @@ First set Settings → «المظهر» → «الحجم والمقياس» to t
 
 ### B4 — Live update keeps «تطبيق الآن» and never downloads twice
 
-This test needs the app to be **running w66** (from A2) and the server to have a **newer** web part (**w67**), which the owner publishes after B1–B3. The fix lives in w66, so testing it while the app still runs `builtin` proves nothing. Before starting, write the version shown in «تشخيص».
+This test needs the app to be **running w66 or newer** (from A2; normally w67) and the server to have a **newer** web part than that (normally **w68**), which the owner publishes after B1–B3. The fix lives in w66 and later, so testing it while the app still runs `builtin` proves nothing. Before starting, write the version shown in «تشخيص».
 
 **Precondition:**
 1. Go to «تحديث التطبيق» → «تحقق الآن».

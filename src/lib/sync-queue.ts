@@ -709,7 +709,8 @@ export const processQueue = async (
   }
 
   // The store was reset on another device (data number raised): these operations belong to deleted data. The check
-  // wipes this device and signs out instead of sending them (owner decision 2026-12-01).
+  // wipes this device and reloads it, still signed in, instead of sending them (owner decision 2026-12-01; no sign-out
+  // since 2026-12-10).
   try {
     const { enforceDataEpoch } = await import('./data-epoch');
     if (await enforceDataEpoch()) return { processed: 0, failed: 0 };

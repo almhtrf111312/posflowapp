@@ -434,7 +434,7 @@
   "src/components/cashbox/GeneralDrawerCard.tsx": "General store drawer card (D-35): balance, details, owner deposit, currency exchange (D-44) and optional count, and the require-shift settings; reloads on sale/drawer events and on refreshKey",
   "android/app/src/main/java/com/posflow/app/files/BackupFolderPlugin.java": "Persists Android Documents folder access and writes and lists verified backups.",
   "android/app/src/main/java/com/posflow/app/files/PosFlowMediaScanPlugin.java": "Media scan plugin: indexes saved backups in Documents/PosFlow App so file managers show them.",
-  "src/lib/data-epoch.ts": "Store data number after a reset: wipes a stale device (queue too), keeps backups, signs out.",
+  "src/lib/data-epoch.ts": "Store data number after a reset: wipes a stale device (queue too), keeps backups, reloads still signed in (+ notice).",
   "supabase/migrations/20261201100000_store_events_and_reset_v2.sql": "Store events (reset reason+summary, devices, tamper) and reset v2 with data number.",
   "supabase/migrations/20261201110000_reset_deletes_products.sql": "Store reset deletes products and categories too (owner decision 2026-12-01).",
   "supabase/migrations/20261204120000_harden_function_grants.sql": "Revoke needless anon/authenticated/PUBLIC EXECUTE on two trigger functions and the orphaned device-reset(text,text) variant (security hardening, no behavior change).",

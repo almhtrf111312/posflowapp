@@ -128,10 +128,18 @@ const AppContent = () => {
   // Live Update: confirm the running web bundle (auto-rollback guard) and look for a newer signed one (native only).
   useEffect(() => initLiveUpdate(), []);
 
-  // Store reset on another device? Wipe this one and sign out (data-epoch.ts). Delayed so login/session are ready.
+  // Store reset on another device? Wipe this one and reload, still signed in (data-epoch.ts). Delayed so login/session are ready.
   useEffect(() => {
     const timer = setTimeout(() => { void import('@/lib/data-epoch').then(m => m.enforceDataEpoch()); }, 4000);
-    return () => clearTimeout(timer);
+    // After that reload (the user stays signed in): say once why the data was refreshed.
+    const noticeTimer = setTimeout(() => {
+      void import('@/lib/data-epoch').then(async (m) => {
+        if (!m.takeDataEpochNotice()) return;
+        const { toast } = await import('@/lib/sonner-bridge');
+        toast.info('تم تصفير بيانات المتجر من جهاز آخر، فحدّثنا البيانات على هذا الجهاز من السحابة');
+      });
+    }, 1200);
+    return () => { clearTimeout(timer); clearTimeout(noticeTimer); };
   }, []);
 
   // Daily local backup file, once per day on app open (native only, delayed so startup is not slowed)

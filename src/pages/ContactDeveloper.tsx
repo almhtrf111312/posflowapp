@@ -172,7 +172,7 @@ export default function ContactDeveloper() {
 
   if (chatOpen) {
     return (
-      <div className="p-3 sm:p-4 md:p-6 max-w-3xl mx-auto">
+      <div className="w-full p-3 sm:p-4 md:p-6 max-w-3xl mx-auto">
         <InlineSupportChatPanel onClose={closeChat} className="h-[calc(100dvh-7rem)]" />
       </div>
     );

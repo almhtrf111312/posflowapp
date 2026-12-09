@@ -168,7 +168,7 @@ export default function Appearance() {
   ];
 
   return (
-    <div className="p-3 sm:p-4 md:p-6 max-w-2xl mx-auto pb-32 space-y-4 md:space-y-6">
+    <div className="w-full p-3 sm:p-4 md:p-6 max-w-2xl mx-auto pb-32 space-y-4 md:space-y-6">
       <PageHeader
         title={isRTL ? 'المظهر العام' : 'Appearance & Theme'}
         icon={<Palette className="w-5 h-5" />}

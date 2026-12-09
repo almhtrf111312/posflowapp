@@ -174,6 +174,16 @@ A button passes when it is **fully visible and tappable**, which means one of th
 | B3.3 | Do a cash sale of `منتج_مخزون`. **Within 1 second** of the success message, open the cart and press Back | The cart closes |
 | B3.4 | On POS with nothing open, press Back **twice within 1 second** right after B3.3 | The first press does not exit the app. If an exit question appears, copy it and answer «لا» |
 
+### B5 — No page is wider than the screen (the owner's phone showed «المظهر» cut on the left)
+
+First set Settings → «المظهر» → «الحجم والمقياس» to the **largest** size, then save. Read the screen width with `adb shell wm size`; that is `SCREEN_W`.
+
+| ID | Screen | Expected |
+|---|---|---|
+| B5.1 | Settings → «المظهر» (all 4 tabs) | In the dump, no node has `x1 < 0` or `x2 > SCREEN_W`. The tab row scrolls sideways; the page does not. The color grid shows full cards |
+| B5.2 | Dashboard, «المساعدة», «تواصل مع المطور», «تجديد الاشتراك» | The same: nothing is cut at either side |
+| B5.3 | Set the size back to the default and save | — |
+
 ### B4 — Live update keeps «تطبيق الآن» and never downloads twice
 
 This test needs the app to be **running w66** (from A2) and the server to have a **newer** web part (**w67**), which the owner publishes after B1–B3. The fix lives in w66, so testing it while the app still runs `builtin` proves nothing. Before starting, write the version shown in «تشخيص».

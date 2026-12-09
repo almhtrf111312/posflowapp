@@ -83,7 +83,7 @@ export default function HelpPage() {
 
   return (
     <MainLayout>
-      <div className="p-3 sm:p-4 md:p-6 max-w-5xl mx-auto space-y-4 md:space-y-6">
+      <div className="w-full p-3 sm:p-4 md:p-6 max-w-5xl mx-auto space-y-4 md:space-y-6">
         {/* Page Header */}
         <PageHeader
           title={isAr ? 'مركز التعليمات والمساعدة' : 'Help & Documentation Center'}

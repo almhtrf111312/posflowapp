@@ -397,7 +397,7 @@ export default function RenewPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-3 sm:p-4 md:p-6 space-y-4 md:space-y-6 font-sans" dir={direction}>
+    <div className="w-full max-w-4xl mx-auto p-3 sm:p-4 md:p-6 space-y-4 md:space-y-6 font-sans" dir={direction}>
       <PageHeader
         title="تجديد وترقية الاشتراك"
         subtitle="اختر باقة الاشتراك وطريقة الدفع المفضلة لمتجرك وسعة منتجاتك"

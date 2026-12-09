@@ -455,7 +455,7 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
 
     if (dashboardDesign === 'unified_pro') {
     return (
-      <div className="p-3 sm:p-4 md:p-6 max-w-7xl mx-auto space-y-4 md:space-y-6">
+      <div className="w-full p-3 sm:p-4 md:p-6 max-w-7xl mx-auto space-y-4 md:space-y-6">
         <UnifiedReportsDashboard
           stats={stats}
           isLoading={isLoading}

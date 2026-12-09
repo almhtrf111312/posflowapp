@@ -85,6 +85,15 @@ interface CategoryShare {
 // KD-08 / D-09: partner percentages are whole numbers only (the owner's share is the remainder, never a fraction)
 const wholePercent = (raw: string): number => Math.min(100, Math.max(0, Math.trunc(Number(raw) || 0)));
 
+// Capital/withdrawal history rows store raw ISO timestamps; show them as a readable local date (display only).
+const formatHistoryDate = (raw?: string | null): string => {
+  if (!raw) return '-';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return raw;
+  return d.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
 export default function Partners() {
   const { t } = useLanguage();
   const [partners, setPartners] = useState<Partner[]>([]);
@@ -1306,8 +1315,8 @@ export default function Partners() {
                                 </div>
                               </div>
                               <div className="text-end font-mono">
-                                <span dir="ltr" className="inline-block font-bold text-success text-sm tabular-nums">
-                                  +{convertForView(p.amount || 0)}
+                                <span dir="ltr" className={cn("inline-block font-bold text-sm tabular-nums", (p.amount || 0) < 0 ? "text-destructive" : "text-success")}>
+                                  {(p.amount || 0) < 0 ? '-' : '+'}{convertForView(Math.abs(p.amount || 0))}
                                 </span>
                                 {viewCurrencyCode === 'USD' && eq.equivalents.length > 0 && (
                                   <div className="flex items-center gap-1 mt-0.5 flex-wrap justify-end">
@@ -1378,7 +1387,7 @@ export default function Partners() {
                                 )}>
                                   {cap.type === 'deposit' ? 'إيداع رأس مال' : 'سحب رأس مال'}
                                 </Badge>
-                                <span className="text-xs text-muted-foreground ms-2 font-mono">{cap.date}</span>
+                                <span className="text-xs text-muted-foreground ms-2 font-mono">{formatHistoryDate(cap.date)}</span>
                                 {cap.notes && <p className="text-xs text-muted-foreground mt-0.5">{cap.notes}</p>}
                               </div>
                               <span dir="ltr" className="inline-block font-mono font-bold text-foreground tabular-nums">
@@ -1410,7 +1419,7 @@ export default function Partners() {
                                 )}>
                                   {w.type === 'profit' ? 'سحب أرباح' : 'سحب رأس مال'}
                                 </Badge>
-                                <span className="text-xs text-muted-foreground ms-2 font-mono">{w.date}</span>
+                                <span className="text-xs text-muted-foreground ms-2 font-mono">{formatHistoryDate(w.date)}</span>
                                 {w.notes && <p className="text-xs text-muted-foreground mt-0.5">{w.notes}</p>}
                               </div>
                               <span dir="ltr" className="inline-block font-mono font-bold text-warning tabular-nums">

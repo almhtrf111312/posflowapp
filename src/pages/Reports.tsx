@@ -949,7 +949,7 @@ function ReportsContent() {
             label: isRTL ? 'الربح المحقق' : 'Realized profit',
             color: 'text-success',
             bg: 'bg-success/10',
-            subtext: isEn ? `Net after expenses: ${formatReportAmount(netProfit)}` : `الصافي بعد المصاريف: ${formatReportAmount(netProfit)}`,
+            subtext: isEn ? `Net after expenses: \u2066${formatReportAmount(netProfit)}\u2069` : `الصافي بعد المصاريف: \u2066${formatReportAmount(netProfit)}\u2069`,
           },
           {
             icon: ShoppingBag,
@@ -1523,7 +1523,7 @@ function ReportsContent() {
             label: isRTL ? 'الربح المحقق' : 'Realized profit',
             color: 'text-success',
             bg: 'bg-success/10',
-            subtext: isEn ? `Net after expenses: ${formatReportAmount(netProfit)}` : `الصافي بعد المصاريف: ${formatReportAmount(netProfit)}`,
+            subtext: isEn ? `Net after expenses: \u2066${formatReportAmount(netProfit)}\u2069` : `الصافي بعد المصاريف: \u2066${formatReportAmount(netProfit)}\u2069`,
           },
           {
             icon: ShoppingBag,
@@ -2622,7 +2622,7 @@ function ReportsContent() {
                     <span dir="ltr" className="inline-block tabular-nums">{card.value}</span>
                   </p>
                 </div>
-                <div className="flex items-center gap-1 text-[11px] sm:text-xs font-medium text-muted-foreground truncate">
+                <div className="flex items-start gap-1 text-[11px] sm:text-xs font-medium text-muted-foreground min-w-0">
                   {idx === 0 && activeReport === 'sales' && (
                     salesTrend.isUp ? (
                       <ArrowUpRight className="w-3.5 h-3.5 text-success shrink-0" />
@@ -2630,7 +2630,7 @@ function ReportsContent() {
                       <ArrowDownRight className="w-3.5 h-3.5 text-destructive shrink-0" />
                     )
                   )}
-                  {card.subtext && <span className="truncate" title={card.subtext}>{card.subtext}</span>}
+                  {card.subtext && <span className="min-w-0 break-words line-clamp-2" title={card.subtext}>{card.subtext}</span>}
                 </div>
               </div>
             );

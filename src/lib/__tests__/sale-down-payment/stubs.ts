@@ -1,7 +1,8 @@
 // Stubs for sale-down-payment.test.ts: the server records every RPC call and answers like a successful sale/finalize.
 type Call = { fn: string; args: Record<string, unknown> };
-const g = globalThis as unknown as { __calls: Call[] };
+const g = globalThis as unknown as { __calls: Call[]; __debtRefresh: string[] };
 g.__calls = [];
+g.__debtRefresh = [];
 export const supabase = {
   auth: { getUser: async () => ({ data: { user: { id: 'user-1' } }, error: null }) },
   rpc: async (fn: string, args: Record<string, unknown>) => {
@@ -12,7 +13,8 @@ export const supabase = {
   },
   from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }), single: async () => ({ data: null, error: null }) }) }) }),
 };
-export const emitEvent = () => {};
+export const emitEvent = (event: string) => { if (event === 'DEBTS_UPDATED') g.__debtRefresh.push(event); };
+export const invalidateDebtsCache = () => { g.__debtRefresh.push('invalidate'); };
 export const EVENTS = new Proxy({}, { get: (_t, k) => String(k) });
 export const getSelectedSerials = () => [];
 export const clearSelectedSerials = () => {};

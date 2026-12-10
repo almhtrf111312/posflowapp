@@ -712,7 +712,7 @@ function ReportsContent() {
     const currDef = getCurrencyDef(reportCurr.code);
     const snap = { code: reportCurr.code, name: reportCurr.name, symbol: reportCurr.symbol, rate: reportCurr.isUsd ? 1 : reportCurr.rate, decimals: currDef.decimals };
     const conv = (usd: number) => roundForCurrency((usd || 0) * snap.rate, snap.code);
-    const kindLabel: Record<string, string> = { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
+    const kindLabel: Record<string, string> = { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', refund_adjustment: 'تسوية مرتجع', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
     const fmtAt = (at: string) => {
       const d = new Date(at);
       if (isNaN(d.getTime())) return at;
@@ -3576,8 +3576,8 @@ function ReportsContent() {
                     return `${toLocalDateString(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
                   };
                   const kindLabel: Record<string, string> = isEn
-                    ? { profit: 'Invoice profit', loss: 'Invoice loss', expense: 'Expense share', capital_deposit: 'Capital deposit', balance_deposit: 'Deposit to balance', capital_withdrawal: 'Capital withdrawal', profit_withdrawal: 'Profit withdrawal' }
-                    : { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
+                    ? { profit: 'Invoice profit', loss: 'Invoice loss', refund_adjustment: 'Refund adjustment', expense: 'Expense share', capital_deposit: 'Capital deposit', balance_deposit: 'Deposit to balance', capital_withdrawal: 'Capital withdrawal', profit_withdrawal: 'Profit withdrawal' }
+                    : { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', refund_adjustment: 'تسوية مرتجع', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
                   const amountColor = (k: string) => k === 'profit' ? 'text-success'
                     : (k === 'loss' || k === 'expense') ? 'text-destructive'
                     : (k === 'capital_withdrawal' || k === 'profit_withdrawal') ? 'text-warning' : 'text-info';
@@ -3618,7 +3618,7 @@ function ReportsContent() {
                               <div dir="ltr" className="text-muted-foreground tabular-nums text-end sm:text-start">{fmtAt(m.at)}</div>
                               {m.notes && <p className="text-muted-foreground mt-0.5 break-words">{m.notes}</p>}
                             </div>
-                            <span dir="ltr" className={cn("inline-block font-bold tabular-nums text-sm shrink-0", amountColor(m.kind))}>
+                            <span dir="ltr" className={cn("inline-block font-bold tabular-nums text-sm shrink-0", m.kind === 'refund_adjustment' ? (m.amount < 0 ? 'text-destructive' : 'text-success') : amountColor(m.kind))}>
                               {m.amount > 0 ? '+' : ''}{signed(m.amount)}
                             </span>
                           </div>

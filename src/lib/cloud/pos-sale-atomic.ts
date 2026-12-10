@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { emitEvent, EVENTS } from '@/lib/events';
 import { getSelectedSerials, clearSelectedSerials, confirmSerialsSynced } from '@/lib/serials-store';
 
+import { invalidateDebtsCache } from './debts-cloud';
 import { invalidateInvoicesCache } from './invoices-cloud';
 import { invalidatePartnersCache } from './partners-cloud';
 
@@ -373,7 +374,10 @@ export async function processPosSaleAtomic(
       emitEvent(EVENTS.INVOICE_NUMBER_ASSIGNED, { localNumber: bundle.invoiceNumber, serverNumber: row.invoice_number });
     }
 
-    if (paymentType === 'debt') emitEvent(EVENTS.DEBTS_UPDATED, null);
+    if (paymentType === 'debt') {
+      invalidateDebtsCache();
+      emitEvent(EVENTS.DEBTS_UPDATED, null);
+    }
     markSaleAsSyncedInNativeSQLite(row.invoice_id, row.invoice_number, operationId).catch(() => {});
     if (bundle.paymentMethod === 'digital') {
       try {

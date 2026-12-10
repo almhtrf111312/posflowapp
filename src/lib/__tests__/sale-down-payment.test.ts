@@ -25,7 +25,7 @@ async function run() {
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: [
       { find: /^@\/lib\/(events|serials-store|demo-data|money-engine|db\/sales-storage-bridge|supabase-store|sync-queue)$/, replacement: STUBS },
-      { find: /^\.\/(invoices-cloud|partners-cloud|products-cloud)$/, replacement: STUBS },
+      { find: /^\.\/(invoices-cloud|partners-cloud|products-cloud|debts-cloud)$/, replacement: STUBS },
       { find: '@/hooks/use-network-status', replacement: STUBS },
       { find: '@/integrations/supabase/client', replacement: STUBS },
       { find: '@', replacement: path.join(ROOT, 'src') },
@@ -41,6 +41,9 @@ async function run() {
       subtotal: 100, discount: 0, total: 100, profit: 40, currency: 'USD', exchangeRate: 1, ...extra });
 
     await sale.processPosSaleAtomic('op-down-cash-0001', 'debt', bundle({ downPayment: 30, paymentMethod: 'cash', drawerShiftId: 'shift-1' }));
+    const debtRefresh = (globalThis as unknown as { __debtRefresh: string[] }).__debtRefresh;
+    ok('a posted credit sale invalidates the cached debt list before notifying the screen',
+      debtRefresh.join(',') === 'invalidate,DEBTS_UPDATED', debtRefresh.join(','));
     ok('credit sale + cash down payment: shift sent with the sale (one transaction)', last().fn === 'process_pos_sale_with_drawer_atomic' && last().args._shift_id === 'shift-1' && last().args._down_payment === 30);
     ok('credit sale + cash down payment: no client currency amount (server derives it at the invoice rate)', last().args._currency_amount === null);
     await sale.processPosSaleAtomic('op-down-digi-0001', 'debt', bundle({ downPayment: 30, paymentMethod: 'digital', drawerShiftId: 'shift-1' }));

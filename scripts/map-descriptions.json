@@ -276,7 +276,7 @@
   "src/lib/i18n.ts": "Translation system: languages, lazy loading, key types.",
   "src/lib/image-cache.ts": "Cache-first product image cache.",
   "src/lib/invoice-date-filters.ts": "Date-range helpers for the invoices list filters (device-local day only, like the reports).",
-  "src/lib/partner-statement.ts": "Partner statement for a period (partners report): profits/losses per invoice net share, expense share, capital and withdrawals, movements.",
+  "src/lib/partner-statement.ts": "Partner statement for a period (partners report): profits/losses per invoice net share, expense share, capital and withdrawals, movements. Movement detail retains each original dated ledger entry.",
   "src/lib/image-upload.ts": "Image compression (WebP/JPEG), upload and signed URLs for product images.",
   "src/lib/indexeddb-cache.ts": "IndexedDB layer: offline products and pending stock deductions.",
   "src/lib/invoice-canvas-generator.ts": "Offline canvas rendering of invoice and debt-statement images.",

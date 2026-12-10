@@ -7,7 +7,7 @@
 import { round8 } from './money-engine';
 import { isDateInRange, toLocalDateString } from './date-utils';
 
-export interface StatementProfitRow { id?: string; invoiceId?: string; amount: number; createdAt: string; isDebt?: boolean; superseded?: boolean; category?: string }
+export interface StatementProfitRow { id?: string; invoiceId?: string; amount: number; createdAt: string; isDebt?: boolean; superseded?: boolean; isReversal?: boolean; category?: string }
 export interface StatementExpenseRow { expenseId?: string; type?: string; amount: number; date?: string; createdAt?: string; notes?: string }
 export interface StatementCapitalRow { id?: string; amount: number; type: 'deposit' | 'withdrawal'; date: string; notes?: string; target?: string }
 export interface StatementWithdrawalRow { id?: string; amount: number; type: 'profit' | 'capital'; date: string; notes?: string }
@@ -19,7 +19,7 @@ export interface PartnerStatementInput {
   withdrawalHistory?: StatementWithdrawalRow[];
 }
 
-export type StatementMovementKind = 'profit' | 'loss' | 'expense' | 'capital_deposit' | 'balance_deposit' | 'capital_withdrawal' | 'profit_withdrawal';
+export type StatementMovementKind = 'profit' | 'loss' | 'refund_adjustment' | 'expense' | 'capital_deposit' | 'balance_deposit' | 'capital_withdrawal' | 'profit_withdrawal';
 
 export interface StatementMovement {
   kind: StatementMovementKind;
@@ -50,21 +50,22 @@ export function buildPartnerStatement(p: PartnerStatementInput, from: string, to
   const rows = (p.profitHistory || []).filter(r => !r.isDebt && !r.superseded && inRange(r.createdAt, from, to));
 
   // Net per invoice (rows without an invoice stand alone)
-  const byInvoice = new Map<string, { amount: number; at: string }>();
+  const byInvoice = new Map<string, number>();
+  const movements: StatementMovement[] = [];
   rows.forEach((r, i) => {
-    const key = r.invoiceId ? `inv:${r.invoiceId}` : `row:${r.id ?? i}`;
-    const cur = byInvoice.get(key);
-    const at = !cur || r.createdAt > cur.at ? r.createdAt : cur.at;
-    byInvoice.set(key, { amount: round8((cur?.amount || 0) + (Number(r.amount) || 0)), at });
+    const key = r.invoiceId ? `inv:${r.invoiceId}` : `row:${i}`;
+    const amount = round8(Number(r.amount) || 0);
+    byInvoice.set(key, round8((byInvoice.get(key) ?? 0) + amount));
+    if (amount !== 0) {
+      const kind = r.isReversal ? 'refund_adjustment' : amount > 0 ? 'profit' : 'loss';
+      movements.push({ kind, amount, at: r.createdAt, ref: r.invoiceId });
+    }
   });
 
   let profit = 0, loss = 0, profitInvoices = 0, lossInvoices = 0;
-  const movements: StatementMovement[] = [];
-  byInvoice.forEach((v, key) => {
-    if (v.amount > 0) { profit = round8(profit + v.amount); profitInvoices++; }
-    else if (v.amount < 0) { loss = round8(loss + v.amount); lossInvoices++; }
-    else return; // an invoice fully refunded inside the period nets to 0: nothing to show
-    movements.push({ kind: v.amount > 0 ? 'profit' : 'loss', amount: v.amount, at: v.at, ref: key.startsWith('inv:') ? key.slice(4) : undefined });
+  byInvoice.forEach(amount => {
+    if (amount > 0) { profit = round8(profit + amount); profitInvoices++; }
+    if (amount < 0) { loss = round8(loss + amount); lossInvoices++; }
   });
 
   let expenseShare = 0;

@@ -46,13 +46,18 @@ const s = buildPartnerStatement(live, '2026-12-09', '2026-12-10');
 ok('net share = total_profit_earned 12.5 (= the old period profit sum)', s.netProfit === 12.5);
 ok('profit = invoices with a positive net share: 5+5+0.5+0.5+3 = 14', s.profit === 14);
 ok('loss = invoice 00119 sold at a loss: −1.5', s.loss === -1.5 && s.lossInvoices === 1);
-ok('fully refunded invoices (00113, 00114, 00117) net to 0 and are not listed', !s.movements.some(m => ['20261209-00113', '20261209-00114', '20261209-00117'].includes(m.ref || '')));
+const reversed = s.movements.filter(m => m.ref === '20261209-00114');
+ok('a fully refunded invoice still has each dated movement even though its net is zero',
+  reversed.length === 2 && reversed[0].amount === -5 && reversed[1].amount === 5 && reversed[0].at !== reversed[1].at);
+const edited = s.movements.filter(m => m.ref === '20261209-00112');
+ok('partial refund preserves the sale +10 and the refund -5 at their own times',
+  edited.length === 2 && edited[0].amount === -5 && edited[1].amount === 10 && edited[0].at !== edited[1].at);
 ok('5 profit invoices', s.profitInvoices === 5);
 ok('capital deposit 100, capital withdrawal 50 (current capital 50)', s.capitalDeposits === 100 && s.capitalWithdrawals === 50);
 ok('profit withdrawal 3 only (the capital row of the withdrawal history is not counted twice)', s.profitWithdrawals === 3);
 ok('balance 9.5 = net 12.5 − expenses 0 − profit withdrawn 3', s.netProfit - s.expenseShare - s.profitWithdrawals === 9.5);
 ok('movements newest first', s.movements.every((m, i, a) => i === 0 || new Date(a[i - 1].at).getTime() >= new Date(m.at).getTime()));
-ok('a loss movement is negative', s.movements.find(m => m.kind === 'loss')?.amount === -1.5);
+ok('a loss movement is negative', s.movements.some(m => m.kind === 'loss' && m.amount === -3));
 
 // Day by day (local): 00111 + the 3 SAR withdrawal are on 12-09 23:05 / 23:59 local; the rest is on 12-10
 const d9 = buildPartnerStatement(live, '2026-12-09', '2026-12-09');
@@ -75,6 +80,14 @@ ok('pending and superseded rows are not counted', extra.netProfit === 1.23456789
 ok('expense share 0.1 + 0.2 = 0.3 exactly (8 decimals)', extra.expenseShare === 0.3);
 ok('a deposit to the balance is not capital', extra.balanceDeposits === 7 && extra.capitalDeposits === 0);
 ok('out-of-range rows are excluded', buildPartnerStatement(live, '2026-12-11', '2026-12-31').movements.length === 0);
+
+const datedRefund = buildPartnerStatement({ profitHistory: [
+  P('DATED', 10, '2026-12-09T17:00:00Z'),
+  { ...P('DATED', -5, '2026-12-10T17:00:00Z'), isReversal: true },
+] }, '2026-12-09', '2026-12-10');
+ok('a recorded refund adjustment has its own date and kind',
+  datedRefund.netProfit === 5 && datedRefund.movements[0].kind === 'refund_adjustment'
+  && datedRefund.movements[0].amount === -5 && datedRefund.movements[1].amount === 10);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

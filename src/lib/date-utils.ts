@@ -1,4 +1,6 @@
 // Utilities for consistent local date handling and range checks
+// D-57: "today" and the presets follow the corrected device time (deviceNow; no gap measured = the device clock).
+import { deviceNow } from './device-clock';
 
 /**
  * Convert a Date object or ISO string to a local `YYYY-MM-DD` string.
@@ -26,28 +28,28 @@ export function toLocalDateString(date: Date | string): string {
  * Calendar-based date helper methods preventing DST 86400000ms shifts.
  */
 export function getTodayLocal(): string {
-  return toLocalDateString(new Date());
+  return toLocalDateString(deviceNow());
 }
 
 export function getYesterdayLocal(): string {
-  const d = new Date();
+  const d = deviceNow();
   d.setDate(d.getDate() - 1);
   return toLocalDateString(d);
 }
 
 export function getDaysAgoLocal(days: number): string {
-  const d = new Date();
+  const d = deviceNow();
   d.setDate(d.getDate() - days);
   return toLocalDateString(d);
 }
 
 export function getMonthStartLocal(): string {
-  const now = new Date();
+  const now = deviceNow();
   return toLocalDateString(new Date(now.getFullYear(), now.getMonth(), 1));
 }
 
 export function getWeekStartLocal(): string {
-  const now = new Date();
+  const now = deviceNow();
   const day = now.getDay();
   const diff = now.getDate() - (day === 0 ? 6 : day - 1);
   return toLocalDateString(new Date(now.getFullYear(), now.getMonth(), diff));

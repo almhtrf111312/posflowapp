@@ -55,6 +55,7 @@ import { printHTML, getStoreSettings, getPrintSettings } from '@/lib/print-utils
 import { shareInvoice, InvoiceShareData } from '@/lib/native-share';
 import { playSaleComplete, playDebtRecorded } from '@/lib/sound-utils';
 import { useLanguage } from '@/hooks/language-context';
+import { deviceNowIso } from '@/lib/device-clock';
 
 interface Currency {
   code: string;
@@ -257,7 +258,7 @@ export function MaintenancePanel({
         drawerShiftId,
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
-      }, operationId, new Date().toISOString());
+      }, operationId, deviceNowIso()); // D-57: corrected device time
       addToQueueIfNotExists('maintenance_invoice', operation as unknown as Record<string, unknown>, operationId, 10);
       const invoice = { id: String(operation.bundle.invoiceNumber) };
       emitEvent(EVENTS.INVOICES_UPDATED, null);

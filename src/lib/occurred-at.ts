@@ -6,8 +6,9 @@
  */
 
 /** The time a queued operation was made (its queue time), as ISO; null when unknown (the server then uses now). */
-export function queuedOccurredAt(op?: { createdAt?: string | null; timestamp?: string | null } | null): string | null {
-  const raw = op?.createdAt || op?.timestamp;
+export function queuedOccurredAt(op?: { occurredAt?: string | null; createdAt?: string | null; timestamp?: string | null } | null): string | null {
+  // D-57: the corrected device time when the queue recorded it (older operations: their queue time)
+  const raw = op?.occurredAt || op?.createdAt || op?.timestamp;
   if (!raw) return null;
   const t = Date.parse(raw);
   return Number.isFinite(t) ? new Date(t).toISOString() : null;

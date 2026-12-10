@@ -6,6 +6,7 @@
  */
 
 import { addToQueue, OperationType } from '@/lib/sync-queue';
+import { deviceNowIso } from '@/lib/device-clock';
 import { findOrCreateCustomerCloud, linkInvoiceToCustomerCloud } from './customers-cloud';
 import { addGrossProfit } from '@/lib/profits-store';
 import { addGrossProfitCloud } from './profits-cloud';
@@ -131,7 +132,7 @@ export async function processDebtSaleWithOfflineSupport(
   existingOperationId?: string,
 ): Promise<DebtSaleResult> {
   // The sale time is the moment of the sale, not of its posting (kept with the bundle for offline replay)
-  if (!bundle.saleAt) bundle.saleAt = new Date().toISOString();
+  if (!bundle.saleAt) bundle.saleAt = deviceNowIso(); // D-57: corrected device time
   const localId = existingOperationId || (typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `debt_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`);

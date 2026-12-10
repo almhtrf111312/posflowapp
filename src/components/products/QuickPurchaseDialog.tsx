@@ -8,6 +8,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { useLanguage } from '@/hooks/language-context';
 import { minStockLevelValue, purchaseUnitCount } from '@/lib/product-units';
 import { toLocalDateString } from '@/lib/date-utils';
+import { deviceNow } from '@/lib/device-clock';
 import { editablePriceText } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 import { toast } from '@/lib/sonner-bridge';
@@ -333,7 +334,7 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
         bulkSalePrice: bulkSaleNumUSD,
         productId: selectedProduct?.id,
         // The device's own day (owner 2026-12-10); the server uses it when it is within a day of the operation time.
-        invoiceDate: toLocalDateString(new Date()),
+        invoiceDate: toLocalDateString(deviceNow()), // D-57: corrected device day
       }, 10);
       if (operation.status === 'failed') {
         toast.error(operation.error || (isEn ? 'Could not queue purchase for sync' : 'تعذر وضع الشراء في قائمة المزامنة'));

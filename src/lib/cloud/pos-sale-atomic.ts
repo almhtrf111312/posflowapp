@@ -12,6 +12,7 @@ import { isGuestDemoMode } from '@/lib/demo-data';
 
 import { round8 } from '@/lib/money-engine';
 import { markSaleAsSyncedInNativeSQLite } from '@/lib/db/sales-storage-bridge';
+import { deviceNowMs } from '@/lib/device-clock';
 
 
 
@@ -104,7 +105,7 @@ export interface AtomicSaleBundle {
  * Only a sale posted more than 2 minutes after it was made carries its time, so an online sale never depends on the
  * device clock. Both times come from the same device clock, so a wrong clock cannot shift a sale made on time.
  */
-export const saleAtForPosting = (saleAt: string | null | undefined, nowMs: number = Date.now()): string | null => {
+export const saleAtForPosting = (saleAt: string | null | undefined, nowMs: number = deviceNowMs()): string | null => {
   if (!saleAt) return null;
   const t = Date.parse(saleAt);
   if (!Number.isFinite(t)) return null;

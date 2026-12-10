@@ -6,8 +6,14 @@
  * What can go wrong is a clock set by hand. Each time the server issues the offline-work ticket it returns its own time;
  * the difference to the device clock is measured here (round-trip midpoint, 1-second resolution) and kept on the device.
  * A difference above 3 minutes shows a warning with the size of the gap, so the owner fixes the phone's time (automatic
- * date and time). The app does NOT silently shift the operation times: a stored offset goes stale the moment the clock is
- * corrected, and the server already refuses a time in the future (D-54) and dates an operation it cannot trust at posting.
+ * date and time).
+ *
+ * D-57 (owner 2026-12-10: «فعّل التصحيح التلقائي لوقت الجهاز»): above the same limit the app ALSO corrects the times it
+ * stamps on operations (sale time, queue time = the time stored on the cloud, quick purchase day, "today"): device time +
+ * the measured gap (`deviceNowMs`). Below the limit nothing is shifted. Guard against a stale gap: when, in the same app
+ * session, the device clock jumps by about the measured gap in its direction (the owner fixed the phone), the gap is no
+ * longer applied; the next server contact measures again. Known limit: a clock fixed while the app was closed AND offline
+ * keeps the old gap until the next server contact (the server still refuses future times, D-54).
  */
 
 const SKEW_KEY = 'posflow_clock_skew_v1';
@@ -20,6 +26,23 @@ export interface ClockSkew {
   skewMs: number;
   /** device time of the measurement */
   measuredAt: number;
+  /** device time minus the session's monotonic clock at the measurement (detects a clock changed later in the session) */
+  anchor?: number;
+  /** app session that measured it (the monotonic clock restarts with every session) */
+  session?: string;
+}
+
+/** One id per app session (page load). */
+const SESSION_ID = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+/** A gap larger than this is not a clock setting (bad reading): never applied. */
+const MAX_CORRECTION_MS = 400 * 24 * 60 * 60 * 1000;
+
+function monotonicNow(): number | null {
+  try {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Offset of the device clock against a server time read between `sentAtMs` and `receivedAtMs` (device clock). */
@@ -41,14 +64,50 @@ export function clockSkewMessage(skewMs: number, rtl: boolean): string {
   if (rtl) {
     const size = hours > 0 ? `${hours} ساعة${rest ? ` و${rest} دقيقة` : ''}` : `${minutes} دقيقة`;
     const dir = skewMs > 0 ? 'متأخرة' : 'متقدمة';
-    return `ساعة الجهاز ${dir} ${size} عن الوقت الصحيح. فعّل «التاريخ والوقت التلقائي» من إعدادات الهاتف حتى تُسجَّل العمليات بتاريخها الصحيح.`;
+    return `ساعة الجهاز ${dir} ${size} عن الوقت الصحيح. البرنامج يصحّح وقت العمليات تلقائياً، لكن فعّل «التاريخ والوقت التلقائي» من إعدادات الهاتف.`;
   }
   const size = hours > 0 ? `${hours} h${rest ? ` ${rest} min` : ''}` : `${minutes} min`;
-  return `The device clock is ${size} ${skewMs > 0 ? 'behind' : 'ahead of'} the correct time. Turn on automatic date and time in the phone settings so operations are dated correctly.`;
+  return `The device clock is ${size} ${skewMs > 0 ? 'behind' : 'ahead of'} the correct time. The app corrects operation times automatically; still, turn on automatic date and time in the phone settings.`;
 }
 
-export function saveClockSkew(skewMs: number, now: number = Date.now()): void {
-  try { localStorage.setItem(SKEW_KEY, JSON.stringify({ skewMs, measuredAt: now } satisfies ClockSkew)); } catch { /* ignore */ }
+export function saveClockSkew(skewMs: number, now: number = Date.now(), mono: number | null = monotonicNow()): void {
+  const v: ClockSkew = { skewMs, measuredAt: now };
+  if (mono != null && Number.isFinite(mono)) { v.anchor = now - mono; v.session = SESSION_ID; }
+  try { localStorage.setItem(SKEW_KEY, JSON.stringify(v)); } catch { /* ignore */ }
+}
+
+/**
+ * The correction applied to the device clock now, in ms (0 = none): the measured gap when it is above the limit, unless the
+ * clock was evidently fixed since (same session, the device clock jumped by 0.5x..1.5x the gap in its direction).
+ */
+export function activeClockOffset(
+  skew: ClockSkew | null = loadClockSkew(),
+  now: number = Date.now(),
+  mono: number | null = monotonicNow(),
+  session: string = SESSION_ID,
+): number {
+  if (!skew || !isClockSkewed(skew.skewMs) || Math.abs(skew.skewMs) > MAX_CORRECTION_MS) return 0;
+  if (skew.session === session && skew.anchor != null && Number.isFinite(skew.anchor) && mono != null && Number.isFinite(mono)) {
+    const jump = (now - mono) - skew.anchor; // how far the device clock moved against the monotonic clock since then
+    const gap = Math.abs(skew.skewMs);
+    if (Math.sign(jump) === Math.sign(skew.skewMs) && Math.abs(jump) >= gap / 2 && Math.abs(jump) <= gap * 1.5) return 0;
+  }
+  return skew.skewMs;
+}
+
+/** The corrected device time in ms (device clock + active correction). Use it for every time stamped on an operation. */
+export function deviceNowMs(now: number = Date.now()): number {
+  return now + activeClockOffset(loadClockSkew(), now);
+}
+
+/** The corrected device time as a Date (its local day/time follows the device time zone). */
+export function deviceNow(): Date {
+  return new Date(deviceNowMs());
+}
+
+/** The corrected device time as ISO. */
+export function deviceNowIso(): string {
+  return new Date(deviceNowMs()).toISOString();
 }
 
 export function loadClockSkew(): ClockSkew | null {

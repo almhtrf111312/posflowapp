@@ -85,6 +85,7 @@ import { discountTaxFactor, lineProfitAfterDiscount } from '@/lib/sale-discount'
 import { Calculator } from '@/components/ui/Calculator';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { MaintenancePanel } from '@/components/pos/MaintenancePanel';
+import { deviceNowIso } from '@/lib/device-clock';
 
 const isRepairStoreType = () => getCurrentStoreType() === 'repair';
 
@@ -979,7 +980,7 @@ export function CartPanel({
           customerName: customerNameSnapshot || 'عميل نقدي',
           paymentMethod: payMethod,
           drawerShiftId,
-          saleAt: new Date().toISOString(),
+          saleAt: deviceNowIso(), // D-57: corrected device time
           items: localItems.map(i => ({ ...i, profit: lineDiscountedProfit(i) })),
           subtotal,
           discount: effectiveDiscountAmount,

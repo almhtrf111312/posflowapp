@@ -6,6 +6,7 @@
  */
 
 import { secureSet, secureGet, secureRemove } from './secure-storage';
+import { deviceNowIso } from './device-clock';
 import { emitEvent, EVENTS } from './events';
 import { addToHistory, updateHistoryStatus } from './sync-history';
 import { isGuestDemoMode } from './demo-data';
@@ -93,6 +94,8 @@ export interface QueuedOperation {
   // drawer does not hold that much of the currency (D-44). Not retried; it waits for the owner's manual reconciliation.
   errorClass?: 'retryable' | 'terminal' | 'reconciliation';
   createdAt: string;
+  /** D-57: corrected device time the operation was made (sent as _occurred_at); createdAt keeps the raw clock for order. */
+  occurredAt?: string;
   lastAttempt?: string;
   dependsOn?: string;
   /** Store (owner id) that created the operation. Missing on operations queued by older versions. */
@@ -375,6 +378,7 @@ export const addToQueue = (
     maxRetries,
     status: 'pending',
     createdAt: new Date().toISOString(),
+    occurredAt: deviceNowIso(),
     dependsOn: (data?.dependsOn as string) || undefined,
     tenantId: getKnownTenantId() || undefined,
     createdByUserId: getCurrentUserId() || undefined,

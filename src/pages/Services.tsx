@@ -56,6 +56,7 @@ import { addSalesToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCur
 import { cashWithoutDrawerRefusal } from '@/lib/shift-adopt';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { loadCustomersCloud } from '@/lib/cloud/customers-cloud';
+import { deviceNowIso } from '@/lib/device-clock';
 
 interface RepairRequest {
   id: string;
@@ -566,7 +567,7 @@ export default function Services() {
         drawerShiftId,
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
-      }, new Date().toISOString(), () => crypto.randomUUID());
+      }, deviceNowIso(), () => crypto.randomUUID()); // D-57: corrected device time
       addToQueueIfNotExists('maintenance_invoice', operation as unknown as Record<string, unknown>, operation.operationId, 10);
       emitEvent(EVENTS.INVOICES_UPDATED, null);
       if (cash) {

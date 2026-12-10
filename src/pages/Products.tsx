@@ -1635,7 +1635,7 @@ export default function Products() {
                     onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
                   />
                 </div>
-                {!noInventory && !isRestaurant && (
+                {(!noInventory || isRestaurant) && (
                   <>
                     <div className="col-span-2">
                       <label className="text-sm font-medium mb-1.5 block">{t('products.barcode')} 1</label>

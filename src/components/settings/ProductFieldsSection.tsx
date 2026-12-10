@@ -11,6 +11,7 @@ import {
   loadProductFieldsConfig,
   syncProductFieldsFromCloud,
   getDefaultFieldsByStoreType,
+  isFieldAvailable,
   FIELD_LABELS,
   getLocalizedFieldLabel,
   getLocalizedFieldDescription,
@@ -77,7 +78,7 @@ export function ProductFieldsSection({ storeType, onConfigChange, pendingConfig 
   const recommendedFields = (Object.keys(FIELD_LABELS) as Array<keyof ProductFieldsConfig>)
     .filter(field => defaults[field]);
   const otherFields = (Object.keys(FIELD_LABELS) as Array<keyof ProductFieldsConfig>)
-    .filter(field => !defaults[field]);
+    .filter(field => !defaults[field] && isFieldAvailable(field, storeType));
 
   return (
     <div className="space-y-6">

@@ -86,6 +86,25 @@ export const getDefaultFieldsByStoreType = (storeType: StoreType): ProductFields
 
 const PRODUCT_FIELDS_STORAGE_KEY = 'posflow_product_fields_v1';
 
+// Fields that never apply to a store type, whatever a saved setting says (owner 2026-12-10: a restaurant that was a phone shop
+// before kept serial number / IMEI / warranty on its product form). Hidden in the form and in the settings list.
+const NEVER_BY_STORE_TYPE: Partial<Record<StoreType, (keyof ProductFieldsConfig)[]>> = {
+  restaurant: ['serialNumber', 'imei', 'warranty'],
+};
+
+/** Whether the store type can use the field at all. */
+export const isFieldAvailable = (field: keyof ProductFieldsConfig, storeType: StoreType | string): boolean =>
+  !(NEVER_BY_STORE_TYPE[storeType as StoreType] || []).includes(field);
+
+/** The config with the fields the store type never uses switched off. */
+export const applyStoreTypeLimits = (config: ProductFieldsConfig, storeType: StoreType | string): ProductFieldsConfig => {
+  const never = NEVER_BY_STORE_TYPE[storeType as StoreType];
+  if (!never) return config;
+  const out = { ...config };
+  for (const f of never) out[f] = false;
+  return out;
+};
+
 // Load user-defined field configuration from localStorage (for instant access)
 const currentStoreType = (): StoreType => {
   try {
@@ -101,7 +120,8 @@ export const loadProductFieldsConfig = (): ProductFieldsConfig | null => {
     if (stored) {
       // الحقول المضافة حديثاً (مثل IMEI) غير موجودة في الإعدادات المحفوظة سابقاً:
       // تأخذ القيمة الافتراضية لنوع المتجر بدل أن تبقى معطلة
-      return { ...getDefaultFieldsByStoreType(currentStoreType()), ...JSON.parse(stored) };
+      const type = currentStoreType();
+      return applyStoreTypeLimits({ ...getDefaultFieldsByStoreType(type), ...JSON.parse(stored) }, type);
     }
   } catch (error) {
     console.error('Failed to load product fields config:', error);

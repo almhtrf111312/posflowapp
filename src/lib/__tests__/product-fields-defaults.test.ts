@@ -1,4 +1,4 @@
-import { getDefaultFieldsByStoreType } from '../product-fields-config';
+import { applyStoreTypeLimits, getDefaultFieldsByStoreType, isFieldAvailable } from '../product-fields-config';
 
 function eq(actual: unknown, expected: unknown, message: string) {
   if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
@@ -32,3 +32,10 @@ eq(books.author && books.publisher && books.serialNumber, true, 'bookstore: auth
 eq(getDefaultFieldsByStoreType('restaurant').tableNumber, true, 'restaurant: table number on');
 const general = getDefaultFieldsByStoreType('general');
 eq(Object.values(general).some(Boolean), false, 'general: nothing special on');
+
+// Owner 2026-12-10: a restaurant that kept a phone shop's saved fields still showed serial number / IMEI / warranty.
+const leftFromPhones = applyStoreTypeLimits(getDefaultFieldsByStoreType('phones'), 'restaurant');
+eq(leftFromPhones.imei || leftFromPhones.serialNumber || leftFromPhones.warranty, false, 'restaurant: phone fields saved earlier stay hidden');
+eq(leftFromPhones.wholesalePrice && leftFromPhones.minStockLevel, true, 'restaurant: other saved fields are kept');
+eq(isFieldAvailable('imei', 'restaurant'), false, 'restaurant: IMEI not offered in settings');
+eq(applyStoreTypeLimits(getDefaultFieldsByStoreType('phones'), 'phones').imei, true, 'phones: IMEI untouched');

@@ -6,7 +6,7 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** 1.6 phase-1 closing (docs: law D-58 note, tracker; owner device test). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
+- **Step in progress:** phase 1 code done (1.6 docs done; owner device test pending). WAITING for the owner's phase-2 money decisions (questions in §3a). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **Applied live:** `20261210100000` (owner approved 2026-12-10; md5 before = W-19 repo, after = PGlite: sale `48eed2b0…`, full refund `6aee6845…`, partial `1b018974…`). Rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`.
 - **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
@@ -15,9 +15,8 @@
 - **Applied live:** `20261210110000` (owner approved 2026-12-10). Before: reset md5 `096eae99…`, no tables. After = PGlite: reset `8bf8e26c…`,
   guards tables `f3911545…` / orders `bdb57831…` / items `7be0a86f…`; 9 policies, RLS on, realtime 3, app has no DELETE, anon nothing.
   Rollback `supabase/live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql` (drops the tables WITH rows).
-- **Next action:** 1.6: add a short D-58 note in docs/FINANCE_LAW.md (orders move no money; payment = normal sale; order-time price),
-  update docs/ISSUES_TRACKER.md restaurant row, then phase 2 design (2.1 tips first): law decision text + migration → SHOW the SQL to
-  the owner before applying (money behaviour changes). Owner said (2026-12-10, twice): ship to main + APK + Telegram only after the LAST phase.
+- **Next action:** get the owner's answers to §3a, then 2.1 tips: law text (D-59) + migration (SHOW SQL, apply only with approval).
+  Owner (2026-12-10, twice): ship to main + APK + Telegram only after the LAST phase.
 
 ## 1. Owner decisions (2026-12-10, binding)
 | # | Decision |
@@ -57,6 +56,16 @@
 - **LAN without internet (R-12):** phase 3. Main device runs a local hub (Electron: Node server; Android: native plugin + foreground service);
   waiters discover it (mDNS/NSD) and pair once by QR (signed messages). Only orders travel on the LAN; money stays on the main device.
   Needs a staff Wi-Fi without client isolation.
+
+## 3a. Open questions for the owner (phase 2 is money: no guessing)
+1. Tip (R-10): entered at checkout on the main device as an amount on top of the bill? Cash into the drawer? One waiter per tip (the
+   order's waiter) or chosen? Profit in reports = yes (owner). Paid out to the waiter later = an expense/withdrawal?
+2. Service charge: percentage or fixed? On every table order or optional? Store revenue (profit) or for staff?
+3. Delivery fee: per order amount typed by the cashier? Free = 0. Driver pay «paid now» = drawer cash-out expense at return;
+   «weekly» = a balance owed to the driver until paid; «store keeps it» = fee stays store revenue. Confirm.
+4. Ingredient purchase = expense (R-3): every purchase invoice of an ingredient posts an expense of its cost AND adds stock that is
+   never sold — confirm the stock is for counting only (its cost never enters a sale's cost).
+5. Phase 3 (LAN without internet) needs native work (Electron + Android plugin) and a real-device test by the owner.
 
 ## 4. Plan and progress
 ### Phase 1 — foundations (no new money rule)
@@ -98,7 +107,7 @@
       (same item picker); delivery «خرج مع السائق» (driver name) = op `order_send` (only an open delivery; server sets sent_at); after
       it leaves nothing is added (picker hidden; server guard), items can still be cancelled; pay on return = the same POS hand-off
       (order_pay accepts open or sent); cancel while open or sent. Tests: restaurant-orders 49/49 (+8), red proof done.
-- [ ] 1.6 Gates, docs (law D-58.., tracker, maps), owner test on real devices.
+- [~] 1.6 Gates, docs (law D-58.., tracker, maps), owner test on real devices. Docs done (D-58a, tracker row); owner device test pending.
 ### Phase 2 — money rules (each needs a law decision + SQL approval)
 - [ ] 2.1 Tips with waiter (R-10), per-waiter tip report.
 - [ ] 2.2 Service charge.
@@ -108,6 +117,7 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — 1.6 docs: FINANCE_LAW D-58a (orders are not money; payment = normal sale; order-time price; uncovered items warned), tracker row. finance:check GREEN. Phase 2 blocked on owner answers (§3a).
 - 2026-12-10 — 1.5 done on the side branch. Gates: tsc 0, lint clean, finance:check GREEN (restaurant-orders 49), build 0, maps ok. Red proof: send allowed for any open order → 2 FAIL. Owner repeated: main/APK only after the last phase.
 - 2026-12-10 — 1.4 done on the side branch (see §4). Gates: tsc 0, lint clean, finance:check GREEN (restaurant-orders 41), build 0, maps ok. Red proof: orders-paid-by-cart emptied → FAIL; uncovered check disabled → 2 FAIL.
 - 2026-12-10 — 1.3 done on the side branch (see §4). Gates: tsc 0, lint clean on changed files, finance:check GREEN (restaurant-orders 32, offline-adds 34), build 0, maps ok. Red proof: cancelled lines counted → 2 FAIL; busy-table archive allowed → FAIL; network failure not queued → exit 1; queue marker removed → FAIL.

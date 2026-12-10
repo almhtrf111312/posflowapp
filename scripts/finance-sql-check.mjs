@@ -13,6 +13,7 @@ import { runScenarios, runExpenseShares, runPartnerCurrency, runLawFixes, runQaF
 import { runEngineXcheck } from '../supabase/tests/golden/engine-xcheck.mjs';
 import { runOccurredTime } from '../supabase/tests/golden/occurred-time.mjs';
 import { runDeviceDate } from '../supabase/tests/golden/device-date.mjs';
+import { runRestaurantKinds } from '../supabase/tests/golden/restaurant-kinds.mjs';
 
 const t0 = Date.now();
 const w = await newWorld();
@@ -27,6 +28,8 @@ try {
   await runOccurredTime(k, () => newWorld());
   // D-55: a quick purchase takes the device's day (owner 2026-12-10)
   await runDeviceDate(k, () => newWorld());
+  // R-2: restaurant item kinds - product counted, dish not, ingredient never sold (owner 2026-12-10)
+  await runRestaurantKinds(k, () => newWorld());
   // the client profit engine replays the server's accounting events (review of 1.5.305: durable engine <-> server cross-check)
   await runEngineXcheck(k, () => newWorld());
 } catch (e) {

@@ -85,6 +85,7 @@ import { discountTaxFactor, lineProfitAfterDiscount } from '@/lib/sale-discount'
 import { Calculator } from '@/components/ui/Calculator';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted } from '@/lib/restaurant-items';
+import { markRestaurantOrdersPaid } from '@/lib/cloud/restaurant-cloud';
 import { MaintenancePanel } from '@/components/pos/MaintenancePanel';
 import { deviceNowIso } from '@/lib/device-clock';
 
@@ -140,6 +141,8 @@ interface CartItem {
   priceEntryRateSnapshot?: number;
   /** Restaurant item kind (R-2): decides whether this line's stock is counted */
   itemKind?: string;
+  /** Restaurant (phase 1.4): the table/external order this line came from; the checkout marks that order paid. */
+  restaurantOrderId?: string;
 }
 
 interface Currency {
@@ -1014,6 +1017,8 @@ export function CartPanel({
           taxMode: (taxMode === 'gross' ? 'inclusive' : 'exclusive') as 'inclusive' | 'exclusive',
         },
       }, operationId);
+      // Restaurant 1.4: orders loaded into this cart are marked paid by this sale (queued behind it; no money of its own).
+      markRestaurantOrdersPaid(cartSnapshot, operationId);
 
       // 🎫 احتساب الفاتورة ضمن حصة الأوفلاين (لا تُصفَّر إلا بمزامنة ناجحة)
       if (isAppOffline()) incrementOfflineInvoiceCounter();
@@ -1509,6 +1514,8 @@ export function CartPanel({
 
       // 2. ✅ إضافة حزمة البيع الآجل لطابور المزامنة sync-queue
       addUniqueOperation('debt_sale_bundle', { localId: operationId, bundle }, operationId);
+      // Restaurant 1.4: orders loaded into this cart are marked paid by this sale (queued behind it; no money of its own).
+      markRestaurantOrdersPaid(cartSnapshot, operationId);
 
       // 🎫 احتساب الفاتورة ضمن حصة الأوفلاين (لا تُصفَّر إلا بمزامنة ناجحة)
       if (isAppOffline()) incrementOfflineInvoiceCounter();

@@ -3,7 +3,8 @@
 // order. The owner adds, renames and removes tables. No money here: paying a table is the POS checkout (phase 1.4).
 // Works offline: every action is queued and shown at once (restaurant-cloud).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Armchair, ArrowLeftRight, Ban, Loader2, Minus, MoreVertical, Pencil, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
+import { Armchair, ArrowLeftRight, Ban, CreditCard, Loader2, Minus, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,10 +20,13 @@ import { EVENTS, subscribeToEvent } from '@/lib/events';
 import { deviceNowMs } from '@/lib/device-clock';
 import { isItemSellable } from '@/lib/restaurant-items';
 import { loadProductsCloud, type Product } from '@/lib/cloud/products-cloud';
-import { loadRestaurantState, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
-import { externalOrders, orderTotal, tableBoard, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
+import { loadRestaurantState, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
+import { externalOrders, orderCartLines, orderTotal, tableBoard, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
 
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
+// R-5: only the main device takes the money. Set once on that device by the owner (this device only; never synced).
+const MAIN_DEVICE_KEY = 'posflow_restaurant_main_device';
+const readMainDevice = () => { try { return localStorage.getItem(MAIN_DEVICE_KEY) === '1'; } catch { return false; } };
 
 function minutesSince(iso: string | null | undefined): number | null {
   const t = iso ? Date.parse(iso) : NaN;
@@ -37,6 +41,13 @@ export default function RestaurantTables() {
   const { profile } = useAuth();
   const myName = (profile as { full_name?: string | null } | null)?.full_name || null;
   const canManageTables = !isCashier; // server: only the owner adds/renames/removes tables (RLS)
+  const navigate = useNavigate();
+  const [isMainDevice, setIsMainDevice] = useState(readMainDevice);
+  const toggleMainDevice = () => {
+    const next = !isMainDevice;
+    try { if (next) localStorage.setItem(MAIN_DEVICE_KEY, '1'); else localStorage.removeItem(MAIN_DEVICE_KEY); } catch { /* not saved */ }
+    setIsMainDevice(next);
+  };
 
   const [base, setBase] = useState<RestaurantState>(EMPTY);
   const [fromServer, setFromServer] = useState(true);
@@ -150,9 +161,15 @@ export default function RestaurantTables() {
         subtitle={fromServer ? tx('مشغولة ومتاحة، تتحدث من كل الأجهزة', 'Busy and free, updated from every device') : tx('بدون اتصال: آخر نسخة على الجهاز', 'Offline: last copy on this device')}
         icon={<Armchair className="w-6 h-6" />}
         actions={canManageTables ? (
-          <Button onClick={() => setTableDialog({ mode: 'add', name: '' })} disabled={busy}>
-            <Plus className="w-4 h-4 me-1" />{tx('إضافة طاولة', 'Add table')}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant={isMainDevice ? 'default' : 'outline'} onClick={toggleMainDevice}
+              title={tx('الجهاز الرئيسي فقط يقبض ثمن الطاولات', 'Only the main device takes payment for tables')}>
+              <MonitorSmartphone className="w-4 h-4 me-1" />{isMainDevice ? tx('هذا الجهاز رئيسي', 'Main device') : tx('اجعل هذا الجهاز رئيسياً', 'Make this the main device')}
+            </Button>
+            <Button onClick={() => setTableDialog({ mode: 'add', name: '' })} disabled={busy}>
+              <Plus className="w-4 h-4 me-1" />{tx('إضافة طاولة', 'Add table')}
+            </Button>
+          </div>
         ) : undefined}
       />
 
@@ -280,7 +297,7 @@ export default function RestaurantTables() {
                   <span>{tx('المجموع', 'Total')}</span>
                   <span>{money(activeOrder ? orderTotal(view, activeOrder.id) : 0)}</span>
                 </div>
-                <div className="text-xs text-muted-foreground">{tx('الدفع من نقطة البيع على الجهاز الرئيسي (المرحلة التالية).', 'Payment is taken at the POS on the main device (next phase).')}</div>
+                {!isMainDevice && <div className="text-xs text-muted-foreground">{tx('الدفع على الجهاز الرئيسي فقط.', 'Payment is taken on the main device only.')}</div>}
               </div>
 
               <div className="space-y-2">
@@ -312,6 +329,18 @@ export default function RestaurantTables() {
           <DialogFooter className="flex-wrap gap-2">
             {activeOrder && (
               <>
+                {isMainDevice && (
+                  <Button disabled={busy || orderTotal(view, activeOrder.id) <= 0} onClick={() => {
+                    const out = orderCartLines(view, activeOrder.id, new Set(products.map(p => p.id)));
+                    const idx = tableOrders.findIndex(o => o.id === activeOrder.id);
+                    const label = `${openCard?.table.name ?? ''}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
+                    requestRestaurantPay({ orderId: activeOrder.id, label, lines: out.lines, missing: out.missing });
+                    setOpenTableId(null); setActiveOrderId(null);
+                    navigate('/');
+                  }}>
+                    <CreditCard className="w-4 h-4 me-1" />{tx('دفع على نقطة البيع', 'Pay at the POS')}
+                  </Button>
+                )}
                 <Button variant="outline" disabled={busy || board.length < 2} onClick={() => setMoveOrderId(activeOrder.id)}>
                   <ArrowLeftRight className="w-4 h-4 me-1" />{tx('نقل لطاولة أخرى', 'Move to another table')}
                 </Button>

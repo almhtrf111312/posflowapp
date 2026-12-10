@@ -44,6 +44,7 @@ import { usePOSShortcuts } from '@/hooks/use-keyboard-shortcuts';
 
 import { getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
+import { takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
 
 import { playAddToCart } from '@/lib/sound-utils';
 
@@ -269,6 +270,9 @@ interface CartItem {
   /** Restaurant item kind (R-2): decides whether this line's stock is counted */
 
   itemKind?: ItemKind;
+
+  /** Restaurant (phase 1.4): the order this line came from; the checkout marks that order paid */
+  restaurantOrderId?: string;
 
 }
 
@@ -2141,6 +2145,64 @@ export default function POS() {
     setActiveCartId(newId);
 
   }, [activeCartId, cart, customerName, discount, heldCarts.length, currencies, cartCurrency, t]);
+
+  // Restaurant 1.4: a table order sent from the tables screen opens in a cart named after the table. Every line carries the
+  // order id, so the checkout marks that order paid (CartPanel → markRestaurantOrdersPaid). Price = what the order showed.
+  const consumeRestaurantPay = useCallback(() => {
+    if (products.length === 0) return;
+    const req = takeRestaurantPayRequest();
+    if (!req) return;
+    // Never the same order in two carts (it would be charged twice): point to the cart that already holds it.
+    const holder = cart.some(l => l.restaurantOrderId === req.orderId)
+      ? heldCarts.find(c => c.id === activeCartId)
+      : heldCarts.find(c => c.id !== activeCartId && c.cart.some(l => l.restaurantOrderId === req.orderId));
+    if (holder || cart.some(l => l.restaurantOrderId === req.orderId)) {
+      showToast.warning(`${t('pos.restaurantOrderAlreadyInCart')}: ${holder?.name || req.label}`);
+      return;
+    }
+    const byId = new Map(products.map(p => [p.id, p]));
+    const missing = [...req.missing];
+    const lines: CartItem[] = [];
+    for (const l of req.lines) {
+      const p = byId.get(l.productId);
+      if (!p) { missing.push(l.productName); continue; }
+      lines.push({
+        id: p.id, name: p.name, price: l.unitPrice, manualPrice: l.unitPrice, quantity: l.quantity, category: p.category, unit: 'piece',
+        bulkUnit: p.bulkUnit, smallUnit: p.smallUnit, conversionFactor: p.conversionFactor, bulkSalePrice: p.bulkSalePrice,
+        costPrice: p.costPrice, bulkCostPrice: p.bulkCostPrice, laborCost: p.laborCost,
+        expiryDate: p.expiryDate, batchNumber: p.batchNumber, itemKind: p.itemKind, restaurantOrderId: req.orderId,
+      });
+    }
+    if (missing.length > 0) {
+      showToast.warning(`${t('pos.restaurantMissingItems')}: ${missing.join('، ')}`);
+    }
+    if (lines.length === 0) return;
+    if (cart.length > 0) {
+      // The cart in use is kept as it is; the order opens in a new cart.
+      const defaultCode = loadDefaultCurrencyCode();
+      const defaultCurr = currencies.find(c => c.code === defaultCode) || currencies[0];
+      const newId = `cart_${Date.now()}`;
+      setHeldCarts(prev => [
+        ...prev.map(c => c.id === activeCartId ? { ...c, cart, customerName, discount, invoiceCurrencyCode: cartCurrency.code, invoiceExchangeRateSnapshot: cartCurrency.rate } : c),
+        { id: newId, name: req.label, cart: [], customerName: '', discount: 0, createdAt: Date.now(), invoiceCurrencyCode: defaultCurr.code, invoiceExchangeRateSnapshot: defaultCurr.rate },
+      ]);
+      setCustomerName('');
+      setDiscount(0);
+      setCartCurrency(defaultCurr);
+      setActiveCartId(newId);
+    } else {
+      setHeldCarts(prev => prev.map(c => c.id === activeCartId ? { ...c, name: req.label } : c));
+    }
+    setCart(lines);
+    showToast.success(`${t('pos.restaurantOrderLoaded')}: ${req.label}`);
+  }, [products, cart, heldCarts, activeCartId, customerName, discount, cartCurrency, currencies, t]);
+
+  useEffect(() => {
+    consumeRestaurantPay();
+    const onPay = () => consumeRestaurantPay();
+    window.addEventListener(RESTAURANT_PAY_EVENT, onPay);
+    return () => window.removeEventListener(RESTAURANT_PAY_EVENT, onPay);
+  }, [consumeRestaurantPay]);
 
 
 

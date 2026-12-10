@@ -9,8 +9,8 @@ import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isNetworkFailure } from '@/lib/store-credit-op';
 import { deviceNowMs } from '@/lib/device-clock';
 import {
-  RESTAURANT_QUEUE_TYPE, fromServerRows, isRestaurantRefusal, restaurantOpRequest, submitRestaurantOp, withPendingOps,
-  type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
+  RESTAURANT_QUEUE_TYPE, fromServerRows, isRestaurantRefusal, ordersPaidByCart, restaurantOpRequest, submitRestaurantOp, uncoveredOrderItems, withPendingOps,
+  type OrderCartLine, type PayCartLine, type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
 } from '@/lib/restaurant-orders';
 
 export const RESTAURANT_UPDATED = EVENTS.RESTAURANT_UPDATED;
@@ -134,4 +134,56 @@ export async function replayRestaurantOp(data: Record<string, unknown>): Promise
   }
   const e = error as { message?: string; code?: string };
   throw new Error(`${e.code ? `[${e.code}] ` : ''}${e.message || 'فشل حفظ طلب المطعم'}`);
+}
+
+/**
+ * Phase 1.4: called by the POS checkout right AFTER it queued the sale. Every restaurant order with a line in the cart gets
+ * an 'order_pay' op with the sale's operation id. The sale is in the queue, so this op is queued behind it (oldest first):
+ * the server marks the order paid only once the invoice exists; if the sale is refused for good, the order stays open.
+ * Never throws (the sale is already done); failures are logged.
+ */
+export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: string): void {
+  const ids = ordersPaidByCart(cart);
+  if (ids.length === 0) return;
+  void (async () => {
+    // What this device knows of the orders now (another device may have added items after the order was sent to the POS).
+    const ownerId = await getOwnerIdForInsert().catch(() => null);
+    const view = ownerId ? restaurantView(readCache(ownerId)) : null;
+    for (const id of ids) {
+      const missed = view ? uncoveredOrderItems(view, id, cart) : [];
+      if (missed.length > 0) {
+        const list = missed.map(m => `${m.productName} × ${m.quantity}`).join('، ');
+        console.warn('[Restaurant] order paid without these items:', id, list);
+        import('@/hooks/use-smart-toast').then(({ showSmartToast }) => showSmartToast({
+          type: 'warning', title: 'أصناف من الطلب لم تُحسب في هذه الفاتورة',
+          description: `${list}. أضفها في بيع جديد إن قُدّمت للزبون.`,
+        } as never)).catch(() => {});
+      }
+      await runRestaurantOp({ kind: 'order_pay', id, saleOperationId })
+        .catch((e) => console.error('[Restaurant] could not record the order as paid:', id, e));
+    }
+  })();
+}
+
+// Phase 1.4 hand-off from the tables screen to the POS on the same device (session only; never stored for good).
+const PAY_KEY = 'posflow_restaurant_pay_v1';
+export const RESTAURANT_PAY_EVENT = 'posflow:restaurant-pay';
+export interface RestaurantPayRequest { orderId: string; label: string; lines: OrderCartLine[]; missing: string[]; at: number }
+
+/** The tables screen asks the POS to open this order in a cart. */
+export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>): void {
+  try { sessionStorage.setItem(PAY_KEY, JSON.stringify({ ...req, at: Date.now() })); } catch { /* the POS then shows nothing */ }
+  emitEvent(RESTAURANT_PAY_EVENT);
+}
+
+/** The POS takes the request once (removed when read); a request older than 10 minutes is ignored. */
+export function takeRestaurantPayRequest(): RestaurantPayRequest | null {
+  try {
+    const raw = sessionStorage.getItem(PAY_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(PAY_KEY);
+    const r = JSON.parse(raw) as RestaurantPayRequest;
+    if (!r || !r.orderId || !Array.isArray(r.lines) || !(Date.now() - Number(r.at) < 10 * 60 * 1000)) return null;
+    return r;
+  } catch { return null; }
 }

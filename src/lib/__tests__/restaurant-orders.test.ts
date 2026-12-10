@@ -1,7 +1,7 @@
 // Restaurant tables and orders (owner 2026-12-10, docs/HANDOFF.md R-4..R-9). Runs the REAL module src/lib/restaurant-orders.ts
 // that the tables screen, the cloud layer and the queue replay use; the server rules are golden RO (migration 20261210110000).
 import {
-  applyRestaurantOp, externalOrders, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
+  applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
   withPendingOps, fromServerRows, type RestaurantOp, type RestaurantState, type RestaurantRequest,
 } from '../restaurant-orders';
 
@@ -111,6 +111,43 @@ const run = async () => {
     orders: [{ id: O1, order_type: 'table', table_id: T1, status: 'open', created_at: '2026-12-10T10:00:00Z' }],
     items: [{ id: I1, order_id: O1, product_name: 'x', unit_price: '1.5', quantity: '2', status: 'active' }] });
   ok('server rows map to the screen (numbers from numeric text)', st.tables[0].sortOrder === 2 && orderTotal(st, O1) === 3 && tableBoard(st)[0].busy);
+
+  // --- 1.4: pay a table through the POS checkout ---
+  const P1 = u(31), P2 = u(32);
+  let pay = withPendingOps(empty, [
+    op({ kind: 'table_add', id: T1, name: 'T1', sortOrder: 1 }),
+    op({ kind: 'order_open', id: O1, orderType: 'table', tableId: T1 }),
+    op({ kind: 'item_add', id: u(41), orderId: O1, productId: P1, productName: 'شاورما', unitPrice: 2.5, quantity: 1 }),
+    op({ kind: 'item_add', id: u(42), orderId: O1, productId: P1, productName: 'شاورما', unitPrice: 3, quantity: 2 }),
+    op({ kind: 'item_add', id: u(43), orderId: O1, productId: P2, productName: 'بيبسي', unitPrice: 0.1, quantity: 3 }),
+    op({ kind: 'item_add', id: u(44), orderId: O1, productId: P2, productName: 'بيبسي', unitPrice: 1, quantity: 1 }),
+    op({ kind: 'item_add', id: u(45), orderId: O1, productId: u(99), productName: 'صنف محذوف', unitPrice: 4, quantity: 1 }),
+    op({ kind: 'item_add', id: u(46), orderId: O1, productId: null, productName: 'بلا منتج', unitPrice: 4, quantity: 1 }),
+  ]);
+  pay = applyRestaurantOp(pay, op({ kind: 'item_cancel', id: u(44), orderId: O1 }));
+  const cartOut = orderCartLines(pay, O1, new Set([P1, P2]));
+  const l1 = cartOut.lines.find(l => l.productId === P1), l2 = cartOut.lines.find(l => l.productId === P2);
+  ok('cart lines: one line per product, quantities summed, cancelled items left out', cartOut.lines.length === 2 && l1?.quantity === 3 && l2?.quantity === 3);
+  ok('cart lines charge exactly what the order showed (2.5 + 6 = 8.5 for 3 → 8.5 total; 0.3 for 3)',
+    Math.abs(l1!.unitPrice * l1!.quantity - 8.5) < 1e-7 && Math.abs(l2!.unitPrice * l2!.quantity - 0.3) < 1e-7);
+  ok('items whose product is unknown are reported, never charged silently', cartOut.missing.join('|') === 'صنف محذوف|بلا منتج');
+  ok('a checkout pays every order that has a line in the cart (once each), other lines ignored',
+    ordersPaidByCart([{ id: P1, restaurantOrderId: O1 }, { id: P2, restaurantOrderId: O1 }, { id: 'x' }, { id: P2, restaurantOrderId: O2 }, { id: 'y', restaurantOrderId: 'bad' }]).join() === `${O1},${O2}`);
+  const payReq = restaurantOpRequest(op({ kind: 'order_pay', id: O1, saleOperationId: ' sale-op-123456 ' }), OWNER) as Extract<RestaurantRequest, { mode: 'update' }>;
+  ok('order_pay → paid with the sale operation id, only for an open or sent order (server checks the invoice exists)',
+    payReq.table === 'restaurant_orders' && payReq.patch.status === 'paid' && payReq.patch.sale_operation_id === 'sale-op-123456' && payReq.statusIn?.join() === 'open,sent');
+  ok('order_pay without a real sale operation id is refused', throws(() => restaurantOpRequest(op({ kind: 'order_pay', id: O1, saleOperationId: 'x' }), OWNER)));
+  const cartFull = cartOut.lines.map(l => ({ id: l.productId, quantity: l.quantity, restaurantOrderId: O1 }));
+  ok('a cart holding the whole order leaves nothing uncovered (except items with no known product)',
+    uncoveredOrderItems(pay, O1, cartFull).map(m => m.productName).join('|') === 'صنف محذوف|بلا منتج');
+  const late = applyRestaurantOp(pay, op({ kind: 'item_add', id: u(48), orderId: O1, productId: P1, productName: 'شاورما', unitPrice: 3, quantity: 2 }));
+  const lateMiss = uncoveredOrderItems(late, O1, [...cartFull, { id: P2, quantity: 5, restaurantOrderId: O2 }]);
+  ok('an item added after the order went to the POS is reported as not charged (2 شاورما); lines of another order do not cover it',
+    lateMiss.some(m => m.productName === 'شاورما' && m.quantity === 2) && !lateMiss.some(m => m.productName === 'بيبسي'));
+  const paid = applyRestaurantOp(pay, op({ kind: 'order_pay', id: O1, saleOperationId: 'sale-op-123456' }));
+  ok('a paid order frees its table at once and is final (no item, no cancel)', !tableBoard(paid)[0].busy
+    && applyRestaurantOp(paid, op({ kind: 'order_cancel', id: O1 })).orders[0].status === 'paid'
+    && applyRestaurantOp(paid, op({ kind: 'item_add', id: u(47), orderId: O1, productId: P1, productName: 'x', unitPrice: 1, quantity: 1 })).items.length === paid.items.length);
 
   console.log(`\nPassed Cases: ${passed}`);
   console.log(`Failed Cases: ${failed}`);

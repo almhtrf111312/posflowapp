@@ -33,6 +33,8 @@ export type RestaurantOp = { opId: string; at: string; ownerId?: string } & (
       customerPhone?: string | null; deliveryAddress?: string | null; notes?: string | null; openedByName?: string | null }
   | { kind: 'order_move'; id: string; tableId: string }
   | { kind: 'order_cancel'; id: string; reason?: string | null }
+  /** Phase 1.4: paid by the POS sale with this operation id (= invoices.operation_id). Queued AFTER that sale. */
+  | { kind: 'order_pay'; id: string; saleOperationId: string }
   | { kind: 'item_add'; id: string; orderId: string; productId: string | null; productName: string; unitPrice: number;
       quantity: number; notes?: string | null; addedByName?: string | null }
   | { kind: 'item_cancel'; id: string; orderId: string; reason?: string | null }
@@ -84,6 +86,12 @@ export function restaurantOpRequest(op: RestaurantOp, ownerId: string): Restaura
     case 'order_cancel':
       return { table: 'restaurant_orders', mode: 'update', patch: { status: 'cancelled', cancel_reason: clean(op.reason) },
         match: { id: op.id }, statusIn: LIVE };
+    case 'order_pay': {
+      const sale = typeof op.saleOperationId === 'string' ? op.saleOperationId.trim() : '';
+      if (sale.length < 8) throw new Error('معرّف عملية البيع غير صالح');
+      // The server guard accepts 'paid' only when the store has an invoice with this operation id (the sale reached it first).
+      return { table: 'restaurant_orders', mode: 'update', patch: { status: 'paid', sale_operation_id: sale }, match: { id: op.id }, statusIn: LIVE };
+    }
     case 'item_add': {
       if (!isUuid(op.orderId)) throw new Error('الطلب غير صالح');
       const name = clean(op.productName);
@@ -137,6 +145,8 @@ export function applyRestaurantOp(s: RestaurantState, op: RestaurantOp): Restaur
       return { ...s, orders: s.orders.map(o => o.id === op.id && o.status === 'open' && o.orderType === 'table' ? { ...o, tableId: op.tableId } : o) };
     case 'order_cancel':
       return { ...s, orders: s.orders.map(o => o.id === op.id && LIVE.includes(o.status) ? { ...o, status: 'cancelled' } : o) };
+    case 'order_pay':
+      return { ...s, orders: s.orders.map(o => o.id === op.id && LIVE.includes(o.status) ? { ...o, status: 'paid', saleOperationId: op.saleOperationId } : o) };
     case 'item_add': {
       if (s.items.some(i => i.id === op.id)) return s;
       const order = s.orders.find(o => o.id === op.orderId);
@@ -209,6 +219,59 @@ export function fromServerRows(rows: { tables?: unknown[]; orders?: unknown[]; i
       unitPrice: Number(i.unit_price) || 0, quantity: Number(i.quantity) || 0, notes: (i.notes as string) ?? null,
       status: i.status as ItemStatus, addedByName: (i.added_by_name as string) ?? null, createdAt: String(i.created_at ?? '') })),
   };
+}
+
+/** A POS cart line as far as paying an order is concerned (src/pages/POS.tsx CartItem). */
+export interface PayCartLine { id: string; quantity?: number; restaurantOrderId?: string | null }
+
+/** The restaurant orders a checkout pays: every order that has at least one line in the cart (phase 1.4). */
+export function ordersPaidByCart(cart: PayCartLine[]): string[] {
+  return [...new Set(cart.map(l => l.restaurantOrderId).filter((v): v is string => isUuid(v)))];
+}
+
+/**
+ * Items of the order that the cart does not cover (added after the order was sent to the POS, or a quantity lowered in the
+ * cart): product name + quantity not charged. The checkout warns with this list; it never charges by itself.
+ */
+export function uncoveredOrderItems(s: RestaurantState, orderId: string, cart: PayCartLine[]): { productName: string; quantity: number }[] {
+  const inCart = new Map<string, number>();
+  for (const l of cart) if (l.restaurantOrderId === orderId) inCart.set(l.id, round8((inCart.get(l.id) || 0) + (Number(l.quantity) || 0)));
+  const ordered = new Map<string, { qty: number; name: string }>();
+  for (const i of s.items) {
+    if (i.orderId !== orderId || i.status !== 'active') continue;
+    const key = i.productId || `name:${i.productName}`;
+    const g = ordered.get(key) || { qty: 0, name: i.productName };
+    g.qty = round8(g.qty + i.quantity);
+    ordered.set(key, g);
+  }
+  const out: { productName: string; quantity: number }[] = [];
+  for (const [key, g] of ordered) {
+    const short = round8(g.qty - (inCart.get(key) || 0));
+    if (short > 0) out.push({ productName: g.name, quantity: short });
+  }
+  return out;
+}
+
+export interface OrderCartLine { productId: string; quantity: number; unitPrice: number; productName: string }
+
+/**
+ * The order's active items as POS cart lines: one line per product (the POS cart keeps one line per product), quantity summed,
+ * price = what the order showed (total of the product's lines / quantity, 8 decimals). Items without a product, or whose product
+ * the POS does not know any more, are returned in `missing` and are NOT charged silently: the caller tells the cashier.
+ */
+export function orderCartLines(s: RestaurantState, orderId: string, knownProductIds: Set<string>): { lines: OrderCartLine[]; missing: string[] } {
+  const groups = new Map<string, { qty: number; amount: number; name: string }>();
+  const missing: string[] = [];
+  for (const i of s.items) {
+    if (i.orderId !== orderId || i.status !== 'active') continue;
+    if (!i.productId || !knownProductIds.has(i.productId)) { missing.push(i.productName); continue; }
+    const g = groups.get(i.productId) || { qty: 0, amount: 0, name: i.productName };
+    g.qty = round8(g.qty + i.quantity);
+    g.amount = round8(g.amount + round8(i.unitPrice * i.quantity));
+    groups.set(i.productId, g);
+  }
+  const lines = [...groups.entries()].map(([productId, g]) => ({ productId, quantity: g.qty, productName: g.name, unitPrice: g.qty > 0 ? round8(g.amount / g.qty) : 0 }));
+  return { lines, missing };
 }
 
 export interface RestaurantSubmitDeps {

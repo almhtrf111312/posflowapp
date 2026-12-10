@@ -2,7 +2,7 @@
 // that the tables screen, the cloud layer and the queue replay use; the server rules are golden RO (migration 20261210110000).
 import {
   applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, payExtras, payExtraCartLines, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
-  withPendingOps, fromServerRows, type RestaurantOp, type RestaurantState, type RestaurantRequest,
+  withPendingOps, fromServerRows, tipsByWaiter, type RestaurantOp, type RestaurantState, type RestaurantRequest, type TipLine,
 } from '../restaurant-orders';
 
 let passed = 0, failed = 0;
@@ -188,6 +188,24 @@ const run = async () => {
     xl.lines.length === 2 && xl.lines[0].productId === SV && xl.lines[0].unitPrice === 3.333 && xl.lines[0].quantity === 1 && xl.lines[1].productId === TP && xl.missing.length === 0);
   ok('an extra whose system item is missing is reported, never dropped silently',
     payExtraCartLines(dx, { tip: { id: TP, name: 'بقشيش' } }).missing.join() === 'delivery');
+
+  // 2.1b tips per waiter
+  const tl: TipLine[] = [
+    { invoiceId: u(71), operationId: 'op-sale-0001', invoiceStatus: 'paid', amountUsd: 1.1 },
+    { invoiceId: u(72), operationId: 'op-sale-0002', invoiceStatus: 'paid', amountUsd: 2.2 },
+    { invoiceId: u(73), operationId: 'op-sale-0003', invoiceStatus: 'paid', amountUsd: 0.7 },
+    { invoiceId: u(74), operationId: 'op-sale-0004', invoiceStatus: 'refunded', amountUsd: 9 },
+    { invoiceId: u(75), operationId: 'op-sale-none', invoiceStatus: 'paid', amountUsd: 0.5 },
+  ];
+  const tOrders = [
+    { saleOperationId: 'op-sale-0001', openedByName: 'سامر' }, { saleOperationId: 'op-sale-0002', openedByName: 'ليلى' },
+    { saleOperationId: 'op-sale-0003', openedByName: ' سامر ' }, { saleOperationId: 'op-sale-0004', openedByName: 'سامر' },
+  ];
+  const tw = tipsByWaiter(tl, tOrders);
+  ok('tips per waiter: summed exactly (8 decimals) per waiter who opened the order, biggest first',
+    tw.length === 3 && tw[0].waiter === 'ليلى' && tw[0].amountUsd === 2.2 && tw[1].waiter === 'سامر' && tw[1].amountUsd === 1.8 && tw[1].count === 2);
+  ok('a fully refunded invoice gives its tip back (not counted)', !tw.some(w => w.amountUsd >= 9));
+  ok('a tip whose order is unknown is grouped as unknown, never given to a waiter', tw[2].waiter === '' && tw[2].amountUsd === 0.5);
 
   console.log(`\nPassed Cases: ${passed}`);
   console.log(`Failed Cases: ${failed}`);

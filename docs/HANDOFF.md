@@ -15,7 +15,7 @@
 - **Applied live:** `20261210110000` (owner approved 2026-12-10). Before: reset md5 `096eae99…`, no tables. After = PGlite: reset `8bf8e26c…`,
   guards tables `f3911545…` / orders `bdb57831…` / items `7be0a86f…`; 9 policies, RLS on, realtime 3, app has no DELETE, anon nothing.
   Rollback `supabase/live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql` (drops the tables WITH rows).
-- **Next action:** 2.1b per-waiter tip report (client), then SHOW the SQL for 2.3b «weekly» driver balance and 2.4 ingredient purchase = expense
+- **Next action:** SHOW the SQL for 2.3b «weekly» driver balance and 2.4 ingredient purchase = expense
   (apply only with the owner's approval). 2.1–2.3a (tip, service charge, delivery fee = sale lines, D-59) done on the side branch.
   Owner (2026-12-10, twice): ship to main + APK + Telegram only after the LAST phase.
 
@@ -114,7 +114,7 @@
       (order_pay accepts open or sent); cancel while open or sent. Tests: restaurant-orders 49/49 (+8), red proof done.
 - [~] 1.6 Gates, docs (law D-58.., tracker, maps), owner test on real devices. Docs done (D-58a, tracker row); owner device test pending.
 ### Phase 2 — money rules (each needs a law decision + SQL approval)
-- [~] 2.1 Tips with waiter (R-10a): [x] tip line at payment (D-59); [ ] 2.1b per-waiter tip report.
+- [x] 2.1 Tips with waiter (R-10a): [x] tip line at payment (D-59); [x] 2.1b per-waiter tip report (tables screen, owner; online read).
 - [x] 2.2 Service charge (R-14): one % for all table orders, set by the owner on the main device (localStorage), line of the sale (D-59).
 - [~] 2.3 Delivery (R-11a): [x] 2.3a fee typed per delivery order, line of the sale (D-59); [ ] 2.3b driver pay «now» (expense) / «weekly» (SQL).
 - [ ] 2.4 Ingredient purchase = expense (R-3) without a second drawer movement; purchases of dishes refused.
@@ -122,6 +122,7 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — Owner shipped phase 1 + 2.1–2.3a to main for testing (APK 1.5.316 + live w77). Owner test: product form fix (barcode shown in a restaurant; serial/IMEI/warranty hidden whatever the saved fields say) → main + live w78. 2.1b tip report: waiter = who opened the order; fully refunded invoices excluded; a partial refund of the tip line is NOT taken off (known limit).
 - 2026-12-10 — 2.1–2.3a done on the side branch (D-59): system items by barcode (created once from the owner's device), pay step on the tables screen (service %, delivery fee, tip → lines of the same sale), owner service-% setting. Live sale function checked read-only: it refuses only negative line prices and keeps the sent price. Gates in the commit message. Not tested on a real device.
 - 2026-12-10 — 1.6 docs: FINANCE_LAW D-58a (orders are not money; payment = normal sale; order-time price; uncovered items warned), tracker row. finance:check GREEN. Phase 2 blocked on owner answers (§3a).
 - 2026-12-10 — 1.5 done on the side branch. Gates: tsc 0, lint clean, finance:check GREEN (restaurant-orders 49), build 0, maps ok. Red proof: send allowed for any open order → 2 FAIL. Owner repeated: main/APK only after the last phase.

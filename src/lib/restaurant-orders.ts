@@ -346,3 +346,29 @@ export function payExtraCartLines(extras: { kind: PayExtraKind; amountUsd: numbe
   }
   return { lines, missing };
 }
+
+/** One tip line of an invoice (2.1b): the sale's operation id links it to the restaurant order and its waiter. */
+export interface TipLine { invoiceId: string; operationId: string | null; invoiceStatus: string; amountUsd: number }
+export interface WaiterTips { waiter: string; amountUsd: number; count: number }
+
+/**
+ * Tips per waiter (R-10a, D-59): the waiter is who opened the order the sale paid (`opened_by_name`, matched by the sale's
+ * operation id). A fully refunded invoice gives its tip back, so it is left out. A tip without a known order or waiter is
+ * grouped under '' (the screen shows «unknown»). Biggest first.
+ */
+export function tipsByWaiter(lines: TipLine[], orders: { saleOperationId?: string | null; openedByName?: string | null }[]): WaiterTips[] {
+  const waiterOf = new Map<string, string>();
+  for (const o of orders) if (o.saleOperationId) waiterOf.set(o.saleOperationId, (o.openedByName || '').trim());
+  const by = new Map<string, WaiterTips>();
+  for (const l of lines) {
+    if (l.invoiceStatus === 'refunded') continue;
+    const amount = round8(Number(l.amountUsd) || 0);
+    if (amount <= 0) continue;
+    const waiter = (l.operationId && waiterOf.get(l.operationId)) || '';
+    const g = by.get(waiter) || { waiter, amountUsd: 0, count: 0 };
+    g.amountUsd = round8(g.amountUsd + amount);
+    g.count += 1;
+    by.set(waiter, g);
+  }
+  return [...by.values()].sort((a, b) => b.amountUsd - a.amountUsd || a.waiter.localeCompare(b.waiter));
+}

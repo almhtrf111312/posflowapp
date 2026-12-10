@@ -3,7 +3,7 @@
 // order. The owner adds, renames and removes tables. No money here: paying a table is the POS checkout (phase 1.4).
 // Works offline: every action is queued and shown at once (restaurant-cloud).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Percent, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
+import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, HandCoins, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Percent, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -20,8 +20,8 @@ import { EVENTS, subscribeToEvent } from '@/lib/events';
 import { deviceNowMs } from '@/lib/device-clock';
 import { isItemSellable } from '@/lib/restaurant-items';
 import { loadProductsCloud, type Product } from '@/lib/cloud/products-cloud';
-import { ensureRestaurantSystemItems, findRestaurantSystemItems, loadRestaurantState, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
-import { externalOrders, orderCartLines, orderTotal, payExtraCartLines, payExtras, RESTAURANT_SYSTEM_BARCODES, tableBoard, type PayExtraKind, type RestaurantOrder, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
+import { ensureRestaurantSystemItems, findRestaurantSystemItems, loadRestaurantState, loadTipReport, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
+import { externalOrders, orderCartLines, orderTotal, payExtraCartLines, payExtras, RESTAURANT_SYSTEM_BARCODES, tableBoard, type PayExtraKind, type WaiterTips, type RestaurantOrder, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
 import { round8, toUsd } from '@/lib/money-engine';
 import { getActiveStoreCurrency } from '@/lib/currencies';
 
@@ -66,6 +66,21 @@ export default function RestaurantTables() {
     setServicePct(n > 0 ? n : 0);
     setServiceDialog(null);
   };
+  // 2.1b tips per waiter (owner): today / last 7 days / this month, by the device's local day.
+  const [tipPeriod, setTipPeriod] = useState<'today' | 'week' | 'month' | null>(null);
+  const [tipRows, setTipRows] = useState<WaiterTips[] | null | 'loading'>(null);
+  useEffect(() => {
+    if (!tipPeriod) return;
+    const now = new Date(deviceNowMs());
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const from = tipPeriod === 'today' ? startOfDay
+      : tipPeriod === 'week' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime()
+        : new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    let alive = true;
+    setTipRows('loading');
+    void loadTipReport(from, now.getTime() + 60000).then(r => { if (alive) setTipRows(r); });
+    return () => { alive = false; };
+  }, [tipPeriod]);
   // Pay dialog (phase 2): tip and delivery fee typed in the store's active currency, converted to USD (the accounting base).
   const [payDialog, setPayDialog] = useState<{ orderId: string; label: string; tip: string; deliveryFee: string } | null>(null);
 
@@ -258,6 +273,9 @@ export default function RestaurantTables() {
             <Button variant={isMainDevice ? 'default' : 'outline'} onClick={toggleMainDevice}
               title={tx('الجهاز الرئيسي فقط يقبض ثمن الطاولات', 'Only the main device takes payment for tables')}>
               <MonitorSmartphone className="w-4 h-4 me-1" />{isMainDevice ? tx('هذا الجهاز رئيسي', 'Main device') : tx('اجعل هذا الجهاز رئيسياً', 'Make this the main device')}
+            </Button>
+            <Button variant="outline" onClick={() => setTipPeriod('today')}>
+              <HandCoins className="w-4 h-4 me-1" />{tx('البقشيش', 'Tips')}
             </Button>
             <Button variant="outline" onClick={() => setServiceDialog(servicePct > 0 ? String(servicePct) : '')}
               title={tx('نسبة رسوم الخدمة لكل الطاولات (هذا الجهاز)', 'Service charge for every table (this device)')}>
@@ -592,6 +610,43 @@ export default function RestaurantTables() {
             <Button disabled={busy || !payCalc} onClick={() => void confirmPay()}>
               {busy ? <Loader2 className="w-4 h-4 me-1 animate-spin" /> : <CreditCard className="w-4 h-4 me-1" />}{tx('إلى نقطة البيع', 'To the POS')}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 2.1b Tips per waiter (owner) */}
+      <Dialog open={tipPeriod !== null} onOpenChange={(v) => { if (!v) { setTipPeriod(null); setTipRows(null); } }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>{tx('البقشيش لكل نادل', 'Tips per waiter')}</DialogTitle></DialogHeader>
+          <DialogBody className="space-y-3">
+            <div className="flex gap-2">
+              {([['today', tx('اليوم', 'Today')], ['week', tx('آخر 7 أيام', 'Last 7 days')], ['month', tx('هذا الشهر', 'This month')]] as const).map(([k, label]) => (
+                <Button key={k} size="sm" variant={tipPeriod === k ? 'default' : 'outline'} onClick={() => setTipPeriod(k)}>{label}</Button>
+              ))}
+            </div>
+            {tipRows === 'loading' ? (
+              <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 animate-spin" /></div>
+            ) : tipRows === null ? (
+              <div className="text-sm text-destructive">{tx('يحتاج اتصالاً بالإنترنت، أو تعذّرت القراءة. أعد المحاولة.', 'Needs an internet connection, or the read failed. Try again.')}</div>
+            ) : tipRows.length === 0 ? (
+              <div className="text-sm text-muted-foreground">{tx('لا بقشيش في هذه الفترة.', 'No tips in this period.')}</div>
+            ) : (
+              <div className="divide-y rounded-md border">
+                {tipRows.map(r => (
+                  <div key={r.waiter || '-'} className="flex items-center justify-between px-3 py-2 text-sm">
+                    <span>{r.waiter || tx('غير معروف', 'Unknown')} <span className="text-xs text-muted-foreground">({r.count})</span></span>
+                    <span className="font-semibold">{money(r.amountUsd)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between px-3 py-2 text-sm font-bold">
+                  <span>{tx('المجموع', 'Total')}</span><span>{money(round8(tipRows.reduce((t, r) => t + r.amountUsd, 0)))}</span>
+                </div>
+              </div>
+            )}
+            <div className="text-xs text-muted-foreground">{tx('النادل = من فتح الطلب. الفاتورة المرتجعة كلياً لا تُحسب؛ إرجاع جزئي لسطر البقشيش لا يُطرح هنا. تسليم البقشيش للنادل يُسجَّل مصروفاً.', 'Waiter = who opened the order. A fully refunded invoice is not counted; a partial refund of the tip line is not taken off here. Handing a tip to the waiter is recorded as an expense.')}</div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setTipPeriod(null); setTipRows(null); }}>{tx('إغلاق', 'Close')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

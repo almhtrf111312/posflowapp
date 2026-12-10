@@ -9,8 +9,8 @@ import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isNetworkFailure } from '@/lib/store-credit-op';
 import { deviceNowMs } from '@/lib/device-clock';
 import {
-  RESTAURANT_QUEUE_TYPE, RESTAURANT_SYSTEM_BARCODES, fromServerRows, isRestaurantRefusal, ordersPaidByCart, restaurantOpRequest, submitRestaurantOp, uncoveredOrderItems, withPendingOps,
-  type OrderCartLine, type PayCartLine, type PayExtraKind, type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
+  RESTAURANT_QUEUE_TYPE, RESTAURANT_SYSTEM_BARCODES, fromServerRows, isRestaurantRefusal, ordersPaidByCart, restaurantOpRequest, submitRestaurantOp, tipsByWaiter, uncoveredOrderItems, withPendingOps,
+  type OrderCartLine, type PayCartLine, type PayExtraKind, type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult, type TipLine, type WaiterTips,
 } from '@/lib/restaurant-orders';
 
 export const RESTAURANT_UPDATED = EVENTS.RESTAURANT_UPDATED;
@@ -215,4 +215,45 @@ export async function ensureRestaurantSystemItems(products: { id: string; name: 
     if (p) created++;
   }
   return created;
+}
+
+/**
+ * 2.1b: tips per waiter for a period (sale time from..to). Online read only: tip lines on the tip system item → their invoices
+ * (status, operation id, time) → the restaurant orders those sales paid (waiter). Null when offline or the read failed.
+ */
+export async function loadTipReport(fromMs: number, toMs: number): Promise<WaiterTips[] | null> {
+  if (isAppOffline()) return null;
+  try {
+    const tipItems = await db.from('products').select('id').eq('barcode', RESTAURANT_SYSTEM_BARCODES.tip);
+    if (tipItems.error) throw tipItems.error;
+    const tipIds = (tipItems.data || []).map((p: { id: string }) => p.id);
+    if (tipIds.length === 0) return [];
+    const lines = await db.from('invoice_items').select('invoice_id, amount_usd').in('product_id', tipIds);
+    if (lines.error) throw lines.error;
+    const invoiceIds = [...new Set((lines.data || []).map((l: { invoice_id: string }) => l.invoice_id))] as string[];
+    const invoices = new Map<string, { operation_id: string | null; status: string; created_at: string }>();
+    for (let i = 0; i < invoiceIds.length; i += 200) {
+      const r = await db.from('invoices').select('id, operation_id, status, created_at').in('id', invoiceIds.slice(i, i + 200));
+      if (r.error) throw r.error;
+      for (const inv of r.data || []) invoices.set(inv.id, inv);
+    }
+    const inPeriod: TipLine[] = [];
+    for (const l of lines.data || []) {
+      const inv = invoices.get(l.invoice_id);
+      const t = inv ? Date.parse(inv.created_at) : NaN;
+      if (!inv || !(t >= fromMs && t < toMs)) continue;
+      inPeriod.push({ invoiceId: l.invoice_id, operationId: inv.operation_id, invoiceStatus: inv.status, amountUsd: Number(l.amount_usd) || 0 });
+    }
+    const opIds = [...new Set(inPeriod.map(l => l.operationId).filter((v): v is string => !!v))];
+    const orders: { saleOperationId: string; openedByName: string | null }[] = [];
+    for (let i = 0; i < opIds.length; i += 200) {
+      const r = await db.from('restaurant_orders').select('sale_operation_id, opened_by_name').in('sale_operation_id', opIds.slice(i, i + 200));
+      if (r.error) throw r.error;
+      for (const o of r.data || []) orders.push({ saleOperationId: o.sale_operation_id, openedByName: o.opened_by_name });
+    }
+    return tipsByWaiter(inPeriod, orders);
+  } catch (e) {
+    console.error('[Restaurant] tip report failed:', e);
+    return null;
+  }
 }

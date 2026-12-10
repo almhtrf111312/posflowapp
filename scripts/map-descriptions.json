@@ -371,7 +371,7 @@
   "src/pages/InvoiceTracking.tsx": "Invoice tracking and details screen.",
   "src/pages/Invoices.tsx": "Invoices list, filters, refunds and debt payment.",
   "src/pages/LibraryMembers.tsx": "Library-store members and loans screen.",
-  "src/pages/RestaurantTables.tsx": "Restaurant tables screen (/tables, restaurant only): busy/free tables + open-orders panel, table order (add/cancel items, move, cancel), owner adds/renames/removes tables, main-device switch + Pay at the POS (R-5), takeaway/delivery orders (out with the driver, pay on return, R-9); offline via restaurant-cloud. Phase 2: owner service-charge % (this device) and a pay step adding service/delivery fee/tip lines (D-59).",
+  "src/pages/RestaurantTables.tsx": "Restaurant tables screen (/tables, restaurant only): busy/free tables + open-orders panel, table order (add/cancel items, move, cancel), owner adds/renames/removes tables, main-device switch + Pay at the POS (R-5), takeaway/delivery orders (out with the driver, pay on return, R-9); offline via restaurant-cloud. Phase 2: owner service-charge % (this device) and a pay step adding service/delivery fee/tip lines (D-59). 2.1b: tips per waiter dialog (owner).",
   "src/pages/Login.tsx": "Login screen.",
   "src/pages/NotFound.tsx": "404 page.",
   "src/pages/Notifications.tsx": "Unified notifications and sync-history list.",
@@ -466,7 +466,7 @@
   "src/lib/__tests__/device-clock.test.ts": "Production test: device clock gap vs server time and its warning (finance gate)",
   "src/lib/restaurant-items.ts": "Restaurant item kinds (R-2/R-3): product/ingredient counted, dish not counted (cost 0), ingredient never sold; mirrors migration 20261210100000.",
   "src/lib/__tests__/restaurant-items.test.ts": "Production test: restaurant item kinds counted/sellable/keeps-cost per store type (finance gate)",
-  "src/lib/restaurant-orders.ts": "Restaurant tables/orders rules (pure, R-4..R-9): op→server request (online + replay), optimistic apply, busy tables, order totals, submit with offline queue; 1.4 pay: order→POS cart lines, orders paid by a cart, items not covered by the cart; 1.5 delivery out with the driver (order_send). Phase 2 (D-59): payExtras (service %, delivery fee, tip) and payExtraCartLines on the system items.",
+  "src/lib/restaurant-orders.ts": "Restaurant tables/orders rules (pure, R-4..R-9): op→server request (online + replay), optimistic apply, busy tables, order totals, submit with offline queue; 1.4 pay: order→POS cart lines, orders paid by a cart, items not covered by the cart; 1.5 delivery out with the driver (order_send). Phase 2 (D-59): payExtras (service %, delivery fee, tip) and payExtraCartLines on the system items. 2.1b: tipsByWaiter.",
   "src/lib/__tests__/restaurant-orders.test.ts": "Production test: restaurant tables/orders rules, op mapping, offline/refusal submit (finance gate)",
-  "src/lib/cloud/restaurant-cloud.ts": "Restaurant tables/orders server access: load + device copy, runRestaurantOp (queue 'restaurant_op'), replayRestaurantOp (refusal = final); 1.4: pay hand-off tables→POS, markRestaurantOrdersPaid after a checkout. Phase 2: find/ensure the tip/service/delivery system items (by barcode)."
+  "src/lib/cloud/restaurant-cloud.ts": "Restaurant tables/orders server access: load + device copy, runRestaurantOp (queue 'restaurant_op'), replayRestaurantOp (refusal = final); 1.4: pay hand-off tables→POS, markRestaurantOrdersPaid after a checkout. Phase 2: find/ensure the tip/service/delivery system items (by barcode). 2.1b: loadTipReport (online read)."
 }

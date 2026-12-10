@@ -6,6 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useLanguage } from '@/hooks/language-context';
+import { purchaseUnitCount } from '@/lib/product-units';
+import { editableCurrencyPrice } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 import { toast } from '@/lib/sonner-bridge';
 import {
@@ -221,19 +223,16 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
     setProductName(prod.name);
     setBarcode(prod.barcode || '');
     setCategory(prod.category || '');
-    const convertedCost = prod.cost_price ? m.fromUsd(prod.cost_price, inputCurrency, currentRate) : 0;
-    const convertedSale = prod.sale_price ? m.fromUsd(prod.sale_price, inputCurrency, currentRate) : 0;
-    setCostPrice(convertedCost > 0 ? String(m.roundForCurrency(convertedCost, inputCurrency)) : '');
-    setSalePrice(convertedSale > 0 ? String(m.roundForCurrency(convertedSale, inputCurrency)) : '');
+    setCostPrice(String(editableCurrencyPrice(prod.cost_price, inputCurrency, currentRate)));
+    setSalePrice(String(editableCurrencyPrice(prod.sale_price, inputCurrency, currentRate)));
     if (prod.min_stock_level !== undefined && prod.min_stock_level !== null) {
       setMinStockLevel(String(prod.min_stock_level));
     }
     if (prod.expiry_date) {
       setExpiryDate(prod.expiry_date);
     }
-    if (prod.custom_fields && prod.custom_fields.wholesalePrice) {
-      setWholesalePrice(String(prod.custom_fields.wholesalePrice));
-    }
+    const wholesale = prod.custom_fields?.wholesalePrice;
+    setWholesalePrice(wholesale == null ? '' : String(editableCurrencyPrice(Number(wholesale), inputCurrency, currentRate)));
     if (prod.image_url) {
       setImageValue(prod.image_url);
     }
@@ -258,7 +257,8 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
   };
 
   // Calculate Subtotals & USD conversion
-  const qtyNum = Math.max(1, Number.parseInt(quantity) || 1);
+  const qtyNum = purchaseUnitCount(quantity);
+  const factor = purchaseUnitCount(conversionFactor);
   const costNum = Number.parseFloat(costPrice) || 0;
   const saleNum = Number.parseFloat(salePrice) || 0;
   const wholesaleNum = Number.parseFloat(wholesalePrice) || 0;
@@ -267,7 +267,7 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
 
   // Values in USD for system storage & accounting
   const costNumUSD = m.toUsd(costNum, inputCurrency, currentRate);
-  const saleNumUSD = saleNum > 0 ? m.toUsd(saleNum, inputCurrency, currentRate) : costNumUSD;
+  const saleNumUSD = salePrice.trim() !== '' ? m.toUsd(saleNum, inputCurrency, currentRate) : costNumUSD;
   const wholesaleNumUSD = wholesaleNum > 0 ? m.toUsd(wholesaleNum, inputCurrency, currentRate) : undefined;
   const bulkCostNumUSD = bulkCostNum > 0 ? m.toUsd(bulkCostNum, inputCurrency, currentRate) : undefined;
   const bulkSaleNumUSD = bulkSaleNum > 0 ? m.toUsd(bulkSaleNum, inputCurrency, currentRate) : undefined;
@@ -280,7 +280,8 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
   const handleSubmit = async () => {
     if (submitting.current) return;
     if (!productName.trim() || !costPrice || !Number.isFinite(costNumUSD) || costNumUSD < 0 ||
-        !Number.isFinite(qtyNum) || qtyNum <= 0) {
+        !qtyNum || !factor ||
+        [costPrice, salePrice, wholesalePrice, bulkCostPrice, bulkSalePrice].some(value => !Number.isFinite(Number(value)) || Number(value) < 0)) {
       toast.error(language === 'en' ? 'Enter a product name, valid cost and quantity' : 'أدخل اسم الصنف وسعر شراء وكمية صالحين');
       return;
     }
@@ -329,7 +330,7 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
         trackByUnit,
         bulkUnit,
         smallUnit,
-        conversionFactor: Number.parseInt(conversionFactor) || 1,
+        conversionFactor: factor,
         bulkCostPrice: bulkCostNumUSD,
         bulkSalePrice: bulkSaleNumUSD,
         productId: selectedProduct?.id,

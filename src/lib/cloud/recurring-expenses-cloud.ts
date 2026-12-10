@@ -81,7 +81,7 @@ export function toRecurringExpense(row: RecurringExpenseRow): RecurringExpense {
     notes: row.notes || undefined,
     interval: (row.interval as RecurringInterval) || 'monthly',
     intervalDays: Number(row.interval_days) || 30,
-    nextDueDate: row.next_due_date ? String(row.next_due_date).split('T')[0] : new Date().toISOString().split('T')[0],
+    nextDueDate: row.next_due_date ? String(row.next_due_date).split('T')[0] : toLocalDateString(new Date()),
     lastPaidDate: row.last_paid_date ? String(row.last_paid_date).split('T')[0] : undefined,
     autoPay: !!row.auto_pay,
     isActive: row.is_active !== false,
@@ -143,14 +143,13 @@ const fetchFresh_loadRecurringExpensesCloud = async (): Promise<RecurringExpense
   if (cloudRows && cloudRows.length > 0) {
     const mapped = cloudRows.map(toRecurringExpense);
     const local = loadRecurringExpensesLocally();
-    const todayStr = new Date().toISOString().split('T')[0];
-    const localTodayStr = toLocalDateString(new Date());
+    const todayStr = toLocalDateString(new Date());
 
     // حماية: إذا كان السجل المحلي مدفوعاً اليوم والسحابة لم تلحق بالتحديث بعد، نحافظ على السداد المحلي
     const merged = mapped.map(cloudItem => {
       const localItem = local.find(l => l.id === cloudItem.id);
-      const isPaidTodayLocally = !!(localItem && (localItem.lastPaidDate === todayStr || localItem.lastPaidDate === localTodayStr));
-      const isPaidTodayCloud = cloudItem.lastPaidDate === todayStr || cloudItem.lastPaidDate === localTodayStr;
+      const isPaidTodayLocally = !!(localItem && localItem.lastPaidDate === todayStr);
+      const isPaidTodayCloud = cloudItem.lastPaidDate === todayStr;
       if (isPaidTodayLocally && !isPaidTodayCloud) {
         return {
           ...cloudItem,
@@ -182,12 +181,16 @@ const fetchFresh_loadRecurringExpensesCloud = async (): Promise<RecurringExpense
         expense_type: item.type,
         custom_type: item.customType || null,
         amount: item.amount,
+        currency: item.currency || 'USD',
+        original_amount: item.originalAmount ?? (item.amount * (item.exchangeRate || 1)),
         interval: item.interval,
         interval_days: item.intervalDays,
         next_due_date: item.nextDueDate,
         last_paid_date: item.lastPaidDate || null,
         auto_pay: item.autoPay ?? false,
-        notes: item.notes || null,
+        notes: item.currency && item.currency !== 'USD' && item.exchangeRate
+          ? [item.notes?.replace(/\s*\[CURRENCY:[^\]]+\]/g, '').trim(), `[CURRENCY:${item.currency}:${item.exchangeRate}]`].filter(Boolean).join(' ')
+          : item.notes || null,
         is_active: item.isActive,
         created_at: item.createdAt || new Date().toISOString(),
       };
@@ -360,6 +363,7 @@ export const updateRecurringExpenseCloud = async (
   if (updates.type !== undefined) payload.expense_type = updates.type;
   if (updates.customType !== undefined) payload.custom_type = updates.customType;
   if (updates.amount !== undefined) payload.amount = updates.amount;
+  if (updates.originalAmount !== undefined) payload.original_amount = updates.originalAmount;
   if (updates.interval !== undefined) payload.interval = updates.interval;
   if (updates.intervalDays !== undefined) payload.interval_days = updates.intervalDays;
   if (updates.nextDueDate !== undefined) payload.next_due_date = updates.nextDueDate;

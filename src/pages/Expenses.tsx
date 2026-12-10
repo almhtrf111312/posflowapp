@@ -89,6 +89,7 @@ import {
 import { emitEvent, EVENTS } from '@/lib/events';
 import { useLanguage } from '@/hooks/language-context';
 import { processExpense, reverseExpenseTransaction, restoreExpenseCash } from '@/lib/unified-transactions';
+import { advanceRecurringDate, editedRecurringTerms, recurringEntryAmount, recurringIsDue } from '@/lib/recurring-expense-terms';
 import { toLocalDateString } from '@/lib/date-utils';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ListPageSkeleton } from '@/components/ui/page-skeleton';
@@ -398,11 +399,9 @@ export default function Expenses() {
           recurringForm.amount, currDef.rate, false, recurringPaidFromDrawer);
         if (recurringPaidFromDrawer && expenseShiftId) markExpensePaidFromDrawer(expenseShiftId, createdRecurringPayment.id);
 
-        const nextDate = new Date(recurringForm.startDate || todayStr);
-        nextDate.setDate(nextDate.getDate() + (recurringForm.intervalDays || 30));
         await updateRecurringExpenseCloud(newExpense.id, {
           lastPaidDate: todayStr,
-          nextDueDate: toLocalDateString(nextDate),
+          nextDueDate: advanceRecurringDate(recurringForm.startDate || todayStr, recurringForm.intervalDays || 30),
         });
 
         emitEvent(EVENTS.EXPENSES_UPDATED, null);
@@ -432,10 +431,7 @@ export default function Expenses() {
     setEditingRecurring(expense);
     const curr = expense.currency || 'USD';
     const currDef = m.enabledCurrencies.find(c => c.code === curr) || m.getCurrencyDef(curr);
-    const effectiveRate = expense.exchangeRate || currDef.rate;
-    const displayAmount = curr !== 'USD'
-      ? m.roundForCurrency(m.fromUsd(expense.amount, curr, effectiveRate), curr)
-      : expense.amount;
+    const displayAmount = recurringEntryAmount(expense, currDef.rate);
 
     setEditRecurringForm({
       name: expense.name,
@@ -461,7 +457,7 @@ export default function Expenses() {
     const intervalInfo = recurringIntervals.find(i => i.value === editRecurringForm.intervalDays) || recurringIntervals[1];
     const curr = editRecurringForm.currency || m.activeCode;
     const currDef = m.enabledCurrencies.find(c => c.code === curr) || m.getCurrencyDef(curr);
-    const amountUSD = m.toUsd(editRecurringForm.amount, curr, currDef.rate);
+    const terms = editedRecurringTerms(editingRecurring, curr, editRecurringForm.amount, currDef.rate);
     const currencySuffix = curr !== 'USD'
       ? ` (${m.roundForCurrency(editRecurringForm.amount, curr)} ${currDef.symbol})`
       : '';
@@ -471,19 +467,18 @@ export default function Expenses() {
       : (currencySuffix.trim() || undefined);
 
     try {
-      await updateRecurringExpenseCloud(editingRecurring.id, {
+      const saved = await updateRecurringExpenseCloud(editingRecurring.id, {
         name: editRecurringForm.name,
         type: editRecurringForm.type,
         customType: editRecurringForm.customType,
-        amount: amountUSD,
-        currency: curr,
-        exchangeRate: currDef.rate,
+        ...terms,
         interval: intervalInfo.interval,
         intervalDays: editRecurringForm.intervalDays,
         notes: finalNotes,
         autoPay: editRecurringForm.autoPay,
       });
 
+      if (!saved) throw new Error('تعذر حفظ تعديل المصروف الثابت');
       const recurringData = await loadRecurringExpensesCloud();
       setRecurringExpenses(recurringData);
       setDueExpenses(getDueExpenses());
@@ -1259,11 +1254,7 @@ export default function Expenses() {
               recurringExpenses.map(expense => {
                 const todayStr = toLocalDateString(new Date());
                 const isPaidToday = expense.lastPaidDate === todayStr;
-                const dueDate = new Date(expense.nextDueDate || todayStr);
-                dueDate.setHours(0, 0, 0, 0);
-                const todayDate = new Date();
-                todayDate.setHours(0, 0, 0, 0);
-                const isDue = (dueDate <= todayDate || !expense.nextDueDate) && !isPaidToday && (expense.isActive !== false);
+                const isDue = recurringIsDue(expense.nextDueDate, todayStr) && !isPaidToday && (expense.isActive !== false);
 
                 return (
                   <div key={expense.id} className="flex items-center justify-between bg-muted/40 border border-border/50 rounded-2xl p-3 gap-2">
@@ -1443,7 +1434,7 @@ export default function Expenses() {
               </div>
               {(editRecurringForm.currency || m.activeCode) !== 'USD' && editRecurringForm.amount > 0 && (
                 <p className="text-xs text-muted-foreground font-mono mt-1">
-                  <span dir="ltr" className="inline-block tabular-nums">≈ ${m.toUsd(editRecurringForm.amount, editRecurringForm.currency || m.activeCode, editRecurringCurrencyDef.rate).toFixed(2)} USD</span>
+                  <span dir="ltr" className="inline-block tabular-nums">≈ ${(editingRecurring ? editedRecurringTerms(editingRecurring, editRecurringForm.currency || m.activeCode, editRecurringForm.amount, editRecurringCurrencyDef.rate).amount : 0).toFixed(2)} USD</span>
                 </p>
               )}
             </div>

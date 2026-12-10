@@ -329,3 +329,10 @@ function getStandardBulkName(lang: Language, isMultiple: boolean): string {
       return 'كرتونة';
   }
 }
+
+
+/** Inventory counts entered as pieces or cartons cannot be silently rounded to another count. */
+export function purchaseUnitCount(value: string): number {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}

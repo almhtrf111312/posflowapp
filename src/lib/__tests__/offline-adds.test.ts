@@ -49,6 +49,20 @@ async function run() {
   type Loaded = Item & { some: (f: (x: Item) => boolean) => boolean };
   const timed = async (f: () => Promise<unknown>) => { const t = Date.now(); const v = (await f()) as Loaded; return { v, ms: Date.now() - t }; };
   try {
+    const rec = await server.ssrLoadModule('/src/lib/cloud/recurring-expenses-cloud.ts');
+    st.__net = 'ok';
+    reset();
+    const rent = await rec.addRecurringExpenseCloud({ name: 'Rent', type: 'rent', amount: 100, currency: 'SAR',
+      originalAmount: 400, exchangeRate: 4, intervalDays: 30, startDate: '2026-12-10' });
+    await rec.updateRecurringExpenseCloud(rent.id, { amount: 150, originalAmount: 600, currency: 'SAR', exchangeRate: 4 });
+    const change = st.__server.find(w => w.kind === 'update')?.payload;
+    ok('foreign recurring edit persists 600 SAR alongside 150 USD', change?.original_amount === 600 && change?.amount === 150);
+    nav.onLine = false;
+    await rec.updateRecurringExpenseCloud(rent.id, { amount: 175, originalAmount: 700, currency: 'SAR', exchangeRate: 4 });
+    ok('offline recurring edit queues the new foreign amount', st.__queue.some(w => w.data.original_amount === 700));
+    nav.onLine = true;
+
+    reset();
     // ---- A. supplier ----
     const sup = await server.ssrLoadModule('/src/lib/cloud/suppliers-cloud.ts');
     st.__net = 'ok';
@@ -104,7 +118,6 @@ async function run() {
     ok('hung server: members list answers from the device and shows the queued member', ml.ms < 6500 && ml.v.some((m) => m.id === m1.v.id), `${ml.ms}ms`);
 
     // ---- D. recurring expense ----
-    const rec = await server.ssrLoadModule('/src/lib/cloud/recurring-expenses-cloud.ts');
     reset();
     st.__net = 'hang';
     const r1 = await timed(() => rec.addRecurringExpenseCloud({ name: 'إيجار', type: 'rent', amount: 100, intervalDays: 30, startDate: '2026-12-06' }));

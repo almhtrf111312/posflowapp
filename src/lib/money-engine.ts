@@ -492,6 +492,12 @@ export function fromUsd(usdAmount: number, code?: string | null, rateOverride?: 
   return round8(num * rate);
 }
 
+/** Editable unit prices must survive conversion back to USD, including rates below one. */
+export function editableCurrencyPrice(usd: number, code: string, rate: number): number {
+  const units = fromUsd(usd, code, rate);
+  return toUsd(units, code, rate) === round8(usd) ? units : usd * rate;
+}
+
 export function formatAmount(
   amountInTargetCurrency: number,
   code?: string | null,

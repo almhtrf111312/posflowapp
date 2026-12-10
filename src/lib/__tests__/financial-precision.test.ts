@@ -1,4 +1,7 @@
+import { advanceRecurringDate, editedRecurringTerms, recurringEntryAmount, recurringIsDue } from '../recurring-expense-terms';
+import { purchaseUnitCount } from '../product-units';
 import {
+  editableCurrencyPrice,
   toUsd,
   fromUsd,
   round8,
@@ -173,6 +176,36 @@ test('Test 6: Downpayment and remaining debt preserve unity and currency decimal
 // -------------------------------------------------------------
 // Run all tests
 // -------------------------------------------------------------
+for (const [code, rate, cost] of [['SAR', 4, 0.00123456], ['KWD', 0.31, 0.00000001], ['USD', 1, 0.0049]] as const) {
+  test(`editable ${code} price preserves its original USD cost`, () => {
+    assertEqual(toUsd(editableCurrencyPrice(cost, code, rate), code, rate), cost);
+  });
+}
+
+test('purchase quantity and factor reject an invalid count instead of purchasing one piece', () => {
+  for (const value of ['', '0', '-1', '1.5', 'Infinity']) assertEqual(purchaseUnitCount(value), 0);
+  assertEqual(purchaseUnitCount('12'), 12);
+});
+
+test('a recurring rent rename preserves the original units, USD and rate', () => {
+  const rent = { amount: 100, originalAmount: 400, currency: 'SAR', exchangeRate: 4 };
+  const unchanged = editedRecurringTerms(rent, 'SAR', 400, 5);
+  assertEqual(unchanged.amount, 100);
+  assertEqual(unchanged.exchangeRate, 4);
+  const edited = editedRecurringTerms(rent, 'SAR', 600, 5);
+  assertEqual(edited.amount, 120);
+  assertEqual(edited.originalAmount, 600);
+  assertEqual(edited.exchangeRate, 5);
+  assertEqual(recurringEntryAmount({ amount: 2, currency: 'SAR', exchangeRate: 4 }, 5), 8);
+});
+
+test('recurring dates follow the local calendar through DST and leap day', () => {
+  assertEqual(recurringIsDue('2026-12-11', '2026-12-10'), false);
+  assertEqual(recurringIsDue('2026-12-10', '2026-12-10'), true);
+  assertEqual(advanceRecurringDate('2024-02-28', 1), '2024-02-29');
+  assertEqual(advanceRecurringDate('2026-03-08', 1), '2026-03-09');
+});
+
 let passed = 0;
 let failed = 0;
 

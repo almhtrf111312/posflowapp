@@ -318,6 +318,7 @@
   "src/lib/products-store.ts": "Local products: model, stock status, CRUD, stock alerts.",
   "src/lib/profit-engine.ts": "Single definition of sales, realized/pending profit and bad debt (pure); partial and full refunds on their own day (credit ones replayed with collections, D-47), per-invoice sales and realized profit, per-movement rows (invoiceMovements, D-50), counted-as-of check (D-12).",
   "src/lib/profits-store.ts": "Local profit and operating-expense records.",
+  "src/lib/recurring-expense-terms.ts": "Recurring expense entry and edit snapshots, calendar due checks and interval advancement.",
   "src/lib/recurring-expenses-store.ts": "Recurring expenses: intervals, state, paying due items.",
   "src/lib/refund-marks.ts": "Detects an invoice already partially refunded (server note marker, offline note, local meta), its remaining refund quantities, and the dashboard-delete link to the full refund.",
   "src/lib/closed-shift-refusal.ts": "Recognises a closed-shift refusal and tags it (F-20) so the queue parks it for manual reconciliation.",

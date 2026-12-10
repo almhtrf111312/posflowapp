@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { cn, toWesternNumerals, formatNumber, formatMoney } from '@/lib/utils';
 import { useCurrency } from '@/hooks/use-currency';
+import { editableCurrencyPrice } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -1411,12 +1412,7 @@ export default function Products() {
       ? Math.floor(product.quantity / conversionFactor)
       : product.quantity;
 
-    const toActiveCurrency = (usdVal: number) => {
-      if (!usdVal) return 0;
-      if (m.activeCode === 'USD') return usdVal;
-      const converted = m.fromUsd(usdVal, m.activeCode, m.activeRate);
-      return m.roundForCurrency(converted, m.activeCode);
-    };
+    const toActiveCurrency = (usd: number) => editableCurrencyPrice(usd, m.activeCode, m.activeRate);
 
     setFormData({
       name: product.name,

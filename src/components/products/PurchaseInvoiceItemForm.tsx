@@ -14,6 +14,8 @@ import { getCategoryNamesCloud, getCategoryNamesLocalFirst } from '@/lib/cloud/c
 import { EVENTS } from '@/lib/events';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 import { useImageUpload } from '@/hooks/use-image-upload';
+import { purchaseUnitCount } from '@/lib/product-units';
+import { editableCurrencyPrice, preciseDivide } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 
 interface PurchaseInvoiceItemFormProps {
@@ -184,10 +186,8 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
     setProductName(product.name);
     setBarcode(product.barcode || '');
     setCategory(product.category || '');
-    const convertedCost = product.cost_price ? m.fromUsd(product.cost_price, inputCurrency, currentRate) : 0;
-    const convertedSale = product.sale_price ? m.fromUsd(product.sale_price, inputCurrency, currentRate) : 0;
-    setCostPrice(convertedCost > 0 ? String(m.roundForCurrency(convertedCost, inputCurrency)) : '');
-    setSalePrice(convertedSale > 0 ? String(m.roundForCurrency(convertedSale, inputCurrency)) : '');
+    setCostPrice(String(editableCurrencyPrice(product.cost_price, inputCurrency, currentRate)));
+    setSalePrice(String(editableCurrencyPrice(product.sale_price, inputCurrency, currentRate)));
     setSearchResults([]);
     setShowSearch(false);
   };
@@ -209,7 +209,16 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
   };
 
   const handleSubmit = () => {
-    const factor = Number.parseInt(conversionFactor) || 1;
+    const factor = purchaseUnitCount(conversionFactor);
+    const rawQty = purchaseUnitCount(quantity);
+    if (!rawQty || !factor || (trackByUnit === 'bulk' && !Number.isSafeInteger(rawQty * factor))) {
+      toast.error('أدخل كمية ومعامل تحويل صحيحين أكبر من صفر');
+      return;
+    }
+    if ([costPrice, salePrice, wholesalePrice, bulkCostPrice, bulkSalePrice].some(value => !Number.isFinite(Number(value)) || Number(value) < 0)) {
+      toast.error('أدخل أسعاراً صالحة أكبر من أو تساوي صفر');
+      return;
+    }
     const isBulk = trackByUnit === 'bulk' && factor > 1;
 
     const bulkCostPriceNum = bulkCostPrice ? Number.parseFloat(bulkCostPrice) : undefined;
@@ -218,7 +227,7 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
     const costPriceNum = costPrice ? Number.parseFloat(costPrice) : (isBulk && bulkCostPriceNum ? bulkCostPriceNum / factor : 0);
     const costPriceUSD = m.toUsd(costPriceNum, inputCurrency, currentRate);
 
-    if (!productName || !quantity || (!costPrice && !bulkCostPrice)) return;
+    if (!productName || !quantity || (!costPrice && !(isBulk && bulkCostPrice))) return;
 
     const salePriceNum = salePrice ? Number.parseFloat(salePrice) : undefined;
     const salePriceUSD = salePriceNum !== undefined ? m.toUsd(salePriceNum, inputCurrency, currentRate) : undefined;
@@ -230,10 +239,9 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
     const bulkSalePriceUSD = bulkSalePriceNum !== undefined ? m.toUsd(bulkSalePriceNum, inputCurrency, currentRate) : undefined;
 
     // أتمتة تحويل الكمية والتكلفة إلى الوحدة الصغرى (القطع) حصراً لحماية سلامة المخزون
-    const rawQty = Number.parseInt(quantity) || 1;
     const baseQuantity = isBulk ? rawQty * factor : rawQty;
-    const baseCostPriceUSD = isBulk && bulkCostPriceUSD ? bulkCostPriceUSD / factor : costPriceUSD;
-    const baseSalePriceUSD = isBulk && bulkSalePriceUSD && !salePriceUSD ? bulkSalePriceUSD / factor : salePriceUSD;
+    const baseCostPriceUSD = isBulk && bulkCostPriceUSD !== undefined ? preciseDivide(bulkCostPriceUSD, factor) : costPriceUSD;
+    const baseSalePriceUSD = isBulk && bulkSalePriceUSD !== undefined && salePriceUSD === undefined ? preciseDivide(bulkSalePriceUSD, factor) : salePriceUSD;
 
     const serialsList = serialsText.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
     if (serialsList.length > 0) {
@@ -269,8 +277,8 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
       bulk_unit: bulkUnit,
       small_unit: smallUnit,
       conversion_factor: factor,
-      bulk_cost_price: bulkCostPriceUSD !== undefined ? Number.parseFloat(bulkCostPriceUSD.toFixed(4)) : undefined,
-      bulk_sale_price: bulkSalePriceUSD !== undefined ? Number.parseFloat(bulkSalePriceUSD.toFixed(4)) : undefined,
+      bulk_cost_price: bulkCostPriceUSD,
+      bulk_sale_price: bulkSalePriceUSD,
     });
 
     // Reset form
@@ -792,7 +800,7 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
         <Button variant="outline" size="default" onClick={onClose} disabled={loading} className="flex-1">
           {t('purchaseInvoice.finishAdding')}
         </Button>
-        <Button data-testid="pii-submit" variant="default" size="default" onClick={handleSubmit} disabled={loading || !productName || !quantity || !costPrice} className="flex-1">
+        <Button data-testid="pii-submit" variant="default" size="default" onClick={handleSubmit} disabled={loading || !productName || !quantity || (!costPrice && !(trackByUnit === 'bulk' && Number(conversionFactor) > 1 && bulkCostPrice))} className="flex-1">
           <Plus className="w-4 h-4 shrink-0" />
           {loading ? t('common.loading') : t('purchaseInvoice.addAndContinue')}
         </Button>

@@ -1,7 +1,9 @@
 import { emitEvent, EVENTS } from './events';
 import { addExpenseCloud, ExpenseType } from './cloud/expenses-cloud';
+import { markExpensePaidFromDrawer } from './drawer-expense-marks';
 import { processExpense } from './unified-transactions';
 import { getActiveShift, getCashDrawerId } from './cashbox-store';
+import { advanceRecurringDate, recurringIsDue } from './recurring-expense-terms';
 import { toLocalDateString } from './date-utils';
 import { getCurrencyDef, toUsd, round8 } from './money-engine';
 import {
@@ -140,8 +142,6 @@ const payingLocks = new Set<string>();
 
 export function getDueExpenses(): RecurringExpense[] {
   const expenses = loadRecurringExpenses();
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
   const todayStr = toLocalDateString(new Date());
   
   return expenses.filter(expense => {
@@ -150,10 +150,7 @@ export function getDueExpenses(): RecurringExpense[] {
     // Strict Idempotency: If already paid today, NOT due today!
     if (expense.lastPaidDate === todayStr) return false;
     
-    const dueDate = new Date(expense.nextDueDate);
-    dueDate.setHours(0, 0, 0, 0);
-    
-    return dueDate <= today;
+    return recurringIsDue(expense.nextDueDate, todayStr);
   });
 }
 
@@ -202,20 +199,15 @@ export async function payRecurringExpense(id: string): Promise<boolean> {
     if (!createdExpense) throw new Error('فشل إنشاء المصروف الثابت');
 
     // 3. خصم المبلغ من الصندوق وتسجيله كمصروف تشغيلي بالعملة الأصلية وسعر صرفها (مرجع الحركة = معرّف المصروف)
-    processExpense(dynamicUsdAmount, expense.type, undefined, undefined, createdExpense.id, curr, originalAmt, currDef.rate,
-      false, Boolean(expenseShiftId && getActiveShift()?.id === expenseShiftId));
+    const paidFromActiveShift = Boolean(expenseShiftId && getActiveShift()?.id === expenseShiftId);
+    const localPayment = processExpense(dynamicUsdAmount, expense.type, undefined, undefined, createdExpense.id, curr, originalAmt, currDef.rate,
+      false, paidFromActiveShift);
+    if (localPayment.success && paidFromActiveShift && expenseShiftId) markExpensePaidFromDrawer(expenseShiftId, createdExpense.id);
     
     // 3. Calculate next due date strictly into the future
-    const todayDate = new Date();
-    todayDate.setHours(0, 0, 0, 0);
-    const currentDueDate = new Date(expense.nextDueDate || todayStr);
-    currentDueDate.setHours(0, 0, 0, 0);
+    const baseDate = expense.nextDueDate > todayStr ? expense.nextDueDate : todayStr;
+    const nextDueDateStr = advanceRecurringDate(baseDate, expense.intervalDays || 30);
 
-    const baseTime = Math.max(currentDueDate.getTime(), todayDate.getTime());
-    const nextDate = new Date(baseTime);
-    nextDate.setDate(nextDate.getDate() + (expense.intervalDays || 30));
-    const nextDueDateStr = toLocalDateString(nextDate);
-    
     // 4. Update the recurring expense in Supabase and local cache
     await updateRecurringExpenseCloud(id, {
       lastPaidDate: todayStr,
@@ -241,10 +233,8 @@ export function skipRecurringExpense(id: string): boolean {
   if (!expense) return false;
   
   // Calculate next due date without paying
-  const baseDate = new Date(expense.nextDueDate || toLocalDateString(new Date()));
-  baseDate.setDate(baseDate.getDate() + (expense.intervalDays || 30));
-  const nextDueDateStr = toLocalDateString(baseDate);
-  
+  const nextDueDateStr = advanceRecurringDate(expense.nextDueDate || toLocalDateString(new Date()), expense.intervalDays || 30);
+
   updateRecurringExpenseCloud(id, {
     nextDueDate: nextDueDateStr,
   }).catch(console.error);
@@ -272,19 +262,15 @@ export async function executeAutoPayRecurringExpenses(): Promise<number> {
 async function executeAutoPayOnce(): Promise<number> {
   const expenses = loadRecurringExpenses();
   const todayStr = toLocalDateString(new Date());
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
 
   let paidCount = 0;
 
   for (const item of expenses) {
     if (!item.isActive || !item.autoPay) continue;
 
-    const dueDate = new Date(item.nextDueDate);
-    dueDate.setHours(0, 0, 0, 0);
 
     // التحقق من عدم التكرار (Idempotency): لا يتم السداد إذا كان قد سُدد اليوم مسبقاً
-    if (dueDate <= today && item.lastPaidDate !== todayStr) {
+    if (recurringIsDue(item.nextDueDate, todayStr) && item.lastPaidDate !== todayStr) {
       try {
         const success = await payRecurringExpense(item.id);
         if (success) {

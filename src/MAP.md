@@ -6,7 +6,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | directory | source files | purpose | map |
 |---|---|---|---|
 | `assets/` | 0 | Static assets bundled by Vite. | — |
-| `components/` | 6 | Cross-feature components: barcode scanner, category manager, exit/privacy/notification dialogs. | [MAP.md](components/MAP.md) |
+| `components/` | 7 | Cross-feature components: barcode scanner, category manager, exit/privacy/notification dialogs. | [MAP.md](components/MAP.md) |
 | `components/auth/` | 11 | login / signup / lock UI | [MAP.md](components/auth/MAP.md) |
 | `components/barcode/` | 3 | Barcode scanning UI helpers. | [MAP.md](components/barcode/MAP.md) |
 | `components/camera/` | 1 | Camera capture UI. | — |

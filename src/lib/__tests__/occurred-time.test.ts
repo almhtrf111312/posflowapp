@@ -82,6 +82,14 @@ async function real() {
       const call = await replay(type, data);
       ok(`B ${type}${data.kind ? `/${data.kind}` : ''} replays ${fn} with the time it was made`, call?.fn === fn && call.args._occurred_at === AT, JSON.stringify(call));
     }
+    const driverCall = await replay('restaurant_driver', { fn: 'restaurant_driver_settle_atomic', args: { _id: 'driver-pay', _units: 3 } });
+    ok('B driver settlement carries its original queue time', driverCall?.fn === 'restaurant_driver_settle_atomic' && driverCall.args._occurred_at === AT);
+    st.__rpcError = 'الوردية مغلقة';
+    let driverRefusal = '';
+    try { await sop.processGenericQueuedOperation(op('restaurant_driver', { fn: 'restaurant_driver_settle_atomic', args: { _id: 'driver-pay' } })); }
+    catch (e) { driverRefusal = String(e); }
+    delete st.__rpcError;
+    ok('B closed-shift driver payout is parked for reconciliation (F-20)', driverRefusal.includes('(F-20)'));
     const fx = await replay('shift_fx', { uniqueKey: 'u', _operation_id: 'fx-op-000001', _shift_id: 'shift-1', _occurred_at: AT });
     ok('B shift_fx keeps the time it carried since D-51', fx?.fn === 'record_shift_fx_atomic' && fx.args._occurred_at === AT, JSON.stringify(fx));
 
@@ -104,6 +112,17 @@ async function real() {
     await inv.refundInvoicePartialCloud('INV-3', [{ productId: 'p1', productName: 'P', quantity: 1, quantityToRefund: 1, unitPrice: 10, costPrice: 6 }], 'pr-op-000002', 'shift-1').catch(() => null);
     const online = st.__rpc.find((c) => c.fn === 'refund_invoice_partial_atomic');
     ok('C an online partial refund sends no time', !!online && !('_occurred_at' in online.args), JSON.stringify(st.__rpc));
+
+    const expenseCache = await server.ssrLoadModule('/src/lib/cloud/expenses-cloud.ts');
+    const pendingDriverExpense = { id: 'driver-local-one', type: 'transport', typeLabel: 'Driver',
+      category: 'operational', amount: 8, date: '2026-12-11', month: '2026-12', createdAt: AT,
+      distributions: [], originalCurrency: 'SAR', originalAmount: 40, exchangeRate: 5 };
+    expenseCache.rememberPendingExpense(pendingDriverExpense);
+    expenseCache.rememberPendingExpense(pendingDriverExpense);
+    const pendingDriverRows = expenseCache.loadExpensesLocally() || [];
+    ok('B a queued driver expense appears once locally with its original currency',
+      pendingDriverRows.filter((row: { id: string }) => row.id === 'driver-local-one').length === 1
+      && pendingDriverRows.find((row: { id: string }) => row.id === 'driver-local-one')?.originalAmount === 40);
 
     // Online calls send no time: the server time IS the operation time (and the call matches older servers).
     st.__rpc.length = 0;

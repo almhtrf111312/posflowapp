@@ -285,6 +285,17 @@ export const invalidateExpensesCache = () => {
   cacheTimestamp = 0;
 };
 
+// A queued driver settlement uses the same expense id locally and on the server.
+export function rememberPendingExpense(expense: Expense): void {
+  const existing = expensesCache || loadExpensesLocally() || [];
+  expensesCache = [expense, ...existing.filter(row => row.id !== expense.id)];
+  cacheTimestamp = Date.now();
+  saveExpensesLocally(expensesCache);
+  invalidatePartnersCache();
+  emitEvent(EVENTS.EXPENSES_UPDATED, null);
+  emitEvent(EVENTS.PARTNERS_UPDATED, null);
+}
+
 // Add expense
 export const addExpenseCloud = async (expenseData: {
   type: ExpenseType;

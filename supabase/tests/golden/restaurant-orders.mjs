@@ -12,6 +12,8 @@ const OTHER = 'bbbbbbbb-0000-4000-8000-0000000000e2';
 export async function runRestaurantOrders(k, newWorldFn) {
   const { check, truthy } = k;
   const w = await newWorldFn();
+  // Verify this historical migration and its rollback before the later atomic-settlement extension.
+  await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/ROLLBACK_20261211020000_driver_atomic_settlement.sql', import.meta.url), 'utf8'));
   const sh = await w.newShift(100);
   // identities: a waiter (cashier of OWNER) and another store owner
   await w.q(`insert into auth.users(id, email) values ($1,'waiter-ro@example.test'),($2,'other-ro@example.test') on conflict do nothing`, [CASH, OTHER]);

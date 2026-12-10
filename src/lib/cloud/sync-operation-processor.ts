@@ -196,6 +196,23 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       if (error) throw closedShiftError(error.message, 'تسديد دين');
       return true;
     }
+    case 'restaurant_driver': {
+      const fn = String(data.fn);
+      if (!['restaurant_driver_save_atomic', 'restaurant_delivery_terms_atomic', 'restaurant_driver_settle_atomic'].includes(fn)) throw new Error('Invalid driver operation');
+      const args = { ...(data.args as Record<string, unknown>) };
+      if (fn === 'restaurant_driver_settle_atomic') args._occurred_at = queuedOccurredAt(operation);
+      const result = await sb.rpc(fn as never, args as never);
+      if (result.error) throw closedShiftError(result.error.message, 'دفعة سائق');
+      if (fn === 'restaurant_driver_settle_atomic') {
+        invalidatePartnersCache();
+        const { invalidateExpensesCache } = await import('./expenses-cloud');
+        const { emitEvent, EVENTS } = await import('../events');
+        invalidateExpensesCache();
+        emitEvent(EVENTS.EXPENSES_UPDATED);
+        emitEvent(EVENTS.PARTNERS_UPDATED);
+      }
+      return true;
+    }
     case 'restaurant_op': {
       // Restaurant tables/orders (no money): replayed with the device ids; a server refusal is final (restaurant-cloud).
       const { replayRestaurantOp } = await import('./restaurant-cloud');

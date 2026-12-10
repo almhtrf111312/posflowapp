@@ -1,6 +1,8 @@
 {
  "_note": "Real APPLIED order of migrations on the live database (version = schema_migrations.version). File names after 2026-11-20 do not always match it. key = file name without the 14-digit prefix and .sql. Files not listed use their own file-name timestamp. Used by scripts/gen-maps.mjs and supabase/tests/golden/.",
  "applied_version_by_slug": {
+  "restaurant_driver_pay": "20261210193858",
+  "driver_atomic_settlement": "20261210221947",
   "posflow_phase1_2_critical_fixes": "20261120000157",
   "posflow_fix_edit_purchase_invoice": "20261120000415",
   "posflow_partner_reversal_by_category": "20261120000432",

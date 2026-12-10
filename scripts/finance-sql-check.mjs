@@ -15,6 +15,7 @@ import { runOccurredTime } from '../supabase/tests/golden/occurred-time.mjs';
 import { runDeviceDate } from '../supabase/tests/golden/device-date.mjs';
 import { runRestaurantKinds } from '../supabase/tests/golden/restaurant-kinds.mjs';
 import { runRestaurantOrders } from '../supabase/tests/golden/restaurant-orders.mjs';
+import { runDriverAtomicSettlement } from '../supabase/tests/golden/driver-atomic-settlement.mjs';
 import { runRestaurantDriverPay } from '../supabase/tests/golden/restaurant-driver-pay.mjs';
 
 const t0 = Date.now();
@@ -36,6 +37,7 @@ try {
   await runRestaurantOrders(k, () => newWorld());
   // R-11a: driver pay on delivery orders + payouts backed by a real expense (owner 2026-12-10)
   await runRestaurantDriverPay(k, () => newWorld());
+  await runDriverAtomicSettlement(k, () => newWorld());
   // the client profit engine replays the server's accounting events (review of 1.5.305: durable engine <-> server cross-check)
   await runEngineXcheck(k, () => newWorld());
 } catch (e) {

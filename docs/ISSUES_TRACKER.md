@@ -139,3 +139,8 @@
 - بيانات تجريبية على الحية: X-3 (فاتورة `00016`)، X-5 (ست فواتير قبل D-26)، فاتورة واحدة بلا لقطة ربح أصلي — بقرار المالك لا تُصحَّح.
 - البيع بالكاشير بلا فحص العملة غير المفعّلة (الشاشة تعرض المفعّلة فقط) — D-31.
 - 3 ملاحظات lint في `StockTransfer.tsx` و`warehouses-cloud.ts` (مجمّدة).
+
+
+### Restaurant driver settlement — 2026-12-11
+
+Stable driver identity and atomic partial/full payout implemented on ai/restaurant-implementation. Extends the already live driver-pay ledger. New migration 20261211020000 applied with owner authorization. A driver lock protects the remaining original-currency balance and add_expense_atomic posts cash and partner expense shares once. The owner dialog sets wages before checkout and explicitly pays on return/later. Ingredient-expense accounting, LAN and real-device acceptance remain open.

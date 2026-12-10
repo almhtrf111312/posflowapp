@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, HandCoins, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Percent, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { RestaurantDrivers } from '@/components/RestaurantDrivers';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -67,6 +68,7 @@ export default function RestaurantTables() {
     setServiceDialog(null);
   };
   // 2.1b tips per waiter (owner): today / last 7 days / this month, by the device's local day.
+  const [driversOpen, setDriversOpen] = useState(false);
   const [tipPeriod, setTipPeriod] = useState<'today' | 'week' | 'month' | null>(null);
   const [tipRows, setTipRows] = useState<WaiterTips[] | null | 'loading'>(null);
   useEffect(() => {
@@ -274,6 +276,7 @@ export default function RestaurantTables() {
               title={tx('الجهاز الرئيسي فقط يقبض ثمن الطاولات', 'Only the main device takes payment for tables')}>
               <MonitorSmartphone className="w-4 h-4 me-1" />{isMainDevice ? tx('هذا الجهاز رئيسي', 'Main device') : tx('اجعل هذا الجهاز رئيسياً', 'Make this the main device')}
             </Button>
+            <Button variant="outline" onClick={() => setDriversOpen(true)}>{tx('حسابات السائقين', 'Driver accounts')}</Button>
             <Button variant="outline" onClick={() => setTipPeriod('today')}>
               <HandCoins className="w-4 h-4 me-1" />{tx('البقشيش', 'Tips')}
             </Button>
@@ -500,6 +503,7 @@ export default function RestaurantTables() {
         </DialogContent>
       </Dialog>
 
+      {canManageTables && <RestaurantDrivers open={driversOpen} onOpenChange={setDriversOpen} />}
       {/* Move an order */}
       <Dialog open={!!moveOrderId} onOpenChange={(v) => { if (!v) setMoveOrderId(null); }}>
         <DialogContent className="max-w-md">

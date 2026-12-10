@@ -79,6 +79,7 @@ export type OperationType =
   | 'supplier_create' // create_supplier_atomic is idempotent by name
   | 'library_member_create' // client id, replay upserts by id
   | 'partner_create' // client id, replay upserts by id; only partners without starting capital (F-23)
+  | 'restaurant_driver'
   | 'restaurant_op' // restaurant tables/orders/items (no money): device ids, idempotent insert / state-matched update
   | 'maintenance_delete';
 

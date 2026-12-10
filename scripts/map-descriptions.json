@@ -1,4 +1,6 @@
 {
+  "supabase/tests/golden/driver-atomic-settlement.mjs": "Driver identity, currency balance, partial atomic payment, drawer and replay acceptance.",
+  "src/components/RestaurantDrivers.tsx": "Driver identities, order wage terms and locked same-currency settlement using the existing payout ledger.",
   ".github/workflows/build-apk.yml": "Builds the signed release APK; publishes artifact, rolling latest release and metadata.",
   ".github/workflows/publish-web-bundle.yml": "Manual: builds dist, zips, signs (Ed25519) and registers a web bundle in app_bundles for Live Update.",
   ".github/workflows/build-windows.yml": "Builds the Windows installer/portable app.",

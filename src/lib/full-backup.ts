@@ -18,7 +18,8 @@ const OWNER_TABLES = [
   'profit_records', 'cash_shifts', 'shift_transactions', 'purchase_invoices', 'purchase_returns',
   'supplier_ledger_entries', 'partner_ledger_entries', 'stock_counts', 'stock_damages', 'stock_movements',
   'stock_transfers', 'maintenance_services', 'accounting_period_closures', 'invoice_sequences', 'activity_log',
-  'inventory_valuation_adjustments',
+  'inventory_valuation_adjustments', 'restaurant_tables', 'restaurant_orders', 'restaurant_order_items',
+  'restaurant_driver_payouts', 'restaurant_drivers',
 ] as const;
 
 // W-15 (2026-12-08): the money tables. A backup that could not read one of them is refused (was: saved as an empty list,
@@ -29,6 +30,7 @@ const CORE_TABLES = new Set<string>([
   'customers', 'suppliers', 'partners', 'products', 'store_settings', 'invoices', 'invoice_items', 'debts', 'debt_payments',
   'debt_writeoffs', 'customer_credit_ledger', 'expenses', 'profit_records', 'cash_shifts', 'shift_transactions',
   'purchase_invoices', 'purchase_invoice_items', 'purchase_returns', 'purchase_return_items', 'supplier_ledger_entries',
+  'restaurant_driver_payouts', 'restaurant_drivers',
   'partner_ledger_entries', 'stock_movements', 'accounting_period_closures', 'inventory_valuation_adjustments',
 ]);
 const coreReadError = (table: string, e: unknown) =>

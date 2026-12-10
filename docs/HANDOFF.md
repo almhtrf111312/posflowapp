@@ -5,6 +5,11 @@
 > Branch: `ccr-314e44c1-2l3j3i` (side branch). Main only when the owner says so. SQL: show it, apply live only with explicit approval.
 
 ## 0. Current position (update this block at every step)
+
+**2026-12-11 implementation checkpoint.** Work branch ai/restaurant-implementation starts at main 68b75979 and includes the existing driver-pay commits through 946c9dba. Live migration 20261211020000 driver_atomic_settlement applied with owner authorization. Existing D-60 expense-on-payment rule retained, rather than adding a parallel accrual ledger. Added stable driver ids, editable delivery wage terms, same-currency balances, locked partial/full payout RPC, no direct payout INSERT, queue replay time and local expense/drawer mirror. UI is an owner Driver accounts dialog on the tables page. Wages are configured before checkout and settled explicitly on return or later. No automatic driver payment on selecting a mode.
+
+Remaining scope is substantial: ingredient purchase expenses and reversals, Android/Windows LAN service and real-device acceptance. No main merge, live bundle or APK has been launched by this checkpoint. The earlier high-level phase flags below describe the older handoff, and must not be read as completion of the new plan.
+
 - **Phase:** 1 — foundations (no new money behaviour).
 - **Step in progress:** phase 1 code done (1.6 docs done; owner device test pending). phase 2 in progress (owner answers in §3a). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).

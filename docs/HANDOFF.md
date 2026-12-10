@@ -6,7 +6,7 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** phase 1 code done (1.6 docs done; owner device test pending). WAITING for the owner's phase-2 money decisions (questions in §3a). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
+- **Step in progress:** phase 1 code done (1.6 docs done; owner device test pending). phase 2 in progress (owner answers in §3a). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **Applied live:** `20261210100000` (owner approved 2026-12-10; md5 before = W-19 repo, after = PGlite: sale `48eed2b0…`, full refund `6aee6845…`, partial `1b018974…`). Rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`.
 - **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
@@ -57,15 +57,19 @@
   waiters discover it (mDNS/NSD) and pair once by QR (signed messages). Only orders travel on the LAN; money stays on the main device.
   Needs a staff Wi-Fi without client isolation.
 
-## 3a. Open questions for the owner (phase 2 is money: no guessing)
-1. Tip (R-10): entered at checkout on the main device as an amount on top of the bill? Cash into the drawer? One waiter per tip (the
-   order's waiter) or chosen? Profit in reports = yes (owner). Paid out to the waiter later = an expense/withdrawal?
-2. Service charge: percentage or fixed? On every table order or optional? Store revenue (profit) or for staff?
-3. Delivery fee: per order amount typed by the cashier? Free = 0. Driver pay «paid now» = drawer cash-out expense at return;
-   «weekly» = a balance owed to the driver until paid; «store keeps it» = fee stays store revenue. Confirm.
-4. Ingredient purchase = expense (R-3): every purchase invoice of an ingredient posts an expense of its cost AND adds stock that is
-   never sold — confirm the stock is for counting only (its cost never enters a sale's cost).
-5. Phase 3 (LAN without internet) needs native work (Electron + Android plugin) and a real-device test by the owner.
+## 3a. Owner answers for phase 2 (2026-12-10, binding)
+- **R-10a Tip:** an amount on top of the bill at payment, cash into the drawer, credited to the waiter who opened the order; it is
+  profit (R-10). Handing it to the waiter later = an expense (wages), through the normal expense path.
+- **R-14 Service charge:** one percentage set in settings; switched on or off in settings for ALL table orders (not per invoice);
+  store revenue (profit).
+- **R-11a Delivery:** fee typed per order by the cashier (free = 0). Driver pay: «now» = cash out of the drawer as an expense when
+  the driver returns; «weekly» = a balance owed to the driver until paid; «store» = the fee stays store revenue. Confirmed.
+- **R-3a Ingredient purchase:** its cost is an expense at purchase time; the ingredient enters stock for counting only (its cost never
+  enters a sale's cost); a purchase return / cancel reverses that expense. Confirmed.
+- Design chosen (client, no SQL for 2.1–2.3a): tip, service charge and delivery fee are extra lines of the SAME atomic sale on
+  system items (kind dish: not counted, cost 0) → revenue, profit, drawer, partners and refunds follow the existing sale rules.
+  Known limits to tell the owner: the invoice discount and tax (if the store uses tax) also apply to these lines.
+  2.3b «weekly» driver balance and 2.4 ingredient expense need SQL → SHOW before applying.
 
 ## 4. Plan and progress
 ### Phase 1 — foundations (no new money rule)

@@ -112,6 +112,26 @@ const run = async () => {
     items: [{ id: I1, order_id: O1, product_name: 'x', unit_price: '1.5', quantity: '2', status: 'active' }] });
   ok('server rows map to the screen (numbers from numeric text)', st.tables[0].sortOrder === 2 && orderTotal(st, O1) === 3 && tableBoard(st)[0].busy);
 
+  // --- 1.5: external orders (R-9) ---
+  let ext = withPendingOps(empty, [
+    op({ kind: 'order_open', id: O2, orderType: 'takeaway', tableId: null, customerName: 'سعيد' }),
+    op({ kind: 'order_open', id: O3, orderType: 'delivery', tableId: null, customerName: 'علي', customerPhone: '0999', deliveryAddress: 'الحي' }),
+    op({ kind: 'item_add', id: u(51), orderId: O3, productId: null, productName: 'بيتزا', unitPrice: 6, quantity: 1 }),
+  ]);
+  ok('takeaway cannot leave with a driver', applyRestaurantOp(ext, op({ kind: 'order_send', id: O2, driverName: 'x' })).orders.find(o => o.id === O2)!.status === 'open');
+  ext = applyRestaurantOp(ext, op({ kind: 'order_send', id: O3, driverName: ' أبو خالد ' }));
+  const sentOrder = ext.orders.find(o => o.id === O3)!;
+  ok('R-9: delivery leaves with the driver (status sent, driver kept), still in the side panel', sentOrder.status === 'sent' && sentOrder.driverName === 'أبو خالد' && externalOrders(ext).some(o => o.id === O3));
+  ok('nothing is added to an order out with the driver', applyRestaurantOp(ext, op({ kind: 'item_add', id: u(52), orderId: O3, productId: null, productName: 'x', unitPrice: 1, quantity: 1 })).items.length === ext.items.length);
+  ok('an item can still be cancelled while out (customer refused it)', orderTotal(applyRestaurantOp(ext, op({ kind: 'item_cancel', id: u(51), orderId: O3 })), O3) === 0);
+  ok('sending twice changes nothing', applyRestaurantOp(ext, op({ kind: 'order_send', id: O3, driverName: 'آخر' })).orders.find(o => o.id === O3)!.driverName === 'أبو خالد');
+  const sendReq = restaurantOpRequest(op({ kind: 'order_send', id: O3, driverName: ' أبو خالد ' }), OWNER) as Extract<RestaurantRequest, { mode: 'update' }>;
+  ok('order_send → sent + driver, only an OPEN DELIVERY order (a repeat matches nothing)',
+    sendReq.patch.status === 'sent' && sendReq.patch.driver_name === 'أبو خالد' && sendReq.match.status === 'open' && sendReq.match.order_type === 'delivery');
+  const back = applyRestaurantOp(ext, op({ kind: 'order_pay', id: O3, saleOperationId: 'sale-op-999999' }));
+  ok('paid when the driver returns: leaves the side panel', !externalOrders(back).some(o => o.id === O3) && back.orders.find(o => o.id === O3)!.status === 'paid');
+  ok('a delivery out with the driver can be cancelled (R-9)', applyRestaurantOp(ext, op({ kind: 'order_cancel', id: O3 })).orders.find(o => o.id === O3)!.status === 'cancelled');
+
   // --- 1.4: pay a table through the POS checkout ---
   const P1 = u(31), P2 = u(32);
   let pay = withPendingOps(empty, [

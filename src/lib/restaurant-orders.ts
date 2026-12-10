@@ -33,6 +33,8 @@ export type RestaurantOp = { opId: string; at: string; ownerId?: string } & (
       customerPhone?: string | null; deliveryAddress?: string | null; notes?: string | null; openedByName?: string | null }
   | { kind: 'order_move'; id: string; tableId: string }
   | { kind: 'order_cancel'; id: string; reason?: string | null }
+  /** Phase 1.5 (R-9): a delivery order leaves with the driver; nothing is added after; paid when the driver returns. */
+  | { kind: 'order_send'; id: string; driverName?: string | null }
   /** Phase 1.4: paid by the POS sale with this operation id (= invoices.operation_id). Queued AFTER that sale. */
   | { kind: 'order_pay'; id: string; saleOperationId: string }
   | { kind: 'item_add'; id: string; orderId: string; productId: string | null; productName: string; unitPrice: number;
@@ -86,6 +88,9 @@ export function restaurantOpRequest(op: RestaurantOp, ownerId: string): Restaura
     case 'order_cancel':
       return { table: 'restaurant_orders', mode: 'update', patch: { status: 'cancelled', cancel_reason: clean(op.reason) },
         match: { id: op.id }, statusIn: LIVE };
+    case 'order_send':
+      return { table: 'restaurant_orders', mode: 'update', patch: { status: 'sent', driver_name: clean(op.driverName) },
+        match: { id: op.id, status: 'open', order_type: 'delivery' } };
     case 'order_pay': {
       const sale = typeof op.saleOperationId === 'string' ? op.saleOperationId.trim() : '';
       if (sale.length < 8) throw new Error('معرّف عملية البيع غير صالح');
@@ -145,6 +150,9 @@ export function applyRestaurantOp(s: RestaurantState, op: RestaurantOp): Restaur
       return { ...s, orders: s.orders.map(o => o.id === op.id && o.status === 'open' && o.orderType === 'table' ? { ...o, tableId: op.tableId } : o) };
     case 'order_cancel':
       return { ...s, orders: s.orders.map(o => o.id === op.id && LIVE.includes(o.status) ? { ...o, status: 'cancelled' } : o) };
+    case 'order_send':
+      return { ...s, orders: s.orders.map(o => o.id === op.id && o.status === 'open' && o.orderType === 'delivery'
+        ? { ...o, status: 'sent', driverName: clean(op.driverName) } : o) };
     case 'order_pay':
       return { ...s, orders: s.orders.map(o => o.id === op.id && LIVE.includes(o.status) ? { ...o, status: 'paid', saleOperationId: op.saleOperationId } : o) };
     case 'item_add': {

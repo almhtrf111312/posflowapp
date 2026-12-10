@@ -6,7 +6,7 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** 1.5 external orders (takeaway / delivery, client). 1.1 and 1.2 applied live, 1.3 + 1.4 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
+- **Step in progress:** 1.6 phase-1 closing (docs: law D-58 note, tracker; owner device test). 1.1 and 1.2 applied live, 1.3 + 1.4 + 1.5 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **Applied live:** `20261210100000` (owner approved 2026-12-10; md5 before = W-19 repo, after = PGlite: sale `48eed2b0…`, full refund `6aee6845…`, partial `1b018974…`). Rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`.
 - **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
@@ -15,10 +15,9 @@
 - **Applied live:** `20261210110000` (owner approved 2026-12-10). Before: reset md5 `096eae99…`, no tables. After = PGlite: reset `8bf8e26c…`,
   guards tables `f3911545…` / orders `bdb57831…` / items `7be0a86f…`; 9 policies, RLS on, realtime 3, app has no DELETE, anon nothing.
   Rollback `supabase/live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql` (drops the tables WITH rows).
-- **Next action:** 1.5: tables screen side panel → buttons «سفري» / «توصيل» (customer name/phone/address); external order panel = same
-  item picker; delivery: «خرج مع السائق» (status 'sent', driver name; nothing added after) → pay on return via the same POS hand-off
-  (order_pay accepts open or sent); cancel allowed while open/sent. Needs ops `order_send` (+ driver_name) in restaurant-orders.ts.
-  Server already supports it (migration 20261210110000: 'sent' only for delivery, sent_at by the server).
+- **Next action:** 1.6: add a short D-58 note in docs/FINANCE_LAW.md (orders move no money; payment = normal sale; order-time price),
+  update docs/ISSUES_TRACKER.md restaurant row, then phase 2 design (2.1 tips first): law decision text + migration → SHOW the SQL to
+  the owner before applying (money behaviour changes). Owner said (2026-12-10, twice): ship to main + APK + Telegram only after the LAST phase.
 
 ## 1. Owner decisions (2026-12-10, binding)
 | # | Decision |
@@ -94,7 +93,11 @@
       for good the order stays open). Items added to the order after it went to the POS are NOT charged: the checkout shows a warning
       listing them (sell them in a new sale). Tests: restaurant-orders 41/41 (+9), red proof done.
       Decision taken (conservative, tell owner): the customer pays the order-time price, not a newer product price.
-- [ ] 1.5 External orders: create, send with driver, cancel, pay on return (same checkout path).
+- [x] 1.5 External orders: create, send with driver, cancel, pay on return (same checkout path).
+      Done (client, side branch): side panel «سفري» / «توصيل» (customer name, phone, address for delivery, notes) → the order dialog
+      (same item picker); delivery «خرج مع السائق» (driver name) = op `order_send` (only an open delivery; server sets sent_at); after
+      it leaves nothing is added (picker hidden; server guard), items can still be cancelled; pay on return = the same POS hand-off
+      (order_pay accepts open or sent); cancel while open or sent. Tests: restaurant-orders 49/49 (+8), red proof done.
 - [ ] 1.6 Gates, docs (law D-58.., tracker, maps), owner test on real devices.
 ### Phase 2 — money rules (each needs a law decision + SQL approval)
 - [ ] 2.1 Tips with waiter (R-10), per-waiter tip report.
@@ -105,6 +108,7 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — 1.5 done on the side branch. Gates: tsc 0, lint clean, finance:check GREEN (restaurant-orders 49), build 0, maps ok. Red proof: send allowed for any open order → 2 FAIL. Owner repeated: main/APK only after the last phase.
 - 2026-12-10 — 1.4 done on the side branch (see §4). Gates: tsc 0, lint clean, finance:check GREEN (restaurant-orders 41), build 0, maps ok. Red proof: orders-paid-by-cart emptied → FAIL; uncovered check disabled → 2 FAIL.
 - 2026-12-10 — 1.3 done on the side branch (see §4). Gates: tsc 0, lint clean on changed files, finance:check GREEN (restaurant-orders 32, offline-adds 34), build 0, maps ok. Red proof: cancelled lines counted → 2 FAIL; busy-table archive allowed → FAIL; network failure not queued → exit 1; queue marker removed → FAIL.
 - 2026-12-10 — Owner approved 1.2 and said: continue the phases; ship to main + APK + Telegram only after the LAST phase. `20261210110000` applied live, verified (md5 = PGlite for 4 functions, policies/RLS/realtime/grants).

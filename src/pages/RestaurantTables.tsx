@@ -3,7 +3,7 @@
 // order. The owner adds, renames and removes tables. No money here: paying a table is the POS checkout (phase 1.4).
 // Works offline: every action is queued and shown at once (restaurant-cloud).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Armchair, ArrowLeftRight, Ban, CreditCard, Loader2, Minus, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
+import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +21,7 @@ import { deviceNowMs } from '@/lib/device-clock';
 import { isItemSellable } from '@/lib/restaurant-items';
 import { loadProductsCloud, type Product } from '@/lib/cloud/products-cloud';
 import { loadRestaurantState, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
-import { externalOrders, orderCartLines, orderTotal, tableBoard, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
+import { externalOrders, orderCartLines, orderTotal, tableBoard, type RestaurantOrder, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
 
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
 // R-5: only the main device takes the money. Set once on that device by the owner (this device only; never synced).
@@ -63,6 +63,10 @@ export default function RestaurantTables() {
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [moveOrderId, setMoveOrderId] = useState<string | null>(null);
+  // 1.5 external orders (R-9): takeaway and delivery
+  const [openExternalId, setOpenExternalId] = useState<string | null>(null);
+  const [extDialog, setExtDialog] = useState<{ orderType: 'takeaway' | 'delivery'; customerName: string; customerPhone: string; deliveryAddress: string; notes: string } | null>(null);
+  const [sendDialog, setSendDialog] = useState<{ orderId: string; driver: string } | null>(null);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const reload = useCallback(async () => {
@@ -100,7 +104,13 @@ export default function RestaurantTables() {
   }, [products, search]);
 
   const openCard = board.find(c => c.table.id === openTableId) || null;
-  const tableOrders = openCard?.openOrders ?? [];
+  const externalOpen = openCard ? null : external.find(o => o.id === openExternalId) || null;
+  const externalLabel = useCallback((o: RestaurantOrder) =>
+    `${o.orderType === 'delivery' ? tx('توصيل', 'Delivery') : tx('سفري', 'Takeaway')}${o.customerName ? ` · ${o.customerName}` : ''}`, [tx]);
+  // The order dialog shows a table's open orders, or one external order (it closes by itself once that order is paid or cancelled).
+  const tableOrders = openCard ? openCard.openOrders : externalOpen ? [externalOpen] : [];
+  const dialogTitle = openCard ? openCard.table.name : externalOpen ? externalLabel(externalOpen) : '';
+  const closeOrderDialog = () => { setOpenTableId(null); setOpenExternalId(null); setActiveOrderId(null); };
   const activeOrder = tableOrders.find(o => o.id === activeOrderId) || tableOrders[0] || null;
   const activeItems = activeOrder ? view.items.filter(i => i.orderId === activeOrder.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
 
@@ -127,9 +137,10 @@ export default function RestaurantTables() {
   }, [tx, reloadSoon]);
 
   const addItem = async (p: Product) => {
-    if (!openCard) return;
+    if (!openCard && !externalOpen) return;
+    if (activeOrder && activeOrder.status !== 'open') return; // out with the driver: nothing is added (server guard too)
     let orderId = activeOrder?.id;
-    if (!orderId) {
+    if (!orderId && openCard) {
       // First item on a free table opens its order (R-4: any device, any waiter).
       const newId = crypto.randomUUID();
       const ok = await act(() => runRestaurantOp({ kind: 'order_open', id: newId, orderType: 'table', tableId: openCard.table.id, openedByName: myName }));
@@ -137,6 +148,7 @@ export default function RestaurantTables() {
       orderId = newId;
       setActiveOrderId(newId);
     }
+    if (!orderId) return;
     const id = crypto.randomUUID();
     const oid = orderId;
     await act(() => runRestaurantOp({ kind: 'item_add', id, orderId: oid, productId: p.id, productName: p.name, unitPrice: Number(p.salePrice) || 0, quantity: qty, addedByName: myName }));
@@ -153,6 +165,16 @@ export default function RestaurantTables() {
   };
 
   const money = (usd: number) => formatCurrency(usd);
+
+  const saveExternal = async () => {
+    if (!extDialog) return;
+    const id = crypto.randomUUID();
+    const d = extDialog;
+    if (await act(() => runRestaurantOp({ kind: 'order_open', id, orderType: d.orderType, tableId: null, customerName: d.customerName,
+      customerPhone: d.customerPhone, deliveryAddress: d.orderType === 'delivery' ? d.deliveryAddress : null, notes: d.notes, openedByName: myName }))) {
+      setExtDialog(null); setOpenTableId(null); setOpenExternalId(id); setActiveOrderId(id); setSearch(''); setQty(1);
+    }
+  };
 
   return (
     <div className="p-3 md:p-6 space-y-4" dir={isRTL ? 'rtl' : 'ltr'}>
@@ -232,6 +254,14 @@ export default function RestaurantTables() {
         {/* Side panel (R-8): what is open right now */}
         <aside className="rounded-xl border p-3 space-y-3 h-fit">
           <div className="font-bold">{tx('الطلبات المفتوحة', 'Open orders')}</div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setExtDialog({ orderType: 'takeaway', customerName: '', customerPhone: '', deliveryAddress: '', notes: '' })}>
+              <ShoppingBag className="w-4 h-4 me-1" />{tx('سفري', 'Takeaway')}
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => setExtDialog({ orderType: 'delivery', customerName: '', customerPhone: '', deliveryAddress: '', notes: '' })}>
+              <Bike className="w-4 h-4 me-1" />{tx('توصيل', 'Delivery')}
+            </Button>
+          </div>
           {board.filter(c => c.busy).length === 0 && external.length === 0 && (
             <div className="text-sm text-muted-foreground">{tx('لا يوجد طلب مفتوح.', 'No open order.')}</div>
           )}
@@ -243,20 +273,26 @@ export default function RestaurantTables() {
             </button>
           ))}
           {external.map(o => (
-            <div key={o.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
-              <span className="font-medium">{o.orderType === 'delivery' ? tx('توصيل', 'Delivery') : tx('سفري', 'Takeaway')}{o.customerName ? ` · ${o.customerName}` : ''}</span>
-              <span className="text-sm">{money(orderTotal(view, o.id))}</span>
-            </div>
+            <button key={o.id} className="w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start hover:bg-muted"
+              onClick={() => { setOpenTableId(null); setOpenExternalId(o.id); setActiveOrderId(o.id); setSearch(''); setQty(1); }}>
+              <span className="min-w-0">
+                <span className="font-medium break-words">{externalLabel(o)}</span>
+                {o.status === 'sent' && (
+                  <Badge variant="secondary" className="ms-2">{tx('مع السائق', 'With the driver')}{o.driverName ? ` · ${o.driverName}` : ''}</Badge>
+                )}
+              </span>
+              <span className="text-sm shrink-0">{money(orderTotal(view, o.id))}</span>
+            </button>
           ))}
         </aside>
       </div>
 
       {/* The table's order */}
-      <Dialog open={!!openCard} onOpenChange={(v) => { if (!v) { setOpenTableId(null); setActiveOrderId(null); } }}>
+      <Dialog open={!!openCard || !!externalOpen} onOpenChange={(v) => { if (!v) closeOrderDialog(); }}>
         <DialogContent className="max-w-5xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <UtensilsCrossed className="w-5 h-5" />{openCard?.table.name}
+              <UtensilsCrossed className="w-5 h-5" />{dialogTitle}
               {activeOrder?.openedByName ? <span className="text-sm font-normal text-muted-foreground">· {activeOrder.openedByName}</span> : null}
             </DialogTitle>
           </DialogHeader>
@@ -268,6 +304,16 @@ export default function RestaurantTables() {
                     {tx(`طلب ${i + 1}`, `Order ${i + 1}`)} · {money(orderTotal(view, o.id))}
                   </Button>
                 ))}
+              </div>
+            )}
+            {externalOpen && (externalOpen.customerPhone || externalOpen.deliveryAddress || externalOpen.notes || externalOpen.status === 'sent') && (
+              <div className="mb-3 rounded-lg border p-2 text-sm space-y-0.5">
+                {externalOpen.customerPhone && <div>{tx('الهاتف', 'Phone')}: <span dir="ltr">{externalOpen.customerPhone}</span></div>}
+                {externalOpen.deliveryAddress && <div>{tx('العنوان', 'Address')}: {externalOpen.deliveryAddress}</div>}
+                {externalOpen.notes && <div>{tx('ملاحظات', 'Notes')}: {externalOpen.notes}</div>}
+                {externalOpen.status === 'sent' && (
+                  <div className="font-semibold">{tx('خرج مع السائق', 'Out with the driver')}{externalOpen.driverName ? `: ${externalOpen.driverName}` : ''}</div>
+                )}
               </div>
             )}
             <div className="grid gap-4 md:grid-cols-2">
@@ -300,6 +346,7 @@ export default function RestaurantTables() {
                 {!isMainDevice && <div className="text-xs text-muted-foreground">{tx('الدفع على الجهاز الرئيسي فقط.', 'Payment is taken on the main device only.')}</div>}
               </div>
 
+              {(!activeOrder || activeOrder.status === 'open') ? (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
@@ -324,6 +371,9 @@ export default function RestaurantTables() {
                   {sellable.length === 0 && <div className="text-sm text-muted-foreground col-span-full">{tx('لا أصناف للبيع.', 'No items to sell.')}</div>}
                 </div>
               </div>
+              ) : (
+                <div className="text-sm text-muted-foreground">{tx('الطلب مع السائق: لا يُضاف إليه شيء. يُدفع عند عودة السائق.', 'The order is out with the driver: nothing can be added. It is paid when the driver returns.')}</div>
+              )}
             </div>
           </DialogBody>
           <DialogFooter className="flex-wrap gap-2">
@@ -333,17 +383,24 @@ export default function RestaurantTables() {
                   <Button disabled={busy || orderTotal(view, activeOrder.id) <= 0} onClick={() => {
                     const out = orderCartLines(view, activeOrder.id, new Set(products.map(p => p.id)));
                     const idx = tableOrders.findIndex(o => o.id === activeOrder.id);
-                    const label = `${openCard?.table.name ?? ''}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
+                    const label = `${dialogTitle}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
                     requestRestaurantPay({ orderId: activeOrder.id, label, lines: out.lines, missing: out.missing });
-                    setOpenTableId(null); setActiveOrderId(null);
+                    closeOrderDialog();
                     navigate('/');
                   }}>
                     <CreditCard className="w-4 h-4 me-1" />{tx('دفع على نقطة البيع', 'Pay at the POS')}
                   </Button>
                 )}
-                <Button variant="outline" disabled={busy || board.length < 2} onClick={() => setMoveOrderId(activeOrder.id)}>
-                  <ArrowLeftRight className="w-4 h-4 me-1" />{tx('نقل لطاولة أخرى', 'Move to another table')}
-                </Button>
+                {activeOrder.orderType === 'table' && (
+                  <Button variant="outline" disabled={busy || board.length < 2} onClick={() => setMoveOrderId(activeOrder.id)}>
+                    <ArrowLeftRight className="w-4 h-4 me-1" />{tx('نقل لطاولة أخرى', 'Move to another table')}
+                  </Button>
+                )}
+                {activeOrder.orderType === 'delivery' && activeOrder.status === 'open' && (
+                  <Button variant="outline" disabled={busy || orderTotal(view, activeOrder.id) <= 0} onClick={() => setSendDialog({ orderId: activeOrder.id, driver: '' })}>
+                    <Bike className="w-4 h-4 me-1" />{tx('خرج مع السائق', 'Out with the driver')}
+                  </Button>
+                )}
                 <Button variant="destructive" disabled={busy} onClick={() => { setCancelReason(''); setConfirmCancelOrder(activeOrder.id); }}>
                   <Ban className="w-4 h-4 me-1" />{tx('إلغاء الطلب', 'Cancel order')}
                 </Button>
@@ -391,6 +448,43 @@ export default function RestaurantTables() {
                 setConfirmCancelOrder(null); setActiveOrderId(null);
               }
             }}>{tx('إلغاء الطلب', 'Cancel order')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* New takeaway / delivery order (R-9) */}
+      <Dialog open={!!extDialog} onOpenChange={(v) => { if (!v) setExtDialog(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>{extDialog?.orderType === 'delivery' ? tx('طلب توصيل جديد', 'New delivery order') : tx('طلب سفري جديد', 'New takeaway order')}</DialogTitle></DialogHeader>
+          <DialogBody className="space-y-2">
+            <Input value={extDialog?.customerName ?? ''} placeholder={tx('اسم الزبون', 'Customer name')} onChange={e => setExtDialog(d => d ? { ...d, customerName: e.target.value } : d)} />
+            <Input dir="ltr" inputMode="tel" value={extDialog?.customerPhone ?? ''} placeholder={tx('الهاتف', 'Phone')} onChange={e => setExtDialog(d => d ? { ...d, customerPhone: e.target.value } : d)} />
+            {extDialog?.orderType === 'delivery' && (
+              <Input value={extDialog.deliveryAddress} placeholder={tx('العنوان', 'Address')} onChange={e => setExtDialog(d => d ? { ...d, deliveryAddress: e.target.value } : d)} />
+            )}
+            <Input value={extDialog?.notes ?? ''} placeholder={tx('ملاحظات (اختياري)', 'Notes (optional)')} onChange={e => setExtDialog(d => d ? { ...d, notes: e.target.value } : d)} />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExtDialog(null)}>{tx('رجوع', 'Back')}</Button>
+            <Button disabled={busy} onClick={() => void saveExternal()}>{tx('فتح الطلب', 'Open the order')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delivery leaves with the driver */}
+      <Dialog open={!!sendDialog} onOpenChange={(v) => { if (!v) setSendDialog(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>{tx('خرج مع السائق', 'Out with the driver')}</DialogTitle></DialogHeader>
+          <DialogBody className="space-y-2">
+            <div className="text-sm text-muted-foreground">{tx('بعد الخروج لا يُضاف للطلب شيء، ويُدفع عند عودة السائق.', 'After it leaves nothing can be added; it is paid when the driver returns.')}</div>
+            <Input value={sendDialog?.driver ?? ''} placeholder={tx('اسم السائق (اختياري)', 'Driver name (optional)')} onChange={e => setSendDialog(d => d ? { ...d, driver: e.target.value } : d)} />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSendDialog(null)}>{tx('رجوع', 'Back')}</Button>
+            <Button disabled={busy} onClick={async () => {
+              const d = sendDialog;
+              if (d && await act(() => runRestaurantOp({ kind: 'order_send', id: d.orderId, driverName: d.driver }), tx('خرج الطلب مع السائق', 'Order sent with the driver'))) setSendDialog(null);
+            }}>{tx('تأكيد', 'Confirm')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

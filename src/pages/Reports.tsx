@@ -676,6 +676,9 @@ function ReportsContent() {
         dailyProfit, pendingProfit: partner.pendingProfit,
         confirmedProfit: partner.confirmedProfit, totalProfitEarned: partner.totalProfitEarned,
         initialCapital: partner.initialCapital, totalWithdrawn: partner.totalWithdrawn,
+        phone: partner.phone, joinedDate: partner.joinedDate, sharesExpenses: partner.sharesExpenses,
+        expenseSharePercentage: partner.expenseSharePercentage, categoryShares: partner.categoryShares || [],
+        pendingDetails: partner.pendingProfitDetails || [],
         // Owner 2026-12-10: per partner — profits, losses (per invoice net share), expenses, capital and withdrawals in the period
         statement: buildPartnerStatement(partner, dateRange.from, dateRange.to),
       };
@@ -702,6 +705,73 @@ function ReportsContent() {
       hasData: partnerProfitData.some(p => p.totalProfitInPeriod > 0 || p.currentBalance > 0),
     };
   }, [dateRange, selectedPartnerId, cloudPartners, cloudCategories, t]);
+
+  // Owner 2026-12-10: a ready partners statement (PDF/Excel) — per partner a summary block, then every movement of the period
+  const buildPartnersStatementExport = useCallback(() => {
+    const reportCurr = getReportCurrency();
+    const currDef = getCurrencyDef(reportCurr.code);
+    const snap = { code: reportCurr.code, name: reportCurr.name, symbol: reportCurr.symbol, rate: reportCurr.isUsd ? 1 : reportCurr.rate, decimals: currDef.decimals };
+    const conv = (usd: number) => roundForCurrency((usd || 0) * snap.rate, snap.code);
+    const kindLabel: Record<string, string> = { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
+    const fmtAt = (at: string) => {
+      const d = new Date(at);
+      if (isNaN(d.getTime())) return at;
+      return `${toLocalDateString(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    const rows: Record<string, unknown>[] = [];
+    partnerReportData.partners.forEach(p => {
+      const st = p.statement;
+      const sumRow = (item: string, usd: number, notes = '') => rows.push({ partner: p.name, section: 'ملخص', date: '', item, ref: '', amount: conv(usd), notes });
+      const shareText = p.accessAll ? `عام ${p.sharePercentage}%` : 'تخصصي';
+      sumRow('الأرباح', st.profit, `${st.profitInvoices} فاتورة — ${shareText}`);
+      sumRow('الخسائر', st.loss, `${st.lossInvoices} فاتورة`);
+      sumRow('صافي الأرباح', st.netProfit);
+      sumRow('حصة المصاريف', -st.expenseShare);
+      sumRow('أرباح مسحوبة', -st.profitWithdrawals);
+      sumRow('رأس مال مودع', st.capitalDeposits);
+      sumRow('رأس مال مسحوب', -st.capitalWithdrawals);
+      if (st.balanceDeposits > 0) sumRow('إيداع للرصيد', st.balanceDeposits);
+      sumRow('الرصيد المتاح (حالياً)', p.currentBalance);
+      sumRow('رأس المال الحالي (حالياً)', p.currentCapital);
+      sumRow('أرباح معلقة (حالياً)', p.pendingProfit);
+      sumRow('إجمالي الأرباح المكتسبة (كل الفترات)', p.totalProfitEarned);
+      st.movements.forEach(m => rows.push({
+        partner: p.name, section: 'حركة', date: fmtAt(m.at), item: kindLabel[m.kind] || m.kind,
+        ref: m.ref ? `#${m.ref}` : '', amount: conv(m.amount), notes: m.notes || '',
+      }));
+      (p.pendingDetails || []).forEach(d => rows.push({
+        partner: p.name, section: 'معلق', date: d.createdAt ? fmtAt(d.createdAt) : '', item: 'ربح بيع آجل لم يُحصَّل',
+        ref: d.invoiceId ? `#${d.invoiceId}` : '', amount: conv(d.amount), notes: d.customerName || '',
+      }));
+    });
+    const s = partnerReportData.summary;
+    const totals = partnerReportData.partners.reduce((a, p) => ({
+      profit: a.profit + p.statement.profit, loss: a.loss + p.statement.loss, net: a.net + p.statement.netProfit,
+      exp: a.exp + p.statement.expenseShare,
+    }), { profit: 0, loss: 0, net: 0, exp: 0 });
+    return {
+      snap,
+      subtitle: `الفترة: ${dateRange.from} إلى ${dateRange.to} - العملة: ${snap.name} (${snap.symbol})${selectedPartnerId === 'all' ? ' - كل الشركاء' : ''}`,
+      summary: [
+        { label: 'الأرباح', value: formatReportAmount(totals.profit) },
+        { label: 'الخسائر', value: formatReportAmount(totals.loss) },
+        { label: 'صافي أرباح الشركاء', value: formatReportAmount(totals.net) },
+        { label: 'حصة المصاريف', value: formatReportAmount(totals.exp) },
+        { label: 'أرصدة الشركاء الحالية', value: formatReportAmount(s.totalCurrentBalance) },
+        { label: 'عدد الشركاء', value: s.partnersCount },
+      ],
+      columns: [
+        { header: 'الشريك', key: 'partner', width: 16 },
+        { header: 'القسم', key: 'section', width: 9 },
+        { header: 'التاريخ', key: 'date', width: 17 },
+        { header: 'البند / الحركة', key: 'item', width: 26 },
+        { header: 'الفاتورة', key: 'ref', width: 18 },
+        { header: `المبلغ (${snap.symbol})`, key: 'amount', width: 14, kind: 'money' as const },
+        { header: 'ملاحظات', key: 'notes', width: 28 },
+      ],
+      data: rows,
+    };
+  }, [partnerReportData, dateRange, selectedPartnerId]);
 
   // Expense report data
   const expenseReportData = useMemo(() => {
@@ -1849,7 +1919,17 @@ function ReportsContent() {
           })), storeInfo, currentSummary);
           break;
         }
-        case 'partners':
+        case 'partners': {
+          if (cloudPartners.length === 0) { toast.error(t('reports.noPartnersToExport')); return; }
+          const ex = buildPartnersStatementExport();
+          await exportToPDF({
+            title: 'كشف حساب الشركاء', reportType: 'كشف حساب الشركاء', subtitle: ex.subtitle,
+            storeName: storeInfo.name, storePhone: storeInfo.phone, storeAddress: storeInfo.address,
+            currency: ex.snap, summary: ex.summary, columns: ex.columns, data: ex.data,
+            orientation: 'landscape', fileName: `partners-statement-${dateRange.from}-to-${dateRange.to}.pdf`,
+          });
+          break;
+        }
         case 'partner-detailed': {
           if (cloudPartners.length === 0) { toast.error(t('reports.noPartnersToExport')); return; }
           await exportPartnersToPDF(cloudPartners.map(p => ({
@@ -1892,6 +1972,7 @@ function ReportsContent() {
     getFilteredDebtsForReport,
     getFilteredPurchasesForReport,
     getFilteredExpensesForReport,
+    buildPartnersStatementExport,
     isEn,
   ]);
 
@@ -2148,7 +2229,16 @@ function ReportsContent() {
           })), currentSummary);
           break;
         }
-        case 'partners':
+        case 'partners': {
+          if (cloudPartners.length === 0) { toast.error(t('reports.noPartnersToExport')); return; }
+          const ex = buildPartnersStatementExport();
+          await exportToExcel({
+            title: 'كشف حساب الشركاء', sheetName: 'كشف الشركاء', subtitle: ex.subtitle,
+            currency: ex.snap, summary: ex.summary, columns: ex.columns, data: ex.data,
+            fileName: `partners-statement-${dateRange.from}-to-${dateRange.to}.xlsx`,
+          });
+          break;
+        }
         case 'partner-detailed':
           await exportPartnersToExcel(cloudPartners.map(p => ({
             name: p.name, sharePercentage: p.sharePercentage, initialCapital: p.initialCapital,
@@ -2188,6 +2278,7 @@ function ReportsContent() {
     getFilteredDebtsForReport,
     getFilteredPurchasesForReport,
     getFilteredExpensesForReport,
+    buildPartnersStatementExport,
     isEn,
   ]);
 
@@ -3553,6 +3644,27 @@ function ReportsContent() {
                       </div>
                     </div>
 
+                    {/* Owner 2026-12-10: everything about the partner in one place — terms first */}
+                    <div className="flex flex-wrap gap-1.5 mb-4 text-xs">
+                      <span className="px-2.5 py-1 rounded-full bg-muted text-foreground">
+                        {partner.accessAll ? `${isEn ? 'General share' : 'نسبة عامة'}: ${partner.sharePercentage}%` : (isEn ? 'Category partner' : 'شريك تخصصي')}
+                      </span>
+                      {partner.categoryShares.filter(c => c.enabled).map(c => (
+                        <span key={c.categoryId} className="px-2.5 py-1 rounded-full bg-primary/10 text-primary">{c.categoryName}: {c.percentage}%</span>
+                      ))}
+                      <span className="px-2.5 py-1 rounded-full bg-muted text-foreground">
+                        {partner.sharesExpenses
+                          ? `${isEn ? 'Shares expenses' : 'يشارك بالمصاريف'}${partner.expenseSharePercentage ? `: ${partner.expenseSharePercentage}%` : ''}`
+                          : (isEn ? 'No expense share' : 'لا يشارك بالمصاريف')}
+                      </span>
+                      {partner.joinedDate && (
+                        <span className="px-2.5 py-1 rounded-full bg-muted text-muted-foreground">{isEn ? 'Joined' : 'منذ'} <span dir="ltr" className="inline-block tabular-nums">{toLocalDateString(partner.joinedDate)}</span></span>
+                      )}
+                      {partner.phone && (
+                        <span className="px-2.5 py-1 rounded-full bg-muted text-muted-foreground"><span dir="ltr" className="inline-block tabular-nums">{partner.phone}</span></span>
+                      )}
+                    </div>
+
                     <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "In the selected period" : "خلال الفترة المختارة"}</h4>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 mb-4">
                       {periodItems.map((it, i) => (
@@ -3602,6 +3714,26 @@ function ReportsContent() {
                               </div>
                             );
                           })}
+                        </div>
+                      </div>
+                    )}
+
+                    {partner.pendingDetails.length > 0 && (
+                      <div className="mb-4">
+                        <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "Pending profits (credit sales not collected yet)" : "أرباح معلقة (مبيعات آجلة لم تُحصَّل)"} ({partner.pendingDetails.length})</h4>
+                        <div className="space-y-1.5">
+                          {partner.pendingDetails.map((d, idx) => (
+                            <div key={idx} className="p-2.5 rounded-lg border border-warning/30 bg-warning/5 flex items-center justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {d.invoiceId && <span dir="ltr" className="inline-block font-mono tabular-nums">#{d.invoiceId}</span>}
+                                  {d.customerName && <span className="text-muted-foreground">{d.customerName}</span>}
+                                </div>
+                                {d.createdAt && <div dir="ltr" className="text-muted-foreground tabular-nums text-end sm:text-start">{fmtAt(d.createdAt)}</div>}
+                              </div>
+                              <span dir="ltr" className="inline-block font-bold tabular-nums text-sm text-warning shrink-0">{signed(d.amount)}</span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}

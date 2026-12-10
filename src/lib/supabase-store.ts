@@ -399,6 +399,8 @@ export const TABLE_ALLOWED_COLUMNS: Record<string, string[]> = {
     'unit', 'supplier', 'location', 'notes', 'description', 'warranty_months', 'track_serials',
     'serial_number', 'batch_number', 'weight', 'size', 'color', 'fabric_type',
     'author', 'publisher', 'table_number', 'order_notes',
+    // Restaurant item kind (D-58, migration 20261210100000): it was missing here, so every saved kind was dropped (owner test 2026-12-10)
+    'item_kind',
     'created_at', 'updated_at'
   ],
   profit_records: [

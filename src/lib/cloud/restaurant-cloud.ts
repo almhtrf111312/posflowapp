@@ -9,8 +9,8 @@ import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isNetworkFailure } from '@/lib/store-credit-op';
 import { deviceNowMs } from '@/lib/device-clock';
 import {
-  RESTAURANT_QUEUE_TYPE, fromServerRows, isRestaurantRefusal, ordersPaidByCart, restaurantOpRequest, submitRestaurantOp, uncoveredOrderItems, withPendingOps,
-  type OrderCartLine, type PayCartLine, type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
+  RESTAURANT_QUEUE_TYPE, RESTAURANT_SYSTEM_BARCODES, fromServerRows, isRestaurantRefusal, ordersPaidByCart, restaurantOpRequest, submitRestaurantOp, uncoveredOrderItems, withPendingOps,
+  type OrderCartLine, type PayCartLine, type PayExtraKind, type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
 } from '@/lib/restaurant-orders';
 
 export const RESTAURANT_UPDATED = EVENTS.RESTAURANT_UPDATED;
@@ -186,4 +186,33 @@ export function takeRestaurantPayRequest(): RestaurantPayRequest | null {
     if (!r || !r.orderId || !Array.isArray(r.lines) || !(Date.now() - Number(r.at) < 10 * 60 * 1000)) return null;
     return r;
   } catch { return null; }
+}
+
+// Phase 2: the three system items (tip, service charge, delivery fee). Found by their fixed barcode; the owner's device creates
+// the missing ones once (kind 'dish': not counted so quantity 0 is fine, cost 0, price 0 — each sale line carries its own amount).
+const SYSTEM_ITEM_NAMES: Record<PayExtraKind, string> = { service: 'رسوم خدمة', delivery: 'أجرة توصيل', tip: 'بقشيش' };
+
+export function findRestaurantSystemItems(products: { id: string; name: string; barcode?: string | null }[]): Partial<Record<PayExtraKind, { id: string; name: string }>> {
+  const out: Partial<Record<PayExtraKind, { id: string; name: string }>> = {};
+  for (const kind of Object.keys(RESTAURANT_SYSTEM_BARCODES) as PayExtraKind[]) {
+    const p = products.find(x => x.barcode === RESTAURANT_SYSTEM_BARCODES[kind]);
+    if (p) out[kind] = { id: p.id, name: p.name };
+  }
+  return out;
+}
+
+/** Creates the missing system items (owner only; a cashier without the products permission would be refused by the server). */
+export async function ensureRestaurantSystemItems(products: { id: string; name: string; barcode?: string | null }[]): Promise<number> {
+  const have = findRestaurantSystemItems(products);
+  const { addProductCloud } = await import('./products-cloud');
+  let created = 0;
+  for (const kind of Object.keys(RESTAURANT_SYSTEM_BARCODES) as PayExtraKind[]) {
+    if (have[kind]) continue;
+    const p = await addProductCloud({
+      name: SYSTEM_ITEM_NAMES[kind], barcode: RESTAURANT_SYSTEM_BARCODES[kind], category: 'خدمات المطعم',
+      costPrice: 0, salePrice: 0, quantity: 0, itemKind: 'dish',
+    });
+    if (p) created++;
+  }
+  return created;
 }

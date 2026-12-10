@@ -1,7 +1,7 @@
 // Restaurant tables and orders (owner 2026-12-10, docs/HANDOFF.md R-4..R-9). Runs the REAL module src/lib/restaurant-orders.ts
 // that the tables screen, the cloud layer and the queue replay use; the server rules are golden RO (migration 20261210110000).
 import {
-  applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
+  applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, payExtras, payExtraCartLines, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
   withPendingOps, fromServerRows, type RestaurantOp, type RestaurantState, type RestaurantRequest,
 } from '../restaurant-orders';
 
@@ -168,6 +168,26 @@ const run = async () => {
   ok('a paid order frees its table at once and is final (no item, no cancel)', !tableBoard(paid)[0].busy
     && applyRestaurantOp(paid, op({ kind: 'order_cancel', id: O1 })).orders[0].status === 'paid'
     && applyRestaurantOp(paid, op({ kind: 'item_add', id: u(47), orderId: O1, productId: P1, productName: 'x', unitPrice: 1, quantity: 1 })).items.length === paid.items.length);
+
+  // --- Phase 2: tip (R-10a), service charge (R-14), delivery fee (R-11a) as sale lines ---
+  const ex = payExtras({ orderType: 'table', subtotalUsd: 33.33, servicePct: 10, tipUsd: 2 });
+  ok('R-14: table order gets the settings percentage of its items (10% of 33.33 = 3.333), R-10a tip added',
+    ex.length === 2 && ex[0].kind === 'service' && ex[0].amountUsd === 3.333 && ex[1].kind === 'tip' && ex[1].amountUsd === 2);
+  ok('service charge off (0%) adds nothing; takeaway never gets the service charge',
+    payExtras({ orderType: 'table', subtotalUsd: 50, servicePct: 0 }).length === 0 && payExtras({ orderType: 'takeaway', subtotalUsd: 50, servicePct: 10 }).length === 0);
+  const dx = payExtras({ orderType: 'delivery', subtotalUsd: 20, servicePct: 10, deliveryFeeUsd: 1.5 });
+  ok('R-11a: delivery fee only on a delivery order (free = 0 adds nothing); no service charge on delivery',
+    dx.length === 1 && dx[0].kind === 'delivery' && dx[0].amountUsd === 1.5 && payExtras({ orderType: 'delivery', subtotalUsd: 20, servicePct: 0, deliveryFeeUsd: 0 }).length === 0
+    && payExtras({ orderType: 'table', subtotalUsd: 20, servicePct: 0, deliveryFeeUsd: 3 }).length === 0);
+  ok('negative amounts and a percentage outside 0..100 are refused',
+    throws(() => payExtras({ orderType: 'table', subtotalUsd: 1, servicePct: 101 })) && throws(() => payExtras({ orderType: 'table', subtotalUsd: 1, servicePct: -1 }))
+    && throws(() => payExtras({ orderType: 'table', subtotalUsd: 1, servicePct: 0, tipUsd: -1 })) && throws(() => payExtras({ orderType: 'delivery', subtotalUsd: 1, servicePct: 0, deliveryFeeUsd: -2 })));
+  const SV = u(61), TP = u(62);
+  const xl = payExtraCartLines(ex, { service: { id: SV, name: 'رسوم خدمة' }, tip: { id: TP, name: 'بقشيش' } });
+  ok('extras become one cart line each on their system item, quantity 1, exact amount',
+    xl.lines.length === 2 && xl.lines[0].productId === SV && xl.lines[0].unitPrice === 3.333 && xl.lines[0].quantity === 1 && xl.lines[1].productId === TP && xl.missing.length === 0);
+  ok('an extra whose system item is missing is reported, never dropped silently',
+    payExtraCartLines(dx, { tip: { id: TP, name: 'بقشيش' } }).missing.join() === 'delivery');
 
   console.log(`\nPassed Cases: ${passed}`);
   console.log(`Failed Cases: ${failed}`);

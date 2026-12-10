@@ -306,3 +306,43 @@ export async function submitRestaurantOp(op: RestaurantOp, ownerId: string, deps
   }
   return req.mode === 'update' && res.rows === 0 ? 'unchanged' : 'done';
 }
+
+// ---- Phase 2 (owner answers 2026-12-10, docs/HANDOFF.md §3a): tip, service charge, delivery fee ----
+// They are extra lines of the SAME atomic POS sale, on three system items of kind 'dish' (not counted, cost 0): the sale's
+// existing rules then post them as revenue and profit, cash into the drawer, partner shares, and reverse them on a refund.
+export type PayExtraKind = 'service' | 'delivery' | 'tip';
+/** Fixed barcodes that identify the store's system items (one each, created once by the owner). */
+export const RESTAURANT_SYSTEM_BARCODES: Record<PayExtraKind, string> = {
+  service: 'POSFLOW-RESTAURANT-SERVICE', delivery: 'POSFLOW-RESTAURANT-DELIVERY', tip: 'POSFLOW-RESTAURANT-TIP',
+};
+export interface PayExtrasInput { orderType: OrderType; subtotalUsd: number; servicePct: number; deliveryFeeUsd?: number; tipUsd?: number }
+
+/**
+ * The extra charges of one order at payment, in USD (8 decimals), zero ones left out:
+ * service = R-14: the settings percentage of the order's items, table orders only; delivery = R-11a: typed fee, delivery orders
+ * only; tip = R-10a: typed amount, any order. A negative amount or a percentage outside 0..100 is refused.
+ */
+export function payExtras(i: PayExtrasInput): { kind: PayExtraKind; amountUsd: number }[] {
+  const pct = Number(i.servicePct) || 0, fee = Number(i.deliveryFeeUsd) || 0, tip = Number(i.tipUsd) || 0, sub = Number(i.subtotalUsd) || 0;
+  if (pct < 0 || pct > 100) throw new Error('نسبة الخدمة يجب أن تكون بين 0 و100');
+  if (fee < 0) throw new Error('أجرة التوصيل لا تكون سالبة');
+  if (tip < 0) throw new Error('البقشيش لا يكون سالباً');
+  if (sub < 0) throw new Error('مجموع الطلب غير صالح');
+  const out: { kind: PayExtraKind; amountUsd: number }[] = [];
+  const service = i.orderType === 'table' ? round8(sub * pct / 100) : 0;
+  if (service > 0) out.push({ kind: 'service', amountUsd: service });
+  if (i.orderType === 'delivery' && round8(fee) > 0) out.push({ kind: 'delivery', amountUsd: round8(fee) });
+  if (round8(tip) > 0) out.push({ kind: 'tip', amountUsd: round8(tip) });
+  return out;
+}
+
+/** The extras as POS cart lines on the system items; an extra whose system item is missing is returned in `missing` (never dropped silently). */
+export function payExtraCartLines(extras: { kind: PayExtraKind; amountUsd: number }[], systemItems: Partial<Record<PayExtraKind, { id: string; name: string }>>): { lines: OrderCartLine[]; missing: PayExtraKind[] } {
+  const lines: OrderCartLine[] = [], missing: PayExtraKind[] = [];
+  for (const e of extras) {
+    const item = systemItems[e.kind];
+    if (!item || !isUuid(item.id)) { missing.push(e.kind); continue; }
+    lines.push({ productId: item.id, quantity: 1, unitPrice: round8(e.amountUsd), productName: item.name });
+  }
+  return { lines, missing };
+}

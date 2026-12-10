@@ -3,7 +3,7 @@
 // order. The owner adds, renames and removes tables. No money here: paying a table is the POS checkout (phase 1.4).
 // Works offline: every action is queued and shown at once (restaurant-cloud).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
+import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Percent, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -20,13 +20,22 @@ import { EVENTS, subscribeToEvent } from '@/lib/events';
 import { deviceNowMs } from '@/lib/device-clock';
 import { isItemSellable } from '@/lib/restaurant-items';
 import { loadProductsCloud, type Product } from '@/lib/cloud/products-cloud';
-import { loadRestaurantState, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
-import { externalOrders, orderCartLines, orderTotal, tableBoard, type RestaurantOrder, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
+import { ensureRestaurantSystemItems, findRestaurantSystemItems, loadRestaurantState, requestRestaurantPay, restaurantView, runRestaurantOp, RESTAURANT_UPDATED } from '@/lib/cloud/restaurant-cloud';
+import { externalOrders, orderCartLines, orderTotal, payExtraCartLines, payExtras, RESTAURANT_SYSTEM_BARCODES, tableBoard, type PayExtraKind, type RestaurantOrder, type RestaurantState, type RestaurantSubmitResult } from '@/lib/restaurant-orders';
+import { round8, toUsd } from '@/lib/money-engine';
+import { getActiveStoreCurrency } from '@/lib/currencies';
 
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
 // R-5: only the main device takes the money. Set once on that device by the owner (this device only; never synced).
 const MAIN_DEVICE_KEY = 'posflow_restaurant_main_device';
 const readMainDevice = () => { try { return localStorage.getItem(MAIN_DEVICE_KEY) === '1'; } catch { return false; } };
+// Phase 2 (owner 2026-12-10): one service-charge percentage for every table (0 = off), set by the owner on the main device
+// (the only device that takes payment, R-5). Kept on that device only; never synced.
+const SERVICE_PCT_KEY = 'posflow_restaurant_service_pct';
+const readServicePct = () => { try { const v = Number(localStorage.getItem(SERVICE_PCT_KEY)); return Number.isFinite(v) && v > 0 && v <= 100 ? v : 0; } catch { return 0; } };
+const SYSTEM_BARCODES = new Set(Object.values(RESTAURANT_SYSTEM_BARCODES));
+/** A typed amount: empty = 0; anything else must be a finite number ≥ 0 (null = invalid). */
+const parseAmount = (v: string): number | null => { const t = v.trim().replace(',', '.'); if (!t) return 0; const n = Number(t); return Number.isFinite(n) && n >= 0 ? n : null; };
 
 function minutesSince(iso: string | null | undefined): number | null {
   const t = iso ? Date.parse(iso) : NaN;
@@ -48,6 +57,17 @@ export default function RestaurantTables() {
     try { if (next) localStorage.setItem(MAIN_DEVICE_KEY, '1'); else localStorage.removeItem(MAIN_DEVICE_KEY); } catch { /* not saved */ }
     setIsMainDevice(next);
   };
+  const [servicePct, setServicePct] = useState(readServicePct);
+  const [serviceDialog, setServiceDialog] = useState<string | null>(null);
+  const saveServicePct = () => {
+    const n = parseAmount(serviceDialog ?? '');
+    if (n === null || n > 100) { showSmartToast({ type: 'error', title: tx('نسبة غير صحيحة', 'Invalid percentage'), description: tx('من 0 إلى 100. صفر = إيقاف.', 'From 0 to 100. Zero = off.') } as never); return; }
+    try { if (n > 0) localStorage.setItem(SERVICE_PCT_KEY, String(n)); else localStorage.removeItem(SERVICE_PCT_KEY); } catch { /* not saved */ }
+    setServicePct(n > 0 ? n : 0);
+    setServiceDialog(null);
+  };
+  // Pay dialog (phase 2): tip and delivery fee typed in the store's active currency, converted to USD (the accounting base).
+  const [payDialog, setPayDialog] = useState<{ orderId: string; label: string; tip: string; deliveryFee: string } | null>(null);
 
   const [base, setBase] = useState<RestaurantState>(EMPTY);
   const [fromServer, setFromServer] = useState(true);
@@ -98,7 +118,7 @@ export default function RestaurantTables() {
   const external = useMemo(() => externalOrders(view), [view]);
   const sellable = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter(p => isItemSellable(p, 'restaurant'))
+    return products.filter(p => isItemSellable(p, 'restaurant') && !SYSTEM_BARCODES.has(p.barcode))
       .filter(p => !q || p.name.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q))
       .slice(0, 60);
   }, [products, search]);
@@ -166,6 +186,57 @@ export default function RestaurantTables() {
 
   const money = (usd: number) => formatCurrency(usd);
 
+  // Phase 2 pay step: the extras (service %, delivery fee, tip) become lines of the SAME sale on the 3 system items (D-59).
+  const payOrder = payDialog ? view.orders.find(o => o.id === payDialog.orderId) || null : null;
+  const paySubtotal = payDialog ? orderTotal(view, payDialog.orderId) : 0;
+  const payCurrency = getActiveStoreCurrency();
+  const payCalc = (() => {
+    if (!payDialog || !payOrder) return null;
+    const tip = parseAmount(payDialog.tip), fee = parseAmount(payDialog.deliveryFee);
+    if (tip === null || fee === null) return null;
+    try {
+      const extras = payExtras({ orderType: payOrder.orderType, subtotalUsd: paySubtotal, servicePct,
+        deliveryFeeUsd: toUsd(fee, payCurrency.code), tipUsd: toUsd(tip, payCurrency.code) });
+      return { extras, totalUsd: round8(extras.reduce((t, e) => t + e.amountUsd, paySubtotal)) };
+    } catch { return null; }
+  })();
+  const extraName = (k: PayExtraKind) => k === 'service' ? tx('رسوم خدمة', 'Service charge') : k === 'delivery' ? tx('أجرة توصيل', 'Delivery fee') : tx('بقشيش', 'Tip');
+
+  const confirmPay = async () => {
+    const d = payDialog;
+    if (!d || !payOrder || !payCalc) return;
+    if (products.length === 0) {
+      showSmartToast({ type: 'error', title: tx('الأصناف لم تُحمّل بعد', 'Items are not loaded yet'), description: tx('انتظر لحظة ثم أعد المحاولة.', 'Wait a moment and try again.') } as never);
+      return;
+    }
+    let current = products;
+    let systemItems = findRestaurantSystemItems(current);
+    if (canManageTables && payCalc.extras.some(e => !systemItems[e.kind])) {
+      // The owner's device creates the missing system items once (a cashier cannot add items; the server would refuse it).
+      setBusy(true);
+      try {
+        await ensureRestaurantSystemItems(current);
+        current = await loadProductsCloud();
+        setProducts(current);
+        systemItems = findRestaurantSystemItems(current);
+      } catch (e) {
+        console.error('[Restaurant] system items create failed:', e);
+      } finally { setBusy(false); }
+    }
+    const extra = payExtraCartLines(payCalc.extras, systemItems);
+    if (extra.missing.length > 0) {
+      // Never send the order without an amount the customer is paying (it would be lost from the drawer and the reports).
+      showSmartToast({ type: 'error', title: tx('بنود غير جاهزة', 'Items not ready'),
+        description: `${extra.missing.map(extraName).join('، ')} — ${tx('افتح شاشة الطاولات من حساب المالك مرة واحدة لإنشائها.', 'Open the tables screen once from the owner account to create them.')}` } as never);
+      return;
+    }
+    const out = orderCartLines(view, d.orderId, new Set(current.map(p => p.id)));
+    requestRestaurantPay({ orderId: d.orderId, label: d.label, lines: [...out.lines, ...extra.lines], missing: out.missing });
+    setPayDialog(null);
+    closeOrderDialog();
+    navigate('/');
+  };
+
   const saveExternal = async () => {
     if (!extDialog) return;
     const id = crypto.randomUUID();
@@ -187,6 +258,10 @@ export default function RestaurantTables() {
             <Button variant={isMainDevice ? 'default' : 'outline'} onClick={toggleMainDevice}
               title={tx('الجهاز الرئيسي فقط يقبض ثمن الطاولات', 'Only the main device takes payment for tables')}>
               <MonitorSmartphone className="w-4 h-4 me-1" />{isMainDevice ? tx('هذا الجهاز رئيسي', 'Main device') : tx('اجعل هذا الجهاز رئيسياً', 'Make this the main device')}
+            </Button>
+            <Button variant="outline" onClick={() => setServiceDialog(servicePct > 0 ? String(servicePct) : '')}
+              title={tx('نسبة رسوم الخدمة لكل الطاولات (هذا الجهاز)', 'Service charge for every table (this device)')}>
+              <Percent className="w-4 h-4 me-1" />{servicePct > 0 ? tx(`رسوم الخدمة ${servicePct}%`, `Service ${servicePct}%`) : tx('رسوم الخدمة: متوقفة', 'Service charge: off')}
             </Button>
             <Button onClick={() => setTableDialog({ mode: 'add', name: '' })} disabled={busy}>
               <Plus className="w-4 h-4 me-1" />{tx('إضافة طاولة', 'Add table')}
@@ -381,12 +456,9 @@ export default function RestaurantTables() {
               <>
                 {isMainDevice && (
                   <Button disabled={busy || orderTotal(view, activeOrder.id) <= 0} onClick={() => {
-                    const out = orderCartLines(view, activeOrder.id, new Set(products.map(p => p.id)));
                     const idx = tableOrders.findIndex(o => o.id === activeOrder.id);
                     const label = `${dialogTitle}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
-                    requestRestaurantPay({ orderId: activeOrder.id, label, lines: out.lines, missing: out.missing });
-                    closeOrderDialog();
-                    navigate('/');
+                    setPayDialog({ orderId: activeOrder.id, label, tip: '', deliveryFee: '' });
                   }}>
                     <CreditCard className="w-4 h-4 me-1" />{tx('دفع على نقطة البيع', 'Pay at the POS')}
                   </Button>
@@ -485,6 +557,57 @@ export default function RestaurantTables() {
               const d = sendDialog;
               if (d && await act(() => runRestaurantOp({ kind: 'order_send', id: d.orderId, driverName: d.driver }), tx('خرج الطلب مع السائق', 'Order sent with the driver'))) setSendDialog(null);
             }}>{tx('تأكيد', 'Confirm')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pay step (phase 2): service charge, delivery fee, tip → lines of the same sale */}
+      <Dialog open={!!payDialog} onOpenChange={(v) => { if (!v) setPayDialog(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>{tx('دفع', 'Pay')}: {payDialog?.label}</DialogTitle></DialogHeader>
+          <DialogBody className="space-y-3">
+            <div className="flex justify-between text-sm"><span>{tx('مجموع الطلب', 'Order total')}</span><span className="font-semibold">{money(paySubtotal)}</span></div>
+            {payOrder?.orderType === 'table' && (
+              <div className="flex justify-between text-sm text-muted-foreground">
+                <span>{servicePct > 0 ? tx(`رسوم خدمة ${servicePct}%`, `Service charge ${servicePct}%`) : tx('رسوم الخدمة متوقفة', 'Service charge is off')}</span>
+                {servicePct > 0 && <span>{money(payCalc?.extras.find(e => e.kind === 'service')?.amountUsd ?? 0)}</span>}
+              </div>
+            )}
+            {payOrder?.orderType === 'delivery' && (
+              <div className="space-y-1">
+                <div className="text-sm">{tx('أجرة التوصيل', 'Delivery fee')} ({payCurrency.code}) <span className="text-xs text-muted-foreground">{tx('اتركها فارغة = مجاني', 'empty = free')}</span></div>
+                <Input inputMode="decimal" value={payDialog?.deliveryFee ?? ''} onChange={e => setPayDialog(d => d ? { ...d, deliveryFee: e.target.value } : d)} />
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="text-sm">{tx('بقشيش', 'Tip')} ({payCurrency.code}){payOrder?.openedByName ? <span className="text-xs text-muted-foreground"> · {tx('للنادل', 'for')} {payOrder.openedByName}</span> : null}</div>
+              <Input inputMode="decimal" value={payDialog?.tip ?? ''} onChange={e => setPayDialog(d => d ? { ...d, tip: e.target.value } : d)} />
+            </div>
+            {!payCalc && payOrder && <div className="text-sm text-destructive">{tx('مبلغ غير صحيح.', 'Invalid amount.')}</div>}
+            <div className="flex justify-between border-t pt-2"><span>{tx('المطلوب', 'To pay')}</span><span className="font-bold">{money(payCalc?.totalUsd ?? paySubtotal)}</span></div>
+            <div className="text-xs text-muted-foreground">{tx('أي خصم أو ضريبة في نقطة البيع يُطبّق على الفاتورة كلها، ومنها هذه البنود.', 'A discount or tax at the POS applies to the whole invoice, these lines included.')}</div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPayDialog(null)}>{tx('رجوع', 'Back')}</Button>
+            <Button disabled={busy || !payCalc} onClick={() => void confirmPay()}>
+              {busy ? <Loader2 className="w-4 h-4 me-1 animate-spin" /> : <CreditCard className="w-4 h-4 me-1" />}{tx('إلى نقطة البيع', 'To the POS')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Service charge percentage (owner, this device) */}
+      <Dialog open={serviceDialog !== null} onOpenChange={(v) => { if (!v) setServiceDialog(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>{tx('رسوم الخدمة', 'Service charge')}</DialogTitle></DialogHeader>
+          <DialogBody className="space-y-2">
+            <div className="text-sm text-muted-foreground">{tx('نسبة تُضاف على كل طلبات الطاولات (لا السفري ولا التوصيل). صفر أو فارغ = إيقاف. تُحفظ على هذا الجهاز: اضبطها على الجهاز الرئيسي.', 'A percentage added to every table order (not takeaway or delivery). Zero or empty = off. Saved on this device: set it on the main device.')}</div>
+            <Input autoFocus inputMode="decimal" value={serviceDialog ?? ''} placeholder="10" onChange={e => setServiceDialog(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') saveServicePct(); }} />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setServiceDialog(null)}>{tx('رجوع', 'Back')}</Button>
+            <Button onClick={saveServicePct}>{tx('حفظ', 'Save')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -4,6 +4,7 @@ const sb = supabase;
 import { getCurrentUserId } from '../supabase-store';
 import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { addToQueue, getPendingOperations } from '../sync-queue';
+import { toLocalDateString } from '../date-utils';
 
 // ---- Offline / weak network (owner 2026-12-06): the last members list is kept on the device, and members added without
 // a connection wait in the queue ('library_member_create', client id, replay upserts by id).
@@ -297,7 +298,7 @@ export const returnLoanCloud = async (id: string, lateFee: number = 0): Promise<
     .from('book_loans')
     .update({
       status: 'returned',
-      return_date: new Date().toISOString().split('T')[0],
+      return_date: toLocalDateString(new Date()),
       late_fee: lateFee,
     })
     .eq('id', id);

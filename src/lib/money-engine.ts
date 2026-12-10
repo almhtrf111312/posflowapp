@@ -498,6 +498,12 @@ export function editableCurrencyPrice(usd: number, code: string, rate: number): 
   return toUsd(units, code, rate) === round8(usd) ? units : usd * rate;
 }
 
+/** Prefill text for an editable price field: empty when the product has no price (an empty sale price means «same as cost»). */
+export function editablePriceText(usd: number | null | undefined, code: string, rate: number): string {
+  const n = Number(usd);
+  return Number.isFinite(n) && n > 0 ? String(editableCurrencyPrice(n, code, rate)) : '';
+}
+
 export function formatAmount(
   amountInTargetCurrency: number,
   code?: string | null,

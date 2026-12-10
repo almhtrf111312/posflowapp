@@ -1,4 +1,4 @@
-import { capitalMaxInForeign, capitalOriginalRate, capitalUsdFromForeign, partnerDeleteRefusal, profitUsdFromForeign } from '../partner-fx';
+import { capitalMaxInForeign, capitalOriginalRate, capitalUsdFromForeign, partnerDeleteRefusal, profitUsdFromForeign, withdrawAllAmount } from '../partner-fx';
 
 let failed = 0;
 let passed = 0;
@@ -31,6 +31,15 @@ eq('delete refused with profit balance', partnerDeleteRefusal({ currentCapital: 
 eq('delete refused with pending profit (debts not yet paid)', partnerDeleteRefusal({ pendingProfit: 2 }) ? 1 : 0, 1);
 eq('delete refused with a negative balance too', partnerDeleteRefusal({ currentBalance: -3 }) ? 1 : 0, 1);
 eq('delete allowed when everything is settled', partnerDeleteRefusal({ currentCapital: 0, currentBalance: 0.001, pendingProfit: 0 }) ? 1 : 0, 0);
+
+// Round 6 (2026-12-10): «withdraw all» never asks for more than the balance. The server refuses amount > current_balance with no
+// tolerance, so the old half-up rounding (0.61725 USD -> 0.62) was always refused («رصيد أرباح الشريك لا يكفي»).
+eq('USD all-profit keeps the exact 8-decimal balance', withdrawAllAmount(0.61725, 'USD', 2), 0.61725, 0);
+eq('SAR all-profit is floored to 2 decimals (2.469 -> 2.46)', withdrawAllAmount(2.469, 'SAR', 2), 2.46, 0);
+eq('an exact 2.47 stays 2.47 (no float floor loss)', withdrawAllAmount(2.47, 'SAR', 2), 2.47, 0);
+eq('a 0-decimal currency is floored to whole units (808.6 -> 808)', withdrawAllAmount(808.6, 'IQD', 0), 808, 0);
+eq('nothing to withdraw = 0', withdrawAllAmount(0, 'USD', 2) + withdrawAllAmount(-1, 'SAR', 2) + withdrawAllAmount(Number.NaN, 'SAR', 2), 0, 0);
+eq('the SAR amount sent is within the balance at today 4', profitUsdFromForeign(withdrawAllAmount(0.61725 * 4, 'SAR', 2), 4) <= 0.61725 ? 1 : 0, 1, 0);
 
 console.log(`${failed ? 'FAIL' : 'PASS'} partner-fx: ${passed} passed, ${failed} failed`);
 console.log(`Passed Cases: ${passed}`);

@@ -54,6 +54,7 @@ import { emitEvent, EVENTS } from '@/lib/events';
 import { checkRealInternetAccess, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { addProductCloud } from '@/lib/cloud/products-cloud';
 import { loadCapitalState, withdrawCapital } from '@/lib/capital-store';
+import { toLocalDateString } from '@/lib/date-utils';
 
 interface PurchaseInvoiceDialogProps {
   open: boolean;
@@ -82,7 +83,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
   const [newSupplier, setNewSupplier] = useState(false);
   const [paidFrom, setPaidFrom] = useState<'drawer' | 'external'>('drawer');
   const activeShift = getCashDrawerId();
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [invoiceDate, setInvoiceDate] = useState(toLocalDateString(new Date()));
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit'>('cash');
   // Cash paid in any currency enabled in Settings (owner rule: USD + the enabled currencies apply everywhere).
@@ -128,7 +129,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
       setInvoiceNumber('');
       setSupplierName('');
       setSupplierCompany('');
-      setInvoiceDate(new Date().toISOString().split('T')[0]);
+      setInvoiceDate(toLocalDateString(new Date()));
       setNotes('');
       setPaymentMethod('cash');
       setCurrentInvoice(null);

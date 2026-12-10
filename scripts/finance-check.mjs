@@ -64,6 +64,7 @@ const REGISTERED = [
   { file: 'data-epoch.test.ts', kind: 'production', covers: 'KD-08 change (owner 2026-12-10): a device whose store was reset elsewhere wipes its local data (unsent queue too) but keeps the session: no sign-out, new number stored, setup flag kept, one reload with a notice, no reload loop when the number cannot be saved, nothing offline' },
   { file: 'partner-statement.test.ts', kind: 'production', covers: 'owner request 2026-12-10: partners report per partner — profits and losses = per-invoice net share in the period (sum = the old period profit), expense share, capital deposits/withdrawals, profit withdrawals (capital rows not counted twice); live ledgers of شريك1 (12.5 / 50 / 3)' },
   { file: 'invoice-day.test.ts', kind: 'production', covers: 'owner screenshot 2026-12-10 02:12 (UTC+3): the Invoices page «today» / month / year / chosen day use the device-local day only (was: the UTC day too, so yesterday\'s invoice 00111 counted as today: $62 instead of the daily closing\'s $42)' },
+  { file: 'local-day-dates.test.ts', kind: 'production', covers: 'round 6: debts use the store\'s local day (Riyadh 00:30 = 11 Dec): a debt due yesterday is overdue at once, default due date = 30 local days (was the UTC day: overdue 3 hours late, due date one day short)' },
   { file: 'comprehensive-accounting-audit.test.ts', kind: 'model', covers: 'accounting spec model (self-contained; see KD-02)' },
 ];
 // Not financial: allowed to exist outside the gate. Anything else unlisted fails the gate.

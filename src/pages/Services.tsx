@@ -49,6 +49,7 @@ import { EVENTS, emitEvent } from '@/lib/events';
 import { useLanguage } from '@/hooks/language-context';
 import { useAuth } from '@/hooks/auth-context';
 import { useDeferWhileHidden } from '@/contexts/page-activity-context';
+import { toLocalDateString } from '@/lib/date-utils';
 
 interface RepairRequest {
   id: string;
@@ -158,7 +159,7 @@ function cloudRowToRequest(row: CloudMaintenanceRow): RepairRequest {
     estimatedCost: meta.estimatedCost ?? (row.service_price !== null ? Number(row.service_price) : undefined),
     finalCost: meta.finalCost ?? (row.service_price !== null ? Number(row.service_price) : undefined),
     status: (row.status as RepairRequest['status']) || 'pending',
-    createdAt: row.created_at ? row.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+    createdAt: toLocalDateString(row.created_at || new Date()),
     estimatedDate: meta.estimatedDate,
     completedAt: meta.completedAt,
     notes: meta.notes,
@@ -406,7 +407,7 @@ export default function Services() {
       notes: formData.notes || undefined,
       technician: formData.technician || undefined,
       status: 'pending',
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: toLocalDateString(new Date()),
       createdById: user?.id,
       createdByName: profile?.full_name || user?.email?.split('@')[0] || undefined,
     };
@@ -492,7 +493,7 @@ export default function Services() {
     const updates: Partial<RepairRequest> = { status: newStatus };
 
     if (newStatus === 'completed') {
-      updates.completedAt = new Date().toISOString().split('T')[0];
+      updates.completedAt = toLocalDateString(new Date());
     }
 
     const updatedStatusReq: RepairRequest = { ...request, ...updates };
@@ -514,7 +515,7 @@ export default function Services() {
       amountReceived: deliveryData.amountReceived,
       profit,
       paymentType: deliveryData.paymentType,
-      deliveredAt: new Date().toISOString().split('T')[0],
+      deliveredAt: toLocalDateString(new Date()),
       finalCost: deliveryData.amountReceived,
     };
 

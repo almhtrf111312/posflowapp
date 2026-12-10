@@ -1,4 +1,5 @@
 import { emitEvent, EVENTS } from './events';
+import { toLocalDateString } from './date-utils';
 
 const PARTNERS_STORAGE_KEY = 'posflow_partners_v1';
 
@@ -570,7 +571,7 @@ export const addPartner = (partnerData: Omit<Partner, 'id' | 'joinedDate' | 'pro
   const newPartner: Partner = {
     ...partnerData,
     id: Date.now().toString(),
-    joinedDate: new Date().toISOString().split('T')[0],
+    joinedDate: toLocalDateString(new Date()),
     profitHistory: [],
     withdrawalHistory: [],
     capitalWithdrawals: [],

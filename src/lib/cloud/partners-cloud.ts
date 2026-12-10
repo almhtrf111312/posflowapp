@@ -13,6 +13,7 @@ import { emitEvent, EVENTS } from '../events';
 import { addToQueueIfNotExists, addToQueue, getPendingOperations } from '../sync-queue';
 import { toast } from '@/lib/sonner-bridge';
 import { supabase } from '@/integrations/supabase/client';
+import { toLocalDateString } from '../date-utils';
 const sb = supabase;
 
 export interface CategoryShare {
@@ -400,7 +401,7 @@ export const addPartnerCloud = async (
     expense_history: [],
     capital_history: [],
     withdrawal_history: [],
-    joined_date: partnerData.joinedDate || new Date().toISOString().split('T')[0],
+    joined_date: partnerData.joinedDate || toLocalDateString(new Date()),
   };
 
   // Offline / server not answering: only a partner WITHOUT starting capital (capital deposits are online-only, F-23),

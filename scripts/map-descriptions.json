@@ -290,7 +290,7 @@
   "src/lib/locales/fa.ts": "Persian translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release.",
   "src/lib/locales/ku.ts": "Kurdish translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release.",
   "src/lib/locales/tr.ts": "Turkish translation dictionary — DISABLED (not in the language picker; incomplete, W-13). Kept for a later release.",
-  "src/lib/money-engine.ts": "Currency and rate engine: definitions, snapshots, conversion (USD base).",
+  "src/lib/money-engine.ts": "Currency and rate engine: definitions, snapshots, conversion (USD base); editable price prefill keeps precision, empty when no price.",
   "src/lib/native-key.ts": "Hardware-backed storage key init (Android).",
   "src/lib/occurred-at.ts": "W-19: the time a queued operation was made (queue time) and the RPC arguments with _occurred_at (sent only by queue replays; the server clamps it).",
   "src/lib/native-notifications.ts": "Android notification channels, permissions, local notifications.",
@@ -418,7 +418,7 @@
   "src/lib/debt-fx.ts": "Debt FX policy (F-27): credit foreign-currency debt payments at the invoice rate, FX difference, max payable",
   "src/lib/__tests__/debt-fx.test.ts": "Production test for debt-fx (finance gate)",
   "src/lib/__tests__/drawer-currency.test.ts": "Production test for D-44 (drawer currency never negative: device check, offline exchange queue, queue parking) (finance gate)",
-  "src/lib/partner-fx.ts": "Partner currency rules (D-10): capital at the original deposit rate, profit at today rate",
+  "src/lib/partner-fx.ts": "Partner currency rules (D-10): capital at the original deposit rate, profit at today rate; «withdraw all» amount never above the balance",
   "src/lib/__tests__/partner-fx.test.ts": "Production test for partner-fx (finance gate)",
   "src/lib/__tests__/maintenance-atomic.test.ts": "Production test for the atomic maintenance invoice bundle and RPC args (finance gate)",
   "src/lib/__tests__/expense-reversal.test.ts": "Production test for reversed expenses in periods (finance gate)",
@@ -456,5 +456,6 @@
   "src/lib/cloud/maintenance-invoice-atomic.ts": "Maintenance invoice: queue bundle builder and RPC args for process_maintenance_invoice_atomic (ACC-03).",
   "src/lib/profit-records-merge.ts": "Pure merge of cloud profit_records rows into the local profit cache: sale row minus partial-refund rows per invoice, reversed invoices dropped (W-18).",
   "src/lib/atomic-fields.ts": "Splits product prices/cost out of a product update (product_update_prices_atomic) and picks the partner fields partner_save_atomic accepts; queue replay helpers (W-6).",
-  "src/lib/stock-adjust.ts": "Splits a manual stock change out of a product update into one adjust_stock_atomic operation (typed + seen quantity, operation id); queue replay helper (W-3)."
+  "src/lib/stock-adjust.ts": "Splits a manual stock change out of a product update into one adjust_stock_atomic operation (typed + seen quantity, operation id); queue replay helper (W-3).",
+  "src/lib/__tests__/local-day-dates.test.ts": "Production test: debts use the local calendar day (overdue, default due date) (finance gate)"
 }

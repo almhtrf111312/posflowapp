@@ -1,6 +1,6 @@
 import { round8 } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
-import { capitalMaxInForeign, capitalWithdrawalRate, capitalUsdFromForeign, partnerDeleteRefusal, type CapitalHistoryLike } from '@/lib/partner-fx';
+import { capitalMaxInForeign, capitalWithdrawalRate, capitalUsdFromForeign, partnerDeleteRefusal, withdrawAllAmount, type CapitalHistoryLike } from '@/lib/partner-fx';
 import { getActiveShift, getCashDrawerId } from '@/lib/cashbox-store';
 import {
   Search,
@@ -27,7 +27,7 @@ import {
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { getEquivalentCurrencies } from '@/lib/currencies';
-import { getCurrencyDef, getEnabledCurrencies, fromUsd, toUsd, roundForCurrency } from '@/lib/money-engine';
+import { getCurrencyDef, getEnabledCurrencies, fromUsd, toUsd } from '@/lib/money-engine';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 // ✅ استخدام الدوال السحابية بدلاً من المحلية
@@ -74,6 +74,7 @@ import { getCategoryNamesCloud, getCategoryNamesLocalFirst } from '@/lib/cloud/c
 import { CategoryManager } from '@/components/CategoryManager';
 import { loadProducts } from '@/lib/products-store';
 import { useLanguage } from '@/hooks/language-context';
+import { toLocalDateString } from '@/lib/date-utils';
 
 interface CategoryShare {
   categoryId: string;
@@ -305,7 +306,7 @@ export default function Partners() {
         categoryShares: formData.categoryShares,
         accessAll: formData.accessAll,
         sharesExpenses: formData.sharesExpenses,
-        joinedDate: new Date().toISOString().split('T')[0],
+        joinedDate: toLocalDateString(new Date()),
         totalProfitEarned: 0,
         totalWithdrawn: 0,
         totalExpensesPaid: 0,
@@ -1581,7 +1582,7 @@ export default function Partners() {
                     className="flex-1 text-xs"
                     onClick={() => {
                       const maxProfit = fromUsd(selectedPartner.currentBalance || 0, withdrawCurrency);
-                      setWithdrawAmount(roundForCurrency(maxProfit, withdrawCurrency));
+                      setWithdrawAmount(withdrawAllAmount(maxProfit, withdrawCurrency, getCurrencyDef(withdrawCurrency).decimals));
                     }}
                   >
                     {t('partners.allProfit')}
@@ -1593,8 +1594,10 @@ export default function Partners() {
                     size="sm"
                     className="flex-1 text-xs"
                     onClick={() => {
-                      const maxCapital = capitalInWithdrawCurrency(selectedPartner);
-                      setWithdrawAmount(roundForCurrency(maxCapital, withdrawCurrency));
+                      // Unrounded foreign value: capitalMaxInForeign rounds half-up, which can exceed the capital the server allows
+                      const capRate = foreignCapitalRate(selectedPartner).rate;
+                      const maxCapital = withdrawCurrency === 'USD' ? (selectedPartner.currentCapital || 0) : (selectedPartner.currentCapital || 0) * capRate;
+                      setWithdrawAmount(withdrawAllAmount(maxCapital, withdrawCurrency, getCurrencyDef(withdrawCurrency).decimals));
                     }}
                   >
                     {t('partners.allCapital')}
@@ -1607,7 +1610,7 @@ export default function Partners() {
                     className="flex-1 text-xs"
                     onClick={() => {
                       const maxTotal = fromUsd((selectedPartner.currentBalance || 0) + (selectedPartner.currentCapital || 0), withdrawCurrency);
-                      setWithdrawAmount(roundForCurrency(maxTotal, withdrawCurrency));
+                      setWithdrawAmount(withdrawAllAmount(maxTotal, withdrawCurrency, getCurrencyDef(withdrawCurrency).decimals));
                     }}
                   >
                     {t('partners.withdrawAll')}

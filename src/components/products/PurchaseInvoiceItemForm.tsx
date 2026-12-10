@@ -15,7 +15,7 @@ import { EVENTS } from '@/lib/events';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 import { useImageUpload } from '@/hooks/use-image-upload';
 import { purchaseUnitCount } from '@/lib/product-units';
-import { editableCurrencyPrice, preciseDivide } from '@/lib/money-engine';
+import { editablePriceText, preciseDivide } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 
 interface PurchaseInvoiceItemFormProps {
@@ -186,8 +186,8 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
     setProductName(product.name);
     setBarcode(product.barcode || '');
     setCategory(product.category || '');
-    setCostPrice(String(editableCurrencyPrice(product.cost_price, inputCurrency, currentRate)));
-    setSalePrice(String(editableCurrencyPrice(product.sale_price, inputCurrency, currentRate)));
+    setCostPrice(editablePriceText(product.cost_price, inputCurrency, currentRate));
+    setSalePrice(editablePriceText(product.sale_price, inputCurrency, currentRate));
     setSearchResults([]);
     setShowSearch(false);
   };

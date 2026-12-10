@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useLanguage } from '@/hooks/language-context';
 import { purchaseUnitCount } from '@/lib/product-units';
-import { editableCurrencyPrice } from '@/lib/money-engine';
+import { editablePriceText } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 import { toast } from '@/lib/sonner-bridge';
 import {
@@ -223,16 +223,13 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
     setProductName(prod.name);
     setBarcode(prod.barcode || '');
     setCategory(prod.category || '');
-    setCostPrice(String(editableCurrencyPrice(prod.cost_price, inputCurrency, currentRate)));
-    setSalePrice(String(editableCurrencyPrice(prod.sale_price, inputCurrency, currentRate)));
-    if (prod.min_stock_level !== undefined && prod.min_stock_level !== null) {
-      setMinStockLevel(String(prod.min_stock_level));
-    }
-    if (prod.expiry_date) {
-      setExpiryDate(prod.expiry_date);
-    }
-    const wholesale = prod.custom_fields?.wholesalePrice;
-    setWholesalePrice(wholesale == null ? '' : String(editableCurrencyPrice(Number(wholesale), inputCurrency, currentRate)));
+    // A product without a price leaves the field empty (sale = cost), not «0» which would set its sale price to 0
+    setCostPrice(editablePriceText(prod.cost_price, inputCurrency, currentRate));
+    setSalePrice(editablePriceText(prod.sale_price, inputCurrency, currentRate));
+    // Each field comes from THIS product: a value left from the previously chosen product would be saved on this one
+    setMinStockLevel(prod.min_stock_level !== undefined && prod.min_stock_level !== null ? String(prod.min_stock_level) : '5');
+    setExpiryDate(prod.expiry_date || '');
+    setWholesalePrice(editablePriceText(Number(prod.custom_fields?.wholesalePrice), inputCurrency, currentRate));
     if (prod.image_url) {
       setImageValue(prod.image_url);
     }

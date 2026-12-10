@@ -64,6 +64,7 @@ import { shareInvoice, InvoiceShareData } from '@/lib/native-share';
 import { toast } from '@/lib/sonner-bridge';
 import { PurchaseReturnDialog } from '@/components/purchases/PurchaseReturnDialog';
 import { emitEvent, EVENTS } from '@/lib/events';
+import { purchaseUnitCount } from '@/lib/product-units';
 
 interface PurchaseInvoiceViewDialogProps {
   invoiceId: string | null;
@@ -112,6 +113,10 @@ export function PurchaseInvoiceViewDialog({
     }
     return undefined;
   }, [invoice]);
+
+  // The edit inputs hold the stored USD cost while the view shows the invoice/display currency; say so when they differ,
+  // or 40 typed as riyals is saved as $40
+  const editCostUsdNote = (invSnap ? invSnap.currency_code : m.activeCode) !== 'USD' ? ' (USD)' : '';
 
   const displayMoney = (val: number) => {
     if (invSnap) {
@@ -208,9 +213,10 @@ export function PurchaseInvoiceViewDialog({
       toast.error(isEn ? 'Invoice must contain at least one item' : 'يجب أن تحتوي الفاتورة على صنف واحد على الأقل');
       return;
     }
-    const hasInvalidQty = editLines.some((l) => !l.quantity || l.quantity <= 0);
+    // Purchase lines are whole pieces: the server line column is an integer, so 1.5 was stored as 2 while stock moved by 1.5
+    const hasInvalidQty = editLines.some((l) => !purchaseUnitCount(String(l.quantity)));
     if (hasInvalidQty) {
-      toast.error(isEn ? 'Quantity must be greater than zero for all items' : 'الكمية يجب أن تكون أكبر من صفر لجميع الأصناف');
+      toast.error(isEn ? 'Quantity must be a whole number greater than zero for all items' : 'الكمية يجب أن تكون عدداً صحيحاً أكبر من صفر لجميع الأصناف');
       return;
     }
 
@@ -511,14 +517,14 @@ export function PurchaseInvoiceViewDialog({
                             <Input
                               type="number"
                               min="1"
-                              step="any"
+                              step="1"
                               value={item.quantity}
                               onChange={(e) => handleLineQtyChange(idx, parseFloat(e.target.value) || 0)}
                               className="h-8 text-xs font-bold text-primary"
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] text-muted-foreground block mb-0.5">{isEn ? "Cost:" : "التكلفة:"}</label>
+                            <label className="text-[10px] text-muted-foreground block mb-0.5">{isEn ? "Cost:" : "التكلفة:"}{editCostUsdNote}</label>
                             <Input
                               type="number"
                               min="0"
@@ -560,7 +566,7 @@ export function PurchaseInvoiceViewDialog({
                           <TableHead className="text-center w-10">#</TableHead>
                           <TableHead className="text-start">{isEn ? "Product Name" : "اسم المنتج"}</TableHead>
                           <TableHead className="text-end w-28">{isEn ? "Qty" : "الكمية"}</TableHead>
-                          <TableHead className="text-end w-28">{isEn ? "Unit Cost" : "سعر التكلفة"}</TableHead>
+                          <TableHead className="text-end w-28">{isEn ? "Unit Cost" : "سعر التكلفة"}{isEditing ? editCostUsdNote : ''}</TableHead>
                           <TableHead className="text-end">{isEn ? "Total" : "الإجمالي"}</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -580,7 +586,7 @@ export function PurchaseInvoiceViewDialog({
                                   dir="ltr"
                                   type="number"
                                   min="1"
-                                  step="any"
+                                  step="1"
                                   value={item.quantity}
                                   onChange={(e) => handleLineQtyChange(idx, parseFloat(e.target.value) || 0)}
                                   className="h-9 text-xs font-bold text-center text-primary tabular-nums"

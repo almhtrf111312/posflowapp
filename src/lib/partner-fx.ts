@@ -81,6 +81,18 @@ export function capitalMaxInForeign(capitalUsd: number, capitalRate: number): nu
   return capitalRate > 0 ? Math.round(capitalUsd * capitalRate * 100) / 100 : 0;
 }
 
+/**
+ * «Withdraw all» amount in the withdrawal currency. The server refuses an amount above the balance with no tolerance, so the
+ * button never rounds up: USD keeps the exact 8-decimal balance; another currency is floored to its decimals (round 6).
+ */
+export function withdrawAllAmount(amountInCurrency: number, code: string, decimals: number): number {
+  const n = Number(amountInCurrency);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (String(code || '').toUpperCase() === 'USD') return round8(n);
+  const f = 10 ** Math.max(0, Math.trunc(decimals) || 0);
+  return Math.floor(round8(n * f)) / f;
+}
+
 /** USD taken from profit for a foreign-currency amount, at today's rate. */
 export function profitUsdFromForeign(originalAmount: number, todayRate: number): number {
   return todayRate > 0 ? round8(originalAmount / todayRate) : 0;

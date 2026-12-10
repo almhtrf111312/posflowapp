@@ -1,6 +1,7 @@
 import { loadCustomers, saveCustomers } from './customers-store';
 import { emitEvent, EVENTS } from './events';
 import { updateInvoice } from './invoices-store';
+import { toLocalDateString } from './date-utils';
 
 const DEBTS_STORAGE_KEY = 'posflow_debts_v1';
 
@@ -29,7 +30,7 @@ export const loadDebts = (): Debt[] => {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed)) {
         // Update overdue status
-        const today = new Date().toISOString().split('T')[0];
+        const today = toLocalDateString(new Date());
         return parsed.map(debt => {
           if (debt.status !== 'fully_paid' && debt.dueDate < today) {
             return { ...debt, status: 'overdue' as DebtStatus };
@@ -55,7 +56,7 @@ export const saveDebts = (debts: Debt[]) => {
 
 export const addDebt = (debtData: Omit<Debt, 'id' | 'createdAt' | 'updatedAt' | 'totalPaid' | 'remainingDebt' | 'status'>): Debt => {
   const debts = loadDebts();
-  const today = new Date().toISOString().split('T')[0];
+  const today = toLocalDateString(new Date());
   const newDebt: Debt = {
     ...debtData,
     id: Date.now().toString(),
@@ -85,7 +86,7 @@ export const addDebtFromInvoice = (
     customerName,
     customerPhone,
     totalDebt: amount,
-    dueDate: dueDate || defaultDueDate.toISOString().split('T')[0],
+    dueDate: dueDate || toLocalDateString(defaultDueDate),
     isCashDebt: false,
   });
 };

@@ -2,6 +2,7 @@ import { advanceRecurringDate, editedRecurringTerms, recurringEntryAmount, recur
 import { purchaseUnitCount } from '../product-units';
 import {
   editableCurrencyPrice,
+  editablePriceText,
   toUsd,
   fromUsd,
   round8,
@@ -181,6 +182,13 @@ for (const [code, rate, cost] of [['SAR', 4, 0.00123456], ['KWD', 0.31, 0.000000
     assertEqual(toUsd(editableCurrencyPrice(cost, code, rate), code, rate), cost);
   });
 }
+
+test('a product with no price prefills an empty field, not 0 (empty sale = cost)', () => {
+  assertEqual(editablePriceText(0, 'SAR', 4), '');
+  assertEqual(editablePriceText(null, 'SAR', 4), '');
+  assertEqual(editablePriceText(Number.NaN, 'USD', 1), '');
+  assertEqual(editablePriceText(1.12345678, 'SAR', 4), '4.49382712');
+});
 
 test('purchase quantity and factor reject an invalid count instead of purchasing one piece', () => {
   for (const value of ['', '0', '-1', '1.5', 'Infinity']) assertEqual(purchaseUnitCount(value), 0);

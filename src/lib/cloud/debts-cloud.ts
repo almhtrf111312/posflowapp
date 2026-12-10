@@ -74,7 +74,7 @@ const cashierNamesCache: Record<string, string> = {};
 
 // Transform cloud to legacy
 function toDebt(cloud: CloudDebt & { cashier_name?: string }): Debt {
-  const today = new Date().toISOString().split('T')[0];
+  const today = toLocalDateString(new Date());
   let status = cloud.status as DebtStatus;
   // الدين المشطوب أو الملغى مُغلق: لا يظهر كمتأخر أو مستحق
   const isClosed = (cloud.status as string) === 'written_off' || (cloud.status as string) === 'cancelled';
@@ -302,7 +302,7 @@ export const addDebtCloud = async (
   debtData: Omit<Debt, 'id' | 'createdAt' | 'updatedAt' | 'totalPaid' | 'remainingDebt' | 'status'>
 ): Promise<Debt | null> => {
   if (isGuestDemoMode()) {
-    const today = new Date().toISOString().split('T')[0];
+    const today = toLocalDateString(new Date());
     const id = `demo_debt_${Date.now()}`;
     const nowIso = new Date().toISOString();
     const localDebt: Debt = {
@@ -329,7 +329,7 @@ export const addDebtCloud = async (
     emitEvent(EVENTS.DEBTS_UPDATED, null);
     return localDebt;
   }
-  const today = new Date().toISOString().split('T')[0];
+  const today = toLocalDateString(new Date());
 
   // ✅ جلب معرف المستخدم من المتغير أو مباشرة من supabase
   let cashierId = getCurrentUserId();
@@ -415,7 +415,7 @@ export const addDebtFromInvoiceCloud = async (
     customerName,
     customerPhone,
     totalDebt: amount,
-    dueDate: dueDate || defaultDueDate.toISOString().split('T')[0],
+    dueDate: dueDate || toLocalDateString(defaultDueDate),
     isCashDebt: false,
   });
 };

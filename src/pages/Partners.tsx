@@ -1291,11 +1291,11 @@ export default function Partners() {
                         لا توجد سجلات أرباح مسجلة لهذا الشريك حتى الآن
                       </div>
                     ) : (
-                      <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
+                      <div className="space-y-2">
                         {selectedPartner.profitHistory.map((p, idx) => {
                           const eq = getEquivalentCurrencies(p.amount);
                           return (
-                            <div key={p.id || idx} className="p-2.5 rounded-lg border border-border/80 bg-card/60 flex items-center justify-between text-xs hover:bg-muted/30 transition-colors">
+                            <div key={p.id || idx} className={cn("p-2.5 rounded-lg border flex items-center justify-between text-xs transition-colors", (p.amount || 0) < 0 ? "bg-destructive/10 border-destructive/40" : "border-border/80 bg-card/60 hover:bg-muted/30")}>
                               <div className="space-y-0.5">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span dir="ltr" className="inline-block font-mono font-bold text-foreground tabular-nums">#{p.invoiceId}</span>
@@ -1309,6 +1309,11 @@ export default function Partners() {
                                   )}>
                                     {p.isDebt ? 'بيع آجل' : 'نقدي'}
                                   </Badge>
+                                  {(p.amount || 0) < 0 && (
+                                    <Badge variant="outline" className="bg-destructive/15 text-destructive border-destructive/40">
+                                      {(p as typeof p & { isReversal?: boolean }).isReversal ? 'خصم مرتجع' : 'خسارة'}
+                                    </Badge>
+                                  )}
                                 </div>
                                 <div className="text-xs text-muted-foreground font-mono">
                                   {p.createdAt ? new Date(p.createdAt).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
@@ -1342,7 +1347,7 @@ export default function Partners() {
                         لا توجد استقطاعات مصاريف مسجلة لهذا الشريك
                       </div>
                     ) : (
-                      <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
+                      <div className="space-y-2">
                         {selectedPartner.expenseHistory.map((exp, idx) => (
                           <div key={exp.expenseId || idx} className="p-2.5 rounded-lg border border-border/80 bg-card/60 flex items-center justify-between text-xs hover:bg-muted/30 transition-colors">
                             <div className="space-y-0.5">
@@ -1378,7 +1383,7 @@ export default function Partners() {
                           لا توجد حركات رأس مال مسجلة
                         </div>
                       ) : (
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto pe-1">
+                        <div className="space-y-1.5">
                           {selectedPartner.capitalHistory.map((cap, idx) => (
                             <div key={cap.id || idx} className="p-2 rounded-lg border border-border/70 bg-card/50 flex items-center justify-between text-xs">
                               <div>
@@ -1410,7 +1415,7 @@ export default function Partners() {
                           لا توجد مسحوبات مسجلة
                         </div>
                       ) : (
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto pe-1">
+                        <div className="space-y-1.5">
                           {selectedPartner.withdrawalHistory.map((w, idx) => (
                             <div key={w.id || idx} className="p-2 rounded-lg border border-border/70 bg-card/50 flex items-center justify-between text-xs">
                               <div>

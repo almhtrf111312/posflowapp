@@ -68,6 +68,7 @@ import { loadCategoriesCloud, loadCategoriesLocally, Category } from '@/lib/clou
 import { loadExpensesCloud, loadExpensesForReportsCloud, loadExpensesLocally, Expense } from '@/lib/cloud/expenses-cloud';
 import { loadDebtsCloud, loadDebtsLocally, Debt } from '@/lib/cloud/debts-cloud';
 import { computeProfitSummary, realizedProfitToDate, expenseIsCounted, isCountedAsOf, type ProfitEngineInput } from '@/lib/profit-engine';
+import { buildPartnerStatement } from '@/lib/partner-statement';
 import { invoiceGrossSales, isSalesInvoice, ledgerByDay, ledgerTotal, invoiceReportProfit, productSalesRows, isReportDay, reportInvoiceSet, customerSalesRows, cashierPerformanceRows, dailyClosingResult, previousPeriodRange, salesGrowthPercent, matchesDebtStatusFilter, periodHasMoney, salesExportRows } from '@/lib/report-metrics';
 import { invoicesLink } from '@/lib/report-links';
 import { useUserRole } from '@/hooks/user-role-context';
@@ -674,6 +675,9 @@ function ReportsContent() {
         profitByCategory: Object.values(profitByCategory).sort((a, b) => b.amount - a.amount),
         dailyProfit, pendingProfit: partner.pendingProfit,
         confirmedProfit: partner.confirmedProfit, totalProfitEarned: partner.totalProfitEarned,
+        initialCapital: partner.initialCapital, totalWithdrawn: partner.totalWithdrawn,
+        // Owner 2026-12-10: per partner — profits, losses (per invoice net share), expenses, capital and withdrawals in the period
+        statement: buildPartnerStatement(partner, dateRange.from, dateRange.to),
       };
     });
 
@@ -3436,8 +3440,103 @@ function ReportsContent() {
                   </div>
                 )}
 
-                {partnerReportData.partners.map(partner => (
-                  <div key={partner.id} className="bg-card rounded-2xl border border-border p-6">
+                {/* Owner 2026-12-10: all partners side by side — profits, losses, net, expenses, capital, balance */}
+                {partnerReportData.partners.length > 1 && (
+                  <div className="bg-card rounded-2xl border border-border p-4 sm:p-6">
+                    <h3 className="text-base sm:text-lg font-semibold mb-3">{isEn ? "Partners summary (period)" : "ملخص الشركاء (للفترة)"}</h3>
+                    <div className="overflow-x-auto -mx-2 px-2">
+                      <table className="w-full text-xs sm:text-sm min-w-[560px]">
+                        <thead>
+                          <tr className="text-muted-foreground border-b border-border">
+                            <th className="text-start py-2 font-medium">{isEn ? "Partner" : "الشريك"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Profits" : "الأرباح"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Losses" : "الخسائر"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Net" : "الصافي"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Expenses" : "المصاريف"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Capital" : "رأس المال"}</th>
+                            <th className="text-end py-2 font-medium">{isEn ? "Balance" : "الرصيد"}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {partnerReportData.partners.map(p => (
+                            <tr key={p.id} className="border-b border-border/60 last:border-0">
+                              <td className="py-2 font-semibold">{p.name}</td>
+                              <td className="py-2 text-end text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(p.statement.profit)}</span></td>
+                              <td className={cn("py-2 text-end", p.statement.loss < 0 ? "text-destructive font-semibold" : "text-muted-foreground")}><span dir="ltr" className="inline-block tabular-nums">{p.statement.loss < 0 ? `-${formatReportAmount(Math.abs(p.statement.loss))}` : formatReportAmount(0)}</span></td>
+                              <td className={cn("py-2 text-end font-bold", p.statement.netProfit < 0 ? "text-destructive" : "text-foreground")}><span dir="ltr" className="inline-block tabular-nums">{p.statement.netProfit < 0 ? `-${formatReportAmount(Math.abs(p.statement.netProfit))}` : formatReportAmount(p.statement.netProfit)}</span></td>
+                              <td className={cn("py-2 text-end", p.statement.expenseShare > 0 ? "text-destructive" : "text-muted-foreground")}><span dir="ltr" className="inline-block tabular-nums">{p.statement.expenseShare > 0 ? `-${formatReportAmount(p.statement.expenseShare)}` : formatReportAmount(0)}</span></td>
+                              <td className="py-2 text-end"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(p.currentCapital)}</span></td>
+                              <td className="py-2 text-end"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(p.currentBalance)}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-2">{isEn ? "Capital and balance are current values; the other columns are for the selected period." : "رأس المال والرصيد قيم حالية، وباقي الأعمدة للفترة المختارة."}</p>
+                  </div>
+                )}
+
+                {partnerReportData.partners.map(partner => {
+                  const st = partner.statement;
+                  const signed = (v: number) => (v < 0 ? `-${formatReportAmount(Math.abs(v))}` : formatReportAmount(v));
+                  const fmtAt = (at: string) => {
+                    const d = new Date(at);
+                    if (isNaN(d.getTime())) return at;
+                    return `${toLocalDateString(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+                  };
+                  const kindLabel: Record<string, string> = isEn
+                    ? { profit: 'Invoice profit', loss: 'Invoice loss', expense: 'Expense share', capital_deposit: 'Capital deposit', balance_deposit: 'Deposit to balance', capital_withdrawal: 'Capital withdrawal', profit_withdrawal: 'Profit withdrawal' }
+                    : { profit: 'ربح فاتورة', loss: 'خسارة فاتورة', expense: 'حصة مصروف', capital_deposit: 'إيداع رأس مال', balance_deposit: 'إيداع للرصيد', capital_withdrawal: 'سحب رأس مال', profit_withdrawal: 'سحب أرباح' };
+                  const amountColor = (k: string) => k === 'profit' ? 'text-success'
+                    : (k === 'loss' || k === 'expense') ? 'text-destructive'
+                    : (k === 'capital_withdrawal' || k === 'profit_withdrawal') ? 'text-warning' : 'text-info';
+                  const periodItems: { label: string; value: string; cls: string }[] = [
+                    { label: `${isEn ? 'Profits' : 'الأرباح'} (${st.profitInvoices} ${isEn ? 'inv.' : 'فاتورة'})`, value: formatReportAmount(st.profit), cls: 'text-success' },
+                    { label: `${isEn ? 'Losses' : 'الخسائر'} (${st.lossInvoices} ${isEn ? 'inv.' : 'فاتورة'})`, value: signed(st.loss), cls: st.loss < 0 ? 'text-destructive' : 'text-muted-foreground' },
+                    { label: isEn ? 'Net profit' : 'صافي الأرباح', value: signed(st.netProfit), cls: st.netProfit < 0 ? 'text-destructive' : 'text-foreground' },
+                    { label: isEn ? 'Expense share' : 'حصة المصاريف', value: st.expenseShare > 0 ? signed(-st.expenseShare) : formatReportAmount(0), cls: st.expenseShare > 0 ? 'text-destructive' : 'text-muted-foreground' },
+                    { label: isEn ? 'Profit withdrawn' : 'أرباح مسحوبة', value: formatReportAmount(st.profitWithdrawals), cls: 'text-warning' },
+                    { label: isEn ? 'Capital deposited' : 'رأس مال مودع', value: formatReportAmount(st.capitalDeposits), cls: 'text-info' },
+                    { label: isEn ? 'Capital withdrawn' : 'رأس مال مسحوب', value: formatReportAmount(st.capitalWithdrawals), cls: 'text-warning' },
+                    ...(st.balanceDeposits > 0 ? [{ label: isEn ? 'Deposited to balance' : 'إيداع للرصيد', value: formatReportAmount(st.balanceDeposits), cls: 'text-info' }] : []),
+                  ];
+                  const nowItems: { label: string; value: string; cls: string }[] = [
+                    { label: isEn ? 'Available balance' : 'الرصيد المتاح', value: signed(partner.currentBalance), cls: partner.currentBalance < 0 ? 'text-destructive' : 'text-foreground' },
+                    { label: isEn ? 'Current capital' : 'رأس المال الحالي', value: formatReportAmount(partner.currentCapital), cls: 'text-foreground' },
+                    { label: isEn ? 'Pending profits' : 'أرباح معلقة', value: formatReportAmount(partner.pendingProfit), cls: 'text-warning' },
+                    { label: isEn ? 'Total profit earned' : 'إجمالي الأرباح المكتسبة', value: signed(partner.totalProfitEarned), cls: partner.totalProfitEarned < 0 ? 'text-destructive' : 'text-foreground' },
+                    { label: isEn ? 'Total capital' : 'إجمالي رأس المال', value: formatReportAmount(partner.initialCapital || 0), cls: 'text-foreground' },
+                    { label: isEn ? 'Total withdrawn' : 'إجمالي المسحوب', value: formatReportAmount(partner.totalWithdrawn || 0), cls: 'text-foreground' },
+                  ];
+                  const showMovements = partnerReportData.partners.length === 1;
+                  const movementList = (
+                    st.movements.length === 0 ? (
+                      <p className="text-xs text-muted-foreground text-center py-3">{isEn ? "No movements in this period" : "لا توجد حركات في هذه الفترة"}</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {st.movements.map((m, idx) => (
+                          <div key={idx} className={cn(
+                            "p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs",
+                            m.kind === 'loss' ? "bg-destructive/10 border-destructive/40" : "bg-card/60 border-border/70"
+                          )}>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={cn("font-semibold", m.kind === 'loss' && "text-destructive")}>{kindLabel[m.kind]}</span>
+                                {m.ref && <span dir="ltr" className="inline-block font-mono text-muted-foreground tabular-nums">#{m.ref}</span>}
+                              </div>
+                              <div dir="ltr" className="text-muted-foreground tabular-nums text-end sm:text-start">{fmtAt(m.at)}</div>
+                              {m.notes && <p className="text-muted-foreground mt-0.5 break-words">{m.notes}</p>}
+                            </div>
+                            <span dir="ltr" className={cn("inline-block font-bold tabular-nums text-sm shrink-0", amountColor(m.kind))}>
+                              {m.amount > 0 ? '+' : ''}{signed(m.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  );
+                  return (
+                  <div key={partner.id} className="bg-card rounded-2xl border border-border p-4 sm:p-6">
                     <div className="flex items-center justify-between mb-4">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center">{partner.name.charAt(0)}</div>
@@ -3449,28 +3548,29 @@ function ReportsContent() {
                         </div>
                       </div>
                       <div className="text-end">
-                        <p className="text-lg font-bold text-success"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(partner.totalProfitInPeriod)}</span></p>
+                        <p className={cn("text-lg font-bold", st.netProfit < 0 ? "text-destructive" : "text-success")}><span dir="ltr" className="inline-block tabular-nums">{signed(st.netProfit)}</span></p>
                         <p className="text-xs text-muted-foreground">{isEn ? "Period Profit" : "أرباح الفترة"}</p>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-                      <div className="bg-muted rounded-lg p-3">
-                        <p className="text-xs text-muted-foreground">{isEn ? "Available Balance" : "الرصيد المتاح"}</p>
-                        <p className="text-lg font-bold text-foreground"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(partner.currentBalance)}</span></p>
-                      </div>
-                      <div className="bg-muted rounded-lg p-3">
-                        <p className="text-xs text-muted-foreground">{isEn ? "Capital" : "رأس المال"}</p>
-                        <p className="text-lg font-bold text-foreground"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(partner.currentCapital)}</span></p>
-                      </div>
-                      <div className="bg-muted rounded-lg p-3">
-                        <p className="text-xs text-muted-foreground">{isEn ? "Pending Profits" : "أرباح معلقة"}</p>
-                        <p className="text-lg font-bold text-warning"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(partner.pendingProfit)}</span></p>
-                      </div>
-                      <div className="bg-muted rounded-lg p-3">
-                        <p className="text-xs text-muted-foreground">{isEn ? "Withdrawn in Period" : "المسحوب في الفترة"}</p>
-                        <p className="text-lg font-bold text-foreground"><span dir="ltr" className="inline-block tabular-nums">{formatReportAmount(partner.totalWithdrawnInPeriod)}</span></p>
-                      </div>
+                    <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "In the selected period" : "خلال الفترة المختارة"}</h4>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 mb-4">
+                      {periodItems.map((it, i) => (
+                        <div key={i} className={cn("rounded-lg p-3", it.cls === 'text-destructive' ? "bg-destructive/10" : "bg-muted")}>
+                          <p className="text-xs text-muted-foreground">{it.label}</p>
+                          <p className={cn("text-base sm:text-lg font-bold", it.cls)}><span dir="ltr" className="inline-block tabular-nums">{it.value}</span></p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "Now" : "الوضع الحالي"}</h4>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 mb-4">
+                      {nowItems.map((it, i) => (
+                        <div key={i} className="bg-muted/60 rounded-lg p-3">
+                          <p className="text-xs text-muted-foreground">{it.label}</p>
+                          <p className={cn("text-base sm:text-lg font-bold", it.cls)}><span dir="ltr" className="inline-block tabular-nums">{it.value}</span></p>
+                        </div>
+                      ))}
                     </div>
 
                     {partner.profitByCategory.length > 0 && (
@@ -3478,8 +3578,8 @@ function ReportsContent() {
                         <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "Profit Distribution by Category" : "توزيع الأرباح حسب الصنف"}</h4>
                         <div className="flex flex-wrap gap-2">
                           {partner.profitByCategory.slice(0, 5).map((cat, idx) => (
-                            <span key={idx} className="px-3 py-1 bg-primary/10 text-primary rounded-full text-sm">
-                              {cat.categoryName}: {formatReportAmount(cat.amount)}
+                            <span key={idx} className={cn("px-3 py-1 rounded-full text-sm", cat.amount < 0 ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary")}>
+                              {cat.categoryName}: <span dir="ltr" className="inline-block tabular-nums">{signed(cat.amount)}</span>
                             </span>
                           ))}
                         </div>
@@ -3487,26 +3587,43 @@ function ReportsContent() {
                     )}
 
                     {partner.dailyProfit.length > 0 && (
-                      <div>
+                      <div className="mb-4">
                         <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "Daily Profits" : "الأرباح اليومية"}</h4>
                         <div className="space-y-2">
                           {partner.dailyProfit.slice(-5).map((day, idx) => {
-                            const maxDayProfit = Math.max(...partner.dailyProfit.map(d => d.amount), 1);
+                            const maxDayProfit = Math.max(...partner.dailyProfit.map(d => Math.abs(d.amount)), 1);
                             return (
                               <div key={idx} className="flex items-center gap-3">
                                 <span className="text-xs text-muted-foreground w-20">{day.date}</span>
                                 <div className="flex-1 h-6 bg-muted rounded overflow-hidden">
-                                  <div className="h-full bg-success/70 rounded transition-[width] duration-500" style={{ width: `${(day.amount / maxDayProfit) * 100}%` }} />
+                                  <div className={cn("h-full rounded transition-[width] duration-500", day.amount < 0 ? "bg-destructive/70" : "bg-success/70")} style={{ width: `${(Math.abs(day.amount) / maxDayProfit) * 100}%` }} />
                                 </div>
-                                <span dir="ltr" className="inline-block tabular-nums text-xs font-semibold w-20 text-end">{formatReportAmount(day.amount)}</span>
+                                <span dir="ltr" className={cn("inline-block tabular-nums text-xs font-semibold w-20 text-end", day.amount < 0 && "text-destructive")}>{signed(day.amount)}</span>
                               </div>
                             );
                           })}
                         </div>
                       </div>
                     )}
+
+                    <div>
+                      {showMovements ? (
+                        <>
+                          <h4 className="text-sm font-semibold mb-2 text-muted-foreground">{isEn ? "Movements in the period" : "حركات الفترة"} ({st.movements.length})</h4>
+                          {movementList}
+                        </>
+                      ) : (
+                        <details className="group">
+                          <summary className="cursor-pointer text-sm font-semibold text-primary select-none py-1">
+                            {isEn ? "Show movements" : "عرض الحركات"} ({st.movements.length})
+                          </summary>
+                          <div className="mt-2">{movementList}</div>
+                        </details>
+                      )}
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </>
             )}
           </div>

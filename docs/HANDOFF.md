@@ -6,7 +6,7 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** 1.3 tables screen (client). 1.1 and 1.2 applied live; all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
+- **Step in progress:** 1.4 pay a table on the main device (client). 1.1 and 1.2 applied live, 1.3 done (client, side branch); all client work stays on the side branch until phase 1 is done (owner 2026-12-10: ship to main + APK only after the last phase).
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **Applied live:** `20261210100000` (owner approved 2026-12-10; md5 before = W-19 repo, after = PGlite: sale `48eed2b0…`, full refund `6aee6845…`, partial `1b018974…`). Rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`.
 - **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
@@ -15,7 +15,9 @@
 - **Applied live:** `20261210110000` (owner approved 2026-12-10). Before: reset md5 `096eae99…`, no tables. After = PGlite: reset `8bf8e26c…`,
   guards tables `f3911545…` / orders `bdb57831…` / items `7be0a86f…`; 9 policies, RLS on, realtime 3, app has no DELETE, anon nothing.
   Rollback `supabase/live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql` (drops the tables WITH rows).
-- **Next action:** 1.3 tables screen: cloud layer `restaurant-cloud.ts` + offline queue + realtime + UI page (restaurant store type only).
+- **Next action:** 1.4: from a table order → load its active lines into the POS cart → existing checkout (pos-sale-atomic) with one
+  sale operation id → then the order update `status='paid', sale_operation_id=<that id>` (queued AFTER the sale; the server guard checks
+  the invoice exists). Read `src/pages/POS.tsx` / `src/components/pos/CartPanel.tsx` checkout path first (how the operation id is made).
 
 ## 1. Owner decisions (2026-12-10, binding)
 | # | Decision |
@@ -70,7 +72,17 @@
       server with the invoice number); paid/cancelled final; delivery open -> sent -> paid, nothing added once sent;
       orders move no money/stock; store reset clears them; no DELETE grant. Times are server times (an order synced late shows
       the sync time) — accepted for now, no money effect.
-- [ ] 1.3 Tables screen (tablet/desktop): add/rename tables, grid busy/free, side panel, open table, add/cancel items, waiter name.
+- [x] 1.3 Tables screen (tablet/desktop): add/rename tables, grid busy/free, side panel, open table, add/cancel items, waiter name.
+      Done (client, side branch): pure rules `src/lib/restaurant-orders.ts` (one op → one server write, used online AND by the queue
+      replay; optimistic apply = same rules as the server guards) + production test 32/32; `src/lib/cloud/restaurant-cloud.ts` (load +
+      device copy in localStorage, runRestaurantOp, replayRestaurantOp); queue type `restaurant_op` (labels AR/EN, processor case);
+      a server refusal on replay is marked «طلب مطعم مرفوض» = terminal in the queue (shown as refused, never blocks money operations);
+      replay tests in offline-adds (3 new). Page `/tables` (`src/pages/RestaurantTables.tsx`), sidebar entry for restaurant only,
+      realtime for the 3 tables (event RESTAURANT_UPDATED) + 30 s poll fallback.
+      Behaviour: first item on a free table opens its order; each tap adds one line (same product twice = two lines); anyone cancels
+      an item; move/cancel order; only the owner (not a cashier) adds/renames/removes tables; a busy table cannot be removed.
+      Offline, or while ANY operation waits in the queue, actions are queued and shown at once.
+      NOT done: no browser/device run of the page yet (only build/types/tests); open takeaway/delivery orders = 1.5; payment = 1.4.
 - [ ] 1.4 Pay a table on the main device: load into the POS cart → existing checkout → order marked paid with its invoice (idempotent).
 - [ ] 1.5 External orders: create, send with driver, cancel, pay on return (same checkout path).
 - [ ] 1.6 Gates, docs (law D-58.., tracker, maps), owner test on real devices.
@@ -83,6 +95,7 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — 1.3 done on the side branch (see §4). Gates: tsc 0, lint clean on changed files, finance:check GREEN (restaurant-orders 32, offline-adds 34), build 0, maps ok. Red proof: cancelled lines counted → 2 FAIL; busy-table archive allowed → FAIL; network failure not queued → exit 1; queue marker removed → FAIL.
 - 2026-12-10 — Owner approved 1.2 and said: continue the phases; ship to main + APK + Telegram only after the LAST phase. `20261210110000` applied live, verified (md5 = PGlite for 4 functions, policies/RLS/realtime/grants).
 - 2026-12-10 — 1.2 written: migration `20261210110000` (3 tables + guards + RLS + realtime + reset patch), golden `restaurant-orders.mjs` 51/51 alone and in finance:sql (848/848), rollback tested (restores reset md5 `096eae99…`). Live reset body + patch = PGlite body (`8bf8e26c…`), checked by a read-only query.
 - 2026-12-10 — Owner approved; `20261210100000` applied live. Before: 3 bodies md5 = W-19 repo, 1 overload each, no column. After: md5 = PGlite result, column + check present, 0 products with a kind, grants unchanged.

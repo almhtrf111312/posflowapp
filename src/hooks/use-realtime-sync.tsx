@@ -31,6 +31,10 @@ export const SYNC_TABLES: { name: string; event: string; onChange?: () => void }
   { name: 'cash_shifts', event: EVENTS.CASH_SHIFTS_UPDATED },
   { name: 'shift_transactions', event: EVENTS.CASHBOX_UPDATED },
   { name: 'profit_records', event: EVENTS.PROFITS_UPDATED },
+  // Restaurant tables/orders (migration 20261210110000): every device of the store sees a waiter's order within seconds.
+  { name: 'restaurant_tables', event: EVENTS.RESTAURANT_UPDATED },
+  { name: 'restaurant_orders', event: EVENTS.RESTAURANT_UPDATED },
+  { name: 'restaurant_order_items', event: EVENTS.RESTAURANT_UPDATED },
 ];
 
 export function useRealtimeSync() {

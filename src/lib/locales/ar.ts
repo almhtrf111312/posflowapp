@@ -1960,6 +1960,7 @@ const ar = {
   // Help
   'nav.help': 'التعليمات',
   'nav.library': 'المكتبة',
+  'nav.restaurantTables': 'الطاولات',
   'tooltip.library': 'إدارة الأعضاء والإعارات',
 
   // Purchases

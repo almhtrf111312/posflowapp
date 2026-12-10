@@ -32,15 +32,15 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `contexts/` | 2 | React contexts (page activity). | — |
 | `hooks/` | 43 | React hooks (auth, currency, network, sync, device…) | [MAP.md](hooks/MAP.md) |
 | `integrations/supabase/` | 2 | Supabase client and generated types.ts (stale vs live DB). | — |
-| `lib/` | 124 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
+| `lib/` | 125 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
 | `lib/auth/` | 2 | Google sign-in (native/desktop) and phone-claim helpers. | — |
 | `lib/cache/` | 1 | Native stale-while-revalidate (SWR) cache engine. | — |
-| `lib/cloud/` | 30 | Supabase access per domain — every RPC call lives here | [MAP.md](lib/cloud/MAP.md) |
+| `lib/cloud/` | 31 | Supabase access per domain — every RPC call lives here | [MAP.md](lib/cloud/MAP.md) |
 | `lib/db/` | 3 | local database layer | [MAP.md](lib/db/MAP.md) |
 | `lib/fonts/` | 1 | Arabic font loading for PDF export. | — |
 | `lib/locales/` | 5 | translation dictionaries | [MAP.md](lib/locales/MAP.md) |
 | `lib/printer/` | 4 | receipt / A4 printing | [MAP.md](lib/printer/MAP.md) |
 | `lib/reports/` | 1 | Generic dataset-to-PDF/Excel export builder. | — |
-| `pages/` | 27 | one file per screen (route targets) | [MAP.md](pages/MAP.md) |
+| `pages/` | 28 | one file per screen (route targets) | [MAP.md](pages/MAP.md) |
 | `providers/` | 1 | App-wide providers (cloud sync). | — |
 | `types/` | 1 | Shared TypeScript types. | — |

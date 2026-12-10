@@ -50,6 +50,7 @@ const TYPE_LABELS: Record<string, string> = {
   supplier_create: 'إضافة مورد',
   library_member_create: 'إضافة عضو مكتبة',
   partner_create: 'إضافة شريك',
+  restaurant_op: 'طلب مطعم',
   expense_atomic: 'مصروف',
   customer_delete: 'حذف عميل',
   profit_snapshot: 'لقطة ربح',

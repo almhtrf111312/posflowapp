@@ -56,6 +56,7 @@ const POS = lazy(() => import("./pages/POS"));
 const InvoiceTracking = lazy(() => import("./pages/InvoiceTracking"));
 const CashShifts = lazy(() => import("./pages/CashShifts"));
 const LibraryMembers = lazy(() => import("./pages/LibraryMembers"));
+const RestaurantTables = lazy(() => import("./pages/RestaurantTables"));
 
 /** يفتح القسم فقط لنوع المتجر الخاص به (مثل المكتبة)، وإلا يرجع للرئيسية — يتبع تغيير نوع المتجر فوراً */
 function StoreTypeRoute({ types, children }: { types: string[]; children: ReactElement }) {
@@ -514,6 +515,7 @@ const PageFallback = () => {
           <Route path="/cash-shifts" element={<FeatureErrorBoundary featureName="ورديات الصندوق"><CashShifts /></FeatureErrorBoundary>} />
           <Route path="/shifts" element={<Navigate to="/cash-shifts" replace />} />
           <Route path="/library" element={<StoreTypeRoute types={["bookstore"]}><FeatureErrorBoundary featureName="المكتبة"><LibraryMembers /></FeatureErrorBoundary></StoreTypeRoute>} />
+          <Route path="/tables" element={<StoreTypeRoute types={["restaurant"]}><FeatureErrorBoundary featureName="الطاولات"><RestaurantTables /></FeatureErrorBoundary></StoreTypeRoute>} />
           <Route path="/notifications" element={<FeatureErrorBoundary featureName="الإشعارات"><Notifications /></FeatureErrorBoundary>} />
           <Route path="/contact" element={<FeatureErrorBoundary featureName="تواصل مع المطور"><ContactDeveloper /></FeatureErrorBoundary>} />
           <Route path="/renew" element={<FeatureErrorBoundary featureName="تجديد وترقية الاشتراك"><Renew /></FeatureErrorBoundary>} />

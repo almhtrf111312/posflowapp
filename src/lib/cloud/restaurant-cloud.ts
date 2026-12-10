@@ -1,0 +1,137 @@
+// Restaurant tables and orders: server access (migration 20261210110000) + the device copy + the offline queue path.
+// Rules live in ../restaurant-orders (pure). The screen shows: last server copy + this device's ops still in the queue.
+// No money and no stock here: an order is paid by the normal POS checkout (phase 1.4).
+import { supabase } from '@/integrations/supabase/client';
+import { EVENTS, emitEvent } from '@/lib/events';
+import { addUniqueOperation, hasQueueBacklog, loadQueue, requestQueueSync } from '@/lib/sync-queue';
+import { isAppOffline } from '@/hooks/use-network-status';
+import { getOwnerIdForInsert } from '@/lib/supabase-store';
+import { isNetworkFailure } from '@/lib/store-credit-op';
+import { deviceNowMs } from '@/lib/device-clock';
+import {
+  RESTAURANT_QUEUE_TYPE, fromServerRows, isRestaurantRefusal, restaurantOpRequest, submitRestaurantOp, withPendingOps,
+  type RestaurantOp, type RestaurantRequest, type RestaurantState, type RestaurantSubmitResult,
+} from '@/lib/restaurant-orders';
+
+export const RESTAURANT_UPDATED = EVENTS.RESTAURANT_UPDATED;
+/** Marker the queue recognises as a final refusal (sync-queue isTerminalSyncError): shown as refused, never blocks the queue. */
+export const RESTAURANT_REFUSAL_MARKER = 'طلب مطعم مرفوض';
+
+// The generated Supabase types do not know these tables yet: one untyped door, used only in this file.
+type Untyped = { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const db = supabase as unknown as Untyped;
+
+const CACHE_PREFIX = 'posflow_restaurant_cache_';
+const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
+
+function readCache(ownerId: string): RestaurantState {
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + ownerId);
+    const v = raw ? JSON.parse(raw) : null;
+    return v && Array.isArray(v.tables) && Array.isArray(v.orders) && Array.isArray(v.items) ? v : EMPTY;
+  } catch { return EMPTY; }
+}
+function writeCache(ownerId: string, s: RestaurantState) {
+  try { localStorage.setItem(CACHE_PREFIX + ownerId, JSON.stringify(s)); } catch { /* storage full: the server copy still loads next time */ }
+}
+
+/** This device's restaurant ops that have not reached the server yet (refused ones are not shown). */
+export function pendingRestaurantOps(): RestaurantOp[] {
+  return loadQueue()
+    .filter(q => q.type === RESTAURANT_QUEUE_TYPE && q.status !== 'completed' && !(q.status === 'failed' && q.retryCount >= q.maxRetries))
+    .map(q => q.data as unknown as RestaurantOp);
+}
+
+/**
+ * Loads the live part of the restaurant (all tables, open and sent orders, their items) and keeps a device copy.
+ * Offline or on a failed load, the last device copy is used. `fromServer` says which one the caller got.
+ */
+export async function loadRestaurantState(): Promise<{ state: RestaurantState; fromServer: boolean }> {
+  const ownerId = await getOwnerIdForInsert();
+  if (!ownerId) return { state: EMPTY, fromServer: false };
+  if (isAppOffline()) return { state: readCache(ownerId), fromServer: false };
+  try {
+    const [tables, orders] = await Promise.all([
+      db.from('restaurant_tables').select('id, name, sort_order, archived').eq('user_id', ownerId),
+      db.from('restaurant_orders').select('*').eq('user_id', ownerId).in('status', ['open', 'sent']),
+    ]);
+    if (tables.error) throw tables.error;
+    if (orders.error) throw orders.error;
+    const ids = (orders.data || []).map((o: { id: string }) => o.id);
+    let items: unknown[] = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      const r = await db.from('restaurant_order_items').select('*').in('order_id', ids.slice(i, i + 200));
+      if (r.error) throw r.error;
+      items = items.concat(r.data || []);
+    }
+    const state = fromServerRows({ tables: tables.data || [], orders: orders.data || [], items });
+    writeCache(ownerId, state);
+    return { state, fromServer: true };
+  } catch (e) {
+    console.error('[Restaurant] load failed, using the device copy:', e);
+    return { state: readCache(ownerId), fromServer: false };
+  }
+}
+
+/** What the screen shows: the loaded state plus this device's ops still waiting to upload. */
+export const restaurantView = (s: RestaurantState): RestaurantState => withPendingOps(s, pendingRestaurantOps());
+
+/** The single server write of an op (online call and queue replay). `rows` = rows an update changed. */
+async function sendRequest(req: RestaurantRequest): Promise<{ error: unknown; rows?: number }> {
+  if (req.mode === 'insert') {
+    // The device id makes a repeat harmless: an existing id is ignored (ON CONFLICT DO NOTHING).
+    const { error } = await db.from(req.table).upsert(req.row, { onConflict: 'id', ignoreDuplicates: true });
+    return { error };
+  }
+  let q = db.from(req.table).update(req.patch).match(req.match);
+  if (req.statusIn) q = q.in('status', req.statusIn);
+  const { data, error } = await q.select('id');
+  return { error, rows: Array.isArray(data) ? data.length : undefined };
+}
+
+type OpInput = RestaurantOp extends infer T ? T extends RestaurantOp ? Omit<T, 'opId' | 'at' | 'ownerId'> : never : never;
+
+/**
+ * One user action. Validated first (an invalid op is never queued). Offline, or while older operations still wait in the
+ * queue, it is queued and shown at once; a lost connection queues it with the same op id; a server refusal is thrown.
+ */
+export async function runRestaurantOp(input: OpInput): Promise<RestaurantSubmitResult> {
+  const ownerId = await getOwnerIdForInsert();
+  if (!ownerId) throw new Error('لا يوجد مالك للمتجر');
+  const op = { ...input, opId: crypto.randomUUID(), at: new Date(deviceNowMs()).toISOString() } as RestaurantOp;
+  try {
+    return await submitRestaurantOp(op, ownerId, {
+      offline: () => isAppOffline() || hasQueueBacklog(),
+      send: sendRequest,
+      enqueue: (o) => { addUniqueOperation(RESTAURANT_QUEUE_TYPE, { ...o }, `restaurant:${o.opId}`); if (!isAppOffline()) requestQueueSync(); },
+      isNetworkFailure,
+    });
+  } finally {
+    emitEvent(RESTAURANT_UPDATED);
+  }
+}
+
+/**
+ * Queue replay of one op with its ORIGINAL ids. A repeat is harmless (see sendRequest). A refusal by the server rules is
+ * final: the error carries RESTAURANT_REFUSAL_MARKER so the queue shows it as refused and never blocks other operations
+ * on it. An insert whose row already exists (an earlier attempt landed, its reply was lost) counts as done.
+ */
+export async function replayRestaurantOp(data: Record<string, unknown>): Promise<boolean> {
+  const op = data as unknown as RestaurantOp;
+  const ownerId = (typeof op.ownerId === 'string' && op.ownerId) || await getOwnerIdForInsert();
+  if (!ownerId) throw new Error('No owner id');
+  const req = restaurantOpRequest(op, ownerId);
+  const { error } = await sendRequest(req);
+  emitEvent(RESTAURANT_UPDATED);
+  if (!error) return true;
+  if (isRestaurantRefusal(error)) {
+    if (req.mode === 'insert') {
+      const { data: existing } = await db.from(req.table).select('id').eq('id', req.row.id).maybeSingle();
+      if (existing) return true;
+    }
+    const msg = (error as { message?: string }).message || '';
+    throw new Error(`${RESTAURANT_REFUSAL_MARKER}: ${msg}`);
+  }
+  const e = error as { message?: string; code?: string };
+  throw new Error(`${e.code ? `[${e.code}] ` : ''}${e.message || 'فشل حفظ طلب المطعم'}`);
+}

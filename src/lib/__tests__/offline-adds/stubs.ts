@@ -1,7 +1,7 @@
 // Stubs for offline-adds.test.ts. The server either never answers ('hang') or answers at once ('ok'), switched by
 // globalThis.__net. Every write that reaches the "server" and every queued operation is recorded.
 type Op = { id: string; type: string; data: Record<string, unknown>; timestamp: string };
-type G = { __net: 'hang' | 'ok'; __server: { kind: string; table: string; payload: unknown }[]; __queue: Op[]; __toasts: string[]; __rpcError?: string };
+type G = { __net: 'hang' | 'ok'; __server: { kind: string; table: string; payload: unknown }[]; __queue: Op[]; __toasts: string[]; __rpcError?: string; __writeError?: { code: string; message: string } | null };
 const g = globalThis as unknown as G;
 g.__net = 'hang'; g.__server = []; g.__queue = []; g.__toasts = [];
 const never = <T,>() => new Promise<T>(() => {});
@@ -56,12 +56,13 @@ function builder(table: string) {
   let write: { kind: string; payload: unknown; options?: unknown } | null = null;
   let one = false;
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'order', 'limit', 'in']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'order', 'limit', 'in', 'match']) b[m] = () => b;
   for (const m of ['single', 'maybeSingle']) b[m] = () => { one = true; return b; };
   for (const k of ['insert', 'upsert', 'update', 'delete']) b[k] = (payload: unknown, options?: unknown) => { write = { kind: k, payload, options }; return b; };
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
     if (g.__net === 'hang') return never();
     if (write) g.__server.push({ kind: write.kind, table, payload: write.payload });
+    if (write && g.__writeError) return Promise.resolve({ data: null, error: g.__writeError }).then(res, rej); // a server rule refused the write
     const p = (write?.payload ?? {}) as Record<string, unknown>;
     const data = write ? { ...p, created_at: new Date().toISOString() } : (one ? null : []); // a single-row read finds nothing
     return Promise.resolve({ data, error: null }).then(res, rej);

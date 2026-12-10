@@ -32,6 +32,7 @@ export const EVENTS = {
   STORE_TYPE_CHANGED: 'posflow:store-type-changed',
   THEME_CHANGED: 'posflow:theme-changed',
   PURCHASES_UPDATED: 'posflow:purchases-updated',
+  RESTAURANT_UPDATED: 'posflow:restaurant-updated', // restaurant tables/orders (restaurant-cloud, realtime)
   // Silent Non-Blocking App Refresh Event (Pull to Refresh & Realtime Updates)
   APP_REFRESH: 'posflow:app-refresh',
 };

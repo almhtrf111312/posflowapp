@@ -79,6 +79,7 @@ export type OperationType =
   | 'supplier_create' // create_supplier_atomic is idempotent by name
   | 'library_member_create' // client id, replay upserts by id
   | 'partner_create' // client id, replay upserts by id; only partners without starting capital (F-23)
+  | 'restaurant_op' // restaurant tables/orders/items (no money): device ids, idempotent insert / state-matched update
   | 'maintenance_delete';
 
 export interface QueuedOperation {
@@ -175,6 +176,8 @@ const isTerminalSyncError = (message: string): boolean => {
     'الوردية تُفتح فقط',
     'مخصص لمدير المتجر',
     'نوع حركة الصندوق غير مسموح من التطبيق',
+    // restaurant tables/orders refused by the server rules (restaurant-cloud RESTAURANT_REFUSAL_MARKER): same answer on every replay
+    'طلب مطعم مرفوض',
   ].some(fragment => normalized.includes(fragment));
 };
 

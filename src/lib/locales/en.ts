@@ -2067,6 +2067,7 @@ const en: TranslationDict = {
   // Nav (new)
   'nav.help': 'Help',
   'nav.library': 'Library',
+  'nav.restaurantTables': 'Tables',
   'tooltip.library': 'Manage members and borrowings',
   'nav.purchases': 'Purchases',
 

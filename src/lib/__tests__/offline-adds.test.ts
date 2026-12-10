@@ -37,6 +37,7 @@ async function run() {
       { find: /^\.\.\/(supabase-store|sync-queue|events|money-engine|utils|partner-fx|recurring-expenses-store)$/, replacement: STUBS },
       { find: /^\.\/(cashbox-cloud|products-cloud|purchase-invoices-cloud|pos-sale-atomic)$/, replacement: STUBS },
       { find: /^\.\.\/cashbox-store$/, replacement: STUBS },
+      { find: /^\.\/money-engine$/, replacement: STUBS }, // restaurant-orders: round8 only (the real module needs a browser window)
       { find: /^@\/lib\/(sync-queue|events|supabase-store|subscription-lock|sonner-bridge)$/, replacement: STUBS },
       { find: '@/integrations/supabase/client', replacement: STUBS },
       { find: '@', replacement: path.join(ROOT, 'src') },
@@ -147,6 +148,29 @@ async function run() {
     let refused = false;
     try { await proc.processGenericQueuedOperation({ id: 'x4', type: 'partner_create', data: { id: 'p-2', name: 'شريك', initial_capital: 100, current_capital: 100 }, timestamp: '', retries: 0, maxRetries: 10 }); } catch { refused = true; }
     ok('replay partner_create WITH capital is refused and writes nothing (F-23)', refused && st.__server.length === 0);
+
+    // ---- E2. restaurant op replay (owner 2026-12-10, migration 20261210110000): device ids, no money ----
+    const RO = 'aaaaaaaa-0000-4000-8000-000000000001', ORD = 'aaaaaaaa-0000-4000-8000-0000000000a1', ITM = 'aaaaaaaa-0000-4000-8000-0000000000b1';
+    const roOp = (o: Record<string, unknown>) => ({ id: 'r-' + String(o.kind), type: 'restaurant_op', data: { opId: 'op-' + String(o.kind), at: '2026-12-10T12:00:00Z', ownerId: RO, ...o }, timestamp: '', retries: 0, maxRetries: 10 });
+    reset();
+    await proc.processGenericQueuedOperation(roOp({ kind: 'item_add', id: ITM, orderId: ORD, productId: null, productName: ' شاورما ', unitPrice: 2.5, quantity: 2 }));
+    const ri = st.__server[0];
+    ok('replay restaurant item_add -> upsert by the device id with the queued owner (a repeat is ignored by the server)',
+      st.__server.length === 1 && ri.kind === 'upsert' && ri.table === 'restaurant_order_items' && ri.payload.id === ITM && ri.payload.user_id === RO
+      && ri.payload.order_id === ORD && ri.payload.product_name === 'شاورما' && ri.payload.status === 'active');
+    reset();
+    await proc.processGenericQueuedOperation(roOp({ kind: 'item_cancel', id: ITM, orderId: ORD, reason: 'خطأ' }));
+    ok('replay restaurant item_cancel -> update to cancelled (state-matched, no delete)',
+      st.__server.length === 1 && st.__server[0].kind === 'update' && st.__server[0].table === 'restaurant_order_items' && st.__server[0].payload.status === 'cancelled');
+    reset();
+    (st as unknown as { __writeError: unknown }).__writeError = { code: '23514', message: 'الطلب مغلق' };
+    let roErr = '';
+    try { await proc.processGenericQueuedOperation(roOp({ kind: 'order_cancel', id: ORD })); } catch (e) { roErr = String((e as Error).message); }
+    (st as unknown as { __writeError: unknown }).__writeError = null;
+    const fs = await import('node:fs');
+    const queueSrc = fs.readFileSync(path.join(ROOT, 'src/lib/sync-queue.ts'), 'utf8');
+    ok('a server rule refusal is final: marked so the queue isolates it (never blocks other operations)',
+      roErr.startsWith('طلب مطعم مرفوض') && queueSrc.includes("'طلب مطعم مرفوض'"), roErr);
 
     // ---- F. purchase invoice replay with a supplier added offline ----
     const pq = await server.ssrLoadModule('/src/lib/cloud/purchase-queue-processor.ts');

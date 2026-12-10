@@ -196,6 +196,11 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
       if (error) throw closedShiftError(error.message, 'تسديد دين');
       return true;
     }
+    case 'restaurant_op': {
+      // Restaurant tables/orders (no money): replayed with the device ids; a server refusal is final (restaurant-cloud).
+      const { replayRestaurantOp } = await import('./restaurant-cloud');
+      return replayRestaurantOp(data);
+    }
     case 'store_credit_op': {
       // Replays the user's store-credit action with its ORIGINAL operation id: the server returns the first result for a repeated id.
       const { creditRpcCall } = await import('../store-credit-op');

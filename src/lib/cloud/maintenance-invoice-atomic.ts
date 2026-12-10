@@ -145,3 +145,51 @@ export function buildMaintenanceOperation(input: MaintenanceInput, operationId: 
     },
   };
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface ServiceDeliveryInput {
+  /** The repair ticket (Services page). Its id is the invoice's operation id, so a ticket posts its invoice once. */
+  ticketId: string;
+  customerName: string;
+  customerPhone?: string;
+  customerId?: string;
+  deviceType?: string;
+  deviceModel?: string;
+  issue?: string;
+  paymentType: MaintenancePaymentType;
+  /** USD (the delivery dialog works in the base currency) */
+  amountReceived: number;
+  /** USD */
+  partsCost: number;
+  drawerShiftId: string | null;
+  cashierId?: string;
+  cashierName?: string;
+}
+
+/**
+ * Owner decision 2026-12-10 («تسليم الخدمة ... موافق على اقتراحك»): delivering a repair ticket on the Services page posts a
+ * real maintenance invoice through process_maintenance_invoice_atomic (invoice, service line, partners, debt, drawer in one
+ * transaction), like the POS maintenance panel. Before, the delivery only changed the ticket: no invoice, no debt and no
+ * drawer movement, while the toast said «تم تسليم الخدمة كدين». The ticket id is the operation id (a second delivery of the
+ * same ticket replays the first result); a ticket id that is not a UUID gets a new one.
+ */
+export function serviceDeliveryOperation(input: ServiceDeliveryInput, nowIso: string, newId: () => string): MaintenanceQueueData {
+  const operationId = UUID_RE.test(String(input.ticketId || '')) ? String(input.ticketId) : newId();
+  const device = [input.deviceType, input.deviceModel].map(s => String(s || '').trim()).filter(Boolean).join(' ');
+  const description = [device, String(input.issue || '').trim()].filter(Boolean).join(' - ');
+  return buildMaintenanceOperation({
+    paymentType: input.paymentType,
+    customerName: input.customerName,
+    customerPhone: input.customerPhone,
+    customerId: input.customerId,
+    servicePrice: input.amountReceived,
+    partsCost: input.partsCost,
+    description,
+    currency: 'USD',
+    exchangeRate: 1,
+    drawerShiftId: input.paymentType === 'cash' ? input.drawerShiftId : null,
+    cashierId: input.cashierId,
+    cashierName: input.cashierName,
+  }, operationId, nowIso);
+}

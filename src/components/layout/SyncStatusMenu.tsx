@@ -31,6 +31,9 @@ import {
 } from '@/components/ui/sheet';
 import { cn, formatCurrency } from '@/lib/utils';
 import { getDueExpenses, RecurringExpense } from '@/lib/recurring-expenses-store';
+import { loadExpensesLocally } from '@/lib/cloud/expenses-cloud';
+import { acknowledgedDuplicateKeys, findDuplicateExpenses, takeUnannouncedDuplicates } from '@/lib/expense-duplicates';
+import { showSmartToast } from '@/hooks/use-smart-toast';
 import { useLanguage } from '@/hooks/language-context';
 import { CloudSyncContext } from '@/providers/CloudSyncProvider';
 import { getQueueStatus, SyncQueueStatus, loadQueue } from '@/lib/sync-queue';
@@ -93,6 +96,36 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
   const [history, setHistory] = useState<SyncHistoryItem[]>(loadHistory());
   const [isOpen, setIsOpen] = useState(false);
   const [dueExpenses, setDueExpenses] = useState<RecurringExpense[]>(() => getDueExpenses());
+  // Owner decision 2026-12-10: possible duplicate expenses (same name + amount at the same time) are announced once and
+  // listed here until the owner keeps both or reverses one on the Expenses page.
+  const [duplicateCount, setDuplicateCount] = useState(0);
+  useEffect(() => {
+    const check = () => {
+      try {
+        const pairs = findDuplicateExpenses(loadExpensesLocally() || [], acknowledgedDuplicateKeys());
+        setDuplicateCount(pairs.length);
+        const fresh = takeUnannouncedDuplicates(pairs);
+        if (fresh.length > 0) {
+          const p = fresh[0];
+          showSmartToast({
+            type: 'warning',
+            eventKey: 'expenses_duplicate_alert',
+            title: isRTL ? 'مصروف مكرر محتمل' : 'Possible duplicate expense',
+            description: isRTL
+              ? `«${p.second.customType || p.second.typeLabel}» مسجّل مرتين بنفس المبلغ في نفس الوقت. راجعه في المصاريف.`
+              : `"${p.second.customType || p.second.typeLabel}" was recorded twice with the same amount at the same time. Review it in Expenses.`,
+            duration: 8000,
+            primaryAction: { label: isRTL ? 'مراجعة' : 'Review', onClick: () => navigate('/expenses?duplicates=1') },
+          });
+        }
+      } catch (err) {
+        console.error('[SyncStatusMenu] duplicate expense check failed:', err);
+      }
+    };
+    check();
+    window.addEventListener(EVENTS.EXPENSES_UPDATED, check);
+    return () => window.removeEventListener(EVENTS.EXPENSES_UPDATED, check);
+  }, [isRTL, navigate]);
   // Live Update: download progress and «apply» live here (no notification, owner decision 2026-12-06).
   const [liveUpdate, setLiveUpdate] = useState<LiveUpdateState>(getLiveUpdateState());
   useEffect(() => subscribeLiveUpdate(setLiveUpdate), []);
@@ -408,6 +441,19 @@ export function SyncStatusMenu({ onOpenChange }: SyncStatusMenuProps = {}) {
           {status === 'noInternet' && (
             <div className="px-4 py-2.5 text-xs text-destructive bg-destructive/10 border-b border-destructive/20 font-medium">
               متصل بالشبكة لكن لا يوجد إنترنت فعلي. يتم استخدام البيانات المحلية المخزّنة.
+            </div>
+          )}
+
+          {/* Possible duplicate expenses (owner decision 2026-12-10) */}
+          {duplicateCount > 0 && (
+            <div className="p-3 bg-destructive/5 border-b border-destructive/25 flex items-center justify-between gap-2" data-testid="sync-menu-duplicate-expenses">
+              <span className="text-xs font-bold text-destructive">
+                {isRTL ? 'مصروف مكرر محتمل' : 'Possible duplicate expense'} ({duplicateCount})
+              </span>
+              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs rounded-lg shrink-0"
+                onClick={() => { setIsOpen(false); navigate('/expenses?duplicates=1'); }}>
+                {isRTL ? 'مراجعة' : 'Review'}
+              </Button>
             </div>
           )}
 

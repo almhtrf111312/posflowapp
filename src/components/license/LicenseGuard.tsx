@@ -118,8 +118,15 @@ function LicenseChoiceScreen({ onChooseActivation, onChooseTrial, isStartingTria
 }
 
 export function LicenseGuard({ children }: LicenseGuardProps) {
-  // Fast path for isolated guest demo mode (hooks live in the inner component, so they are never conditional)
-  if (isGuestDemoMode()) {
+  // Fast path for isolated guest demo mode. Demo is started from the login page without a reload: this guard was already
+  // mounted with the license choice screen, so it listens for the start event (before: the choice screen stayed until a reload).
+  const [demo, setDemo] = useState(isGuestDemoMode);
+  useEffect(() => {
+    const onDemo = () => setDemo(isGuestDemoMode());
+    window.addEventListener('guest-demo-started', onDemo);
+    return () => window.removeEventListener('guest-demo-started', onDemo);
+  }, []);
+  if (demo || isGuestDemoMode()) {
     return <>{children}</>;
   }
   return <LicenseGuardInner>{children}</LicenseGuardInner>;

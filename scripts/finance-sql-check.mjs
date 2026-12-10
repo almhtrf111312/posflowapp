@@ -12,6 +12,7 @@ import { newWorld, kit } from '../supabase/tests/golden/world.mjs';
 import { runScenarios, runExpenseShares, runPartnerCurrency, runLawFixes, runQaFixes } from '../supabase/tests/golden/scenarios.mjs';
 import { runEngineXcheck } from '../supabase/tests/golden/engine-xcheck.mjs';
 import { runOccurredTime } from '../supabase/tests/golden/occurred-time.mjs';
+import { runDeviceDate } from '../supabase/tests/golden/device-date.mjs';
 
 const t0 = Date.now();
 const w = await newWorld();
@@ -24,6 +25,8 @@ try {
   await runQaFixes(k, () => newWorld());
   // W-19: every queued operation keeps the time it was made (owner 2026-12-09)
   await runOccurredTime(k, () => newWorld());
+  // D-55: a quick purchase takes the device's day (owner 2026-12-10)
+  await runDeviceDate(k, () => newWorld());
   // the client profit engine replays the server's accounting events (review of 1.5.305: durable engine <-> server cross-check)
   await runEngineXcheck(k, () => newWorld());
 } catch (e) {

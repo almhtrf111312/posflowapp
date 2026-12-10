@@ -50,6 +50,12 @@ import { useLanguage } from '@/hooks/language-context';
 import { useAuth } from '@/hooks/auth-context';
 import { useDeferWhileHidden } from '@/contexts/page-activity-context';
 import { toLocalDateString } from '@/lib/date-utils';
+import { maintenanceShiftRefusal, serviceDeliveryOperation } from '@/lib/cloud/maintenance-invoice-atomic';
+import { addToQueueIfNotExists } from '@/lib/sync-queue';
+import { addSalesToShift, getActiveShift, getCashDrawerId, isShiftRequiredForCurrentUser, resolveCashDrawerId } from '@/lib/cashbox-store';
+import { cashWithoutDrawerRefusal } from '@/lib/shift-adopt';
+import { isAppOffline } from '@/hooks/use-network-status';
+import { loadCustomersCloud } from '@/lib/cloud/customers-cloud';
 
 interface RepairRequest {
   id: string;
@@ -73,6 +79,8 @@ interface RepairRequest {
   profit?: number;           // الربح الصافي
   paymentType?: 'cash' | 'debt';  // نوع الدفع
   deliveredAt?: string;      // تاريخ التسليم
+  /** Operation id of the maintenance invoice posted at delivery (owner decision 2026-12-10). Absent on older tickets. */
+  invoiceOperationId?: string;
   // Cashier attribution
   createdById?: string;
   createdByName?: string;
@@ -122,6 +130,7 @@ function requestToCloudPayload(req: RepairRequest) {
     finalCost: req.finalCost,
     createdById: req.createdById,
     createdByName: req.createdByName,
+    invoiceOperationId: req.invoiceOperationId,
   };
 
   return {
@@ -139,7 +148,7 @@ function requestToCloudPayload(req: RepairRequest) {
 }
 
 function cloudRowToRequest(row: CloudMaintenanceRow): RepairRequest {
-  let meta: { deviceType?: string; deviceModel?: string; issue?: string; diagnosis?: string; estimatedCost?: number; finalCost?: number; estimatedDate?: string; completedAt?: string; notes?: string; technician?: string; amountReceived?: number; deliveredAt?: string; createdById?: string; createdByName?: string } = {};
+  let meta: { deviceType?: string; deviceModel?: string; issue?: string; diagnosis?: string; estimatedCost?: number; finalCost?: number; estimatedDate?: string; completedAt?: string; notes?: string; technician?: string; amountReceived?: number; deliveredAt?: string; createdById?: string; createdByName?: string; invoiceOperationId?: string } = {};
   if (row.description) {
     try {
       meta = JSON.parse(row.description);
@@ -171,6 +180,7 @@ function cloudRowToRequest(row: CloudMaintenanceRow): RepairRequest {
     deliveredAt: meta.deliveredAt,
     createdById: meta.createdById,
     createdByName: meta.createdByName,
+    invoiceOperationId: meta.invoiceOperationId,
   };
 }
 
@@ -466,6 +476,13 @@ export default function Services() {
 
   const handleRefundRequest = () => {
     if (!selectedRequest) return;
+    // A delivered ticket with a posted maintenance invoice is refunded through that invoice (atomic refund: drawer, debt,
+    // partners); changing the ticket alone would leave the money in place.
+    if (selectedRequest.invoiceOperationId) {
+      toast.error('هذه الخدمة لها فاتورة صيانة. استرجعها من صفحة الفواتير حتى يُعاد المبلغ والدين بشكل صحيح.');
+      setShowDeleteDialog(false);
+      return;
+    }
 
     const updatedRefund: RepairRequest = { ...selectedRequest, status: 'refunded' as const };
     setRequests(requests.map(r =>
@@ -504,10 +521,68 @@ export default function Services() {
     toast.success(t('services.statusUpdated').replace('{status}', statusConfig[newStatus].label));
   };
 
-  const handleDeliveryConfirm = () => {
-    if (!selectedRequest) return;
+  const handleDeliveryConfirm = async () => {
+    if (!selectedRequest || isSaving) return;
+    if (selectedRequest.invoiceOperationId) return; // already delivered with its invoice
 
     const profit = deliveryData.amountReceived - deliveryData.partsCost;
+    const operationId = selectedRequest.id;
+    setIsSaving(true);
+    try {
+      // Owner decision 2026-12-10: the delivery posts a real maintenance invoice (process_maintenance_invoice_atomic,
+      // queue-first like the POS maintenance panel). Same refusals as the panel: shift required (D-35), cash needs a
+      // drawer (D-38/D-42), a credit delivery needs a registered customer.
+      if (!getActiveShift() && !isAppOffline() && user?.id) {
+        try {
+          const { reconcileDrawerWithCloud } = await import('@/lib/cloud/cashbox-cloud');
+          await Promise.race([reconcileDrawerWithCloud(user.id), new Promise(resolve => setTimeout(resolve, 2500))]);
+        } catch { /* continue with the local state */ }
+      }
+      const shiftRefusal = maintenanceShiftRefusal(Boolean(getActiveShift()), isShiftRequiredForCurrentUser());
+      if (shiftRefusal) { toast.error(shiftRefusal); return; }
+      const cash = deliveryData.paymentType === 'cash';
+      if (cash) {
+        const drawerRefusal = cashWithoutDrawerRefusal({ cashAmount: deliveryData.amountReceived, drawerId: await resolveCashDrawerId() });
+        if (drawerRefusal) { toast.error(drawerRefusal); return; }
+      }
+      const customers = await loadCustomersCloud();
+      const matched = customers.find(c => c.name.toLowerCase().trim() === selectedRequest.customerName.toLowerCase().trim());
+      if (!cash && !matched) {
+        toast.error('العميل المحدد غير مسجل في النظام. لا يمكن تسجيل صيانة بالدين بدون عميل مسجل.');
+        return;
+      }
+      const drawerShiftId = cash ? getCashDrawerId() : null;
+      const operation = serviceDeliveryOperation({
+        ticketId: operationId,
+        customerName: selectedRequest.customerName,
+        customerPhone: selectedRequest.customerPhone,
+        customerId: matched?.id,
+        deviceType: selectedRequest.deviceType,
+        deviceModel: selectedRequest.deviceModel,
+        issue: selectedRequest.issue,
+        paymentType: deliveryData.paymentType,
+        amountReceived: deliveryData.amountReceived,
+        partsCost: deliveryData.partsCost,
+        drawerShiftId,
+        cashierId: user?.id,
+        cashierName: profile?.full_name || user?.email || undefined,
+      }, new Date().toISOString(), () => crypto.randomUUID());
+      addToQueueIfNotExists('maintenance_invoice', operation as unknown as Record<string, unknown>, operation.operationId, 10);
+      emitEvent(EVENTS.INVOICES_UPDATED, null);
+      if (cash) {
+        addSalesToShift(operation.servicePrice, profit, operation.partsCost, 'USD', operation.currencyAmount ?? undefined, operation.operationId, drawerShiftId != null);
+      }
+      finishDelivery(profit, operation.operationId);
+    } catch (error) {
+      console.error('[Services] delivery failed:', error);
+      toast.error(error instanceof Error && error.message ? error.message : 'حدث خطأ أثناء الحفظ');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const finishDelivery = (profit: number, invoiceOperationId: string) => {
+    if (!selectedRequest) return;
 
     const updates: Partial<RepairRequest> = {
       status: 'delivered',
@@ -517,6 +592,7 @@ export default function Services() {
       paymentType: deliveryData.paymentType,
       deliveredAt: toLocalDateString(new Date()),
       finalCost: deliveryData.amountReceived,
+      invoiceOperationId,
     };
 
     const updatedDeliveryReq: RepairRequest = { ...selectedRequest, ...updates };
@@ -529,9 +605,9 @@ export default function Services() {
     setSelectedRequest(null);
 
     if (deliveryData.paymentType === 'debt') {
-      toast.success(t('services.deliveredDebt').replace('${profit}', String(profit)));
+      toast.success(t('services.deliveredDebt').replace('${profit}', formatCurrency(profit)));
     } else {
-      toast.success(t('services.deliveredCash').replace('${profit}', String(profit)));
+      toast.success(t('services.deliveredCash').replace('${profit}', formatCurrency(profit)));
     }
   };
 
@@ -1221,7 +1297,7 @@ export default function Services() {
                           ? "text-success"
                           : "text-destructive"
                       )}>
-                        ${deliveryData.amountReceived - deliveryData.partsCost}
+                        {formatCurrency(deliveryData.amountReceived - deliveryData.partsCost)}
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">المبلغ المقبوض - التكلفة علينا</p>
@@ -1264,8 +1340,8 @@ export default function Services() {
                 <Button
                   variant="default"
                   size="default"
-                  onClick={handleDeliveryConfirm}
-                  disabled={deliveryData.amountReceived <= 0}
+                  onClick={() => { void handleDeliveryConfirm(); }}
+                  disabled={deliveryData.amountReceived <= 0 || isSaving}
                 >
                   <CheckCircle className="w-4 h-4" />
                   تأكيد التسليم

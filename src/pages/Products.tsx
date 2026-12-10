@@ -1,4 +1,5 @@
 import { isLocalDataMode } from '@/hooks/use-network-status';
+import { minStockLevelValue } from '@/lib/product-units';
 import { SerialsDialog } from '@/components/products/SerialsDialog';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
@@ -1094,7 +1095,7 @@ export default function Products() {
     const numLaborCost = parseFormPriceToUsd(formData.laborCost);
     const numQuantity = Number(formData.quantity) || 0;
     const numWholesalePrice = parseFormPriceToUsd(formData.wholesalePrice);
-    const numMinStockLevel = Number(formData.minStockLevel) || 1;
+    const numMinStockLevel = minStockLevelValue(formData.minStockLevel, 1);
     const numConversionFactor = Number(formData.conversionFactor) || 1;
     const numBulkSalePrice = parseFormPriceToUsd(formData.bulkSalePrice);
 
@@ -1219,7 +1220,7 @@ export default function Products() {
     const numLaborCost = parseFormPriceToUsd(formData.laborCost);
     const numQuantity = Number(formData.quantity) || 0;
     const numWholesalePrice = parseFormPriceToUsd(formData.wholesalePrice);
-    const numMinStockLevel = Number(formData.minStockLevel) || 1;
+    const numMinStockLevel = minStockLevelValue(formData.minStockLevel, 1);
     const numConversionFactor = Number(formData.conversionFactor) || 1;
     const numBulkSalePrice = parseFormPriceToUsd(formData.bulkSalePrice);
 

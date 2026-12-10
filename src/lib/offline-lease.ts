@@ -1,4 +1,5 @@
 import { isAppOffline } from '@/hooks/use-network-status';
+import { noteServerTime } from './device-clock';
 /**
  * Offline Lease System — نظام تذكرة العمل دون اتصال
  *
@@ -201,13 +202,16 @@ async function fetchSignedLeaseV2(): Promise<OfflineLease | null> {
 
 export async function fetchOfflineLease(): Promise<OfflineLease | null> {
   try {
+    let sentAt = Date.now();
     const v2 = await fetchSignedLeaseV2().catch(() => null);
     if (v2) {
       saveLease(v2);
       updateTrustedTime(v2.issuedAtEpoch);
+      noteServerTime(v2.issuedAtEpoch, sentAt); // device clock check (owner 2026-12-10)
       resetOfflineInvoiceCounter();
       return v2;
     }
+    sentAt = Date.now();
     const rpcPromise = (supabase as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> })
       .rpc('issue_offline_lease', { p_device_id: getDeviceKey() });
 
@@ -247,6 +251,7 @@ export async function fetchOfflineLease(): Promise<OfflineLease | null> {
 
     saveLease(lease);
     updateTrustedTime(lease.issuedAtEpoch);
+    if (Number(payload.issued_at_epoch) > 0) noteServerTime(Number(payload.issued_at_epoch), sentAt);
     resetOfflineInvoiceCounter();
     console.log('[OfflineLease] Lease issued, valid until:', new Date(lease.validUntilEpoch * 1000).toISOString());
     return lease;

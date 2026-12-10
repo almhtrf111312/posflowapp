@@ -114,6 +114,7 @@ export const NOTIFICATION_EVENT_GROUPS: NotificationCategoryGroup[] = [
       { key: 'cashbox_movement', title: 'إيداع أو سحب نقدي يدوي بالصندوق', titleEn: 'Manual cashbox deposit or withdrawal', defaultEnabled: true, category: 'expenses_cashbox' },
       { key: 'expenses_recurring_scheduled', title: 'جدولة مصروف دوري متكرر', titleEn: 'Recurring expense scheduled', defaultEnabled: true, category: 'expenses_cashbox' },
       { key: 'expenses_recurring_autopay', title: 'سداد تلقائي لمصروف دوري', titleEn: 'Automatic payment for recurring expense', defaultEnabled: true, category: 'expenses_cashbox' },
+      { key: 'expenses_duplicate_alert', title: 'تنبيه: مصروف مكرر محتمل', titleEn: 'Alert: possible duplicate expense', defaultEnabled: true, category: 'expenses_cashbox' },
     ],
   },
   {

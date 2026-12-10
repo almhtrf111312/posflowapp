@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+import { minStockLevelValue } from '@/lib/product-units';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -321,7 +322,7 @@ export function PurchaseInvoiceDialog({ open, onOpenChange, onSuccess }: Purchas
               costPrice: item.cost_price,
               salePrice: item.sale_price || item.cost_price,
               quantity: 0, // Initial 0; finalized invoice adds item.quantity cleanly!
-              minStockLevel: item.min_stock_level || 5,
+              minStockLevel: minStockLevelValue(item.min_stock_level, 5),
               expiryDate: item.expiry_date,
               image: item.image_url,
               wholesalePrice: item.wholesale_price,

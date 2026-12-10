@@ -1,6 +1,7 @@
 // IndexedDB Cache Layer for Offline-First Product Access
 // Provides instant loading and full offline capability for POS
 import { isNativeStorageSupported, getNativeDB } from './db/native-sqlite';
+import { minStockLevelValue } from './product-units';
 
 const DB_NAME = 'posflow_cache';
 const DB_VERSION = 2;
@@ -219,8 +220,8 @@ export async function loadProductsFromIDB<T>(): Promise<{ products: T[]; timesta
               stock: quantity,
               image,
               imageUrl: image,
-              status: quantity <= 0 ? 'out_of_stock' : (quantity <= (p.min_stock_alert || baseObj.minStockLevel || 5) ? 'low_stock' : 'in_stock'),
-              minStockLevel: Number(p.min_stock_alert ?? baseObj.minStockLevel) || 5,
+              status: quantity <= 0 ? 'out_of_stock' : (quantity <= minStockLevelValue(p.min_stock_alert ?? baseObj.minStockLevel, 5) ? 'low_stock' : 'in_stock'),
+              minStockLevel: minStockLevelValue(p.min_stock_alert ?? baseObj.minStockLevel, 5),
               smallUnit: p.unit || baseObj.smallUnit || 'قطعة',
               bulkUnit: baseObj.bulkUnit || 'كرتونة',
               conversionFactor: p.pieces_per_box || baseObj.conversionFactor || 1,
@@ -307,8 +308,8 @@ export async function getProductByBarcodeIDB<T>(barcode: string): Promise<T | nu
             stock: quantity,
             image,
             imageUrl: image,
-            status: quantity <= 0 ? 'out_of_stock' : (quantity <= (p.min_stock_alert || baseObj.minStockLevel || 5) ? 'low_stock' : 'in_stock'),
-            minStockLevel: Number(p.min_stock_alert ?? baseObj.minStockLevel) || 5,
+            status: quantity <= 0 ? 'out_of_stock' : (quantity <= minStockLevelValue(p.min_stock_alert ?? baseObj.minStockLevel, 5) ? 'low_stock' : 'in_stock'),
+            minStockLevel: minStockLevelValue(p.min_stock_alert ?? baseObj.minStockLevel, 5),
             smallUnit: p.unit || baseObj.smallUnit || 'قطعة',
             bulkUnit: baseObj.bulkUnit || 'كرتونة',
             conversionFactor: p.pieces_per_box || baseObj.conversionFactor || 1,

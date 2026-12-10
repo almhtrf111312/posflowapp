@@ -9,6 +9,7 @@ import {
   getCurrentUserId
 } from '../supabase-store';
 import { emitEvent, EVENTS } from '../events';
+import { minStockLevelValue } from '../product-units';
 import { isGuestDemoMode } from '../demo-data';
 import { triggerAutoBackup } from '../local-auto-backup';
 import { supabase } from '@/integrations/supabase/client';
@@ -120,8 +121,8 @@ function toProduct(cloud: CloudProduct): Product {
     costPrice: Number(cloud.cost_price) || 0,
     salePrice: Number(cloud.sale_price) || 0,
     quantity: cloud.quantity || 0,
-    minStockLevel: cloud.min_stock_level || 5,
-    status: getStatus(cloud.quantity, cloud.min_stock_level),
+    minStockLevel: minStockLevelValue(cloud.min_stock_level, 5),
+    status: getStatus(cloud.quantity, minStockLevelValue(cloud.min_stock_level, 5)),
     expiryDate: cloud.expiry_date || undefined,
     image: cloud.image_url || undefined,
     // Extract static fields from custom_fields
@@ -201,7 +202,7 @@ function toCloudProduct(product: Omit<Product, 'id' | 'status'>): Record<string,
     cost_price: product.costPrice || 0,
     sale_price: product.salePrice || 0,
     quantity: product.quantity || 0,
-    min_stock_level: product.minStockLevel || 1, // Default to 1 if not set
+    min_stock_level: minStockLevelValue(product.minStockLevel, 1), // empty -> 1, 0 -> 1 (owner 2026-12-10)
     expiry_date: product.expiryDate || null,
     image_url: product.image || null,
     custom_fields: Object.keys(mergedCustomFields).length > 0 ? mergedCustomFields : null,
@@ -1128,8 +1129,8 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
           costPrice: data.costPrice || 0,
           salePrice: data.salePrice || 0,
           quantity: data.quantity || 0,
-          minStockLevel: data.minStockLevel || 1,
-          status: getStatus(data.quantity || 0, data.minStockLevel || 1),
+          minStockLevel: minStockLevelValue(data.minStockLevel, 1),
+          status: getStatus(data.quantity || 0, minStockLevelValue(data.minStockLevel, 1)),
           laborCost: data.laborCost || 0,
           bulkUnit: data.bulkUnit || 'كرتونة',
           smallUnit: data.smallUnit || 'قطعة',
@@ -1196,8 +1197,8 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
         costPrice: data.costPrice || 0,
         salePrice: data.salePrice || 0,
         quantity: data.quantity || 0,
-        minStockLevel: data.minStockLevel || 1,
-        status: getStatus(data.quantity || 0, data.minStockLevel || 1),
+        minStockLevel: minStockLevelValue(data.minStockLevel, 1),
+        status: getStatus(data.quantity || 0, minStockLevelValue(data.minStockLevel, 1)),
         laborCost: data.laborCost || 0,
         bulkUnit: data.bulkUnit || 'كرتونة',
         smallUnit: data.smallUnit || 'قطعة',

@@ -6,7 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useLanguage } from '@/hooks/language-context';
-import { purchaseUnitCount } from '@/lib/product-units';
+import { minStockLevelValue, purchaseUnitCount } from '@/lib/product-units';
+import { toLocalDateString } from '@/lib/date-utils';
 import { editablePriceText } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 import { toast } from '@/lib/sonner-bridge';
@@ -322,7 +323,7 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
         category: category || undefined,
         salePrice: saleNumUSD,
         wholesalePrice: wholesaleNumUSD,
-        minStockLevel: Number.parseInt(minStockLevel) || 5,
+        minStockLevel: minStockLevelValue(minStockLevel, 5),
         expiryDate: expiryDate || undefined,
         trackByUnit,
         bulkUnit,
@@ -331,6 +332,8 @@ export function QuickPurchaseDialog({ open, onOpenChange, onSuccess }: QuickPurc
         bulkCostPrice: bulkCostNumUSD,
         bulkSalePrice: bulkSaleNumUSD,
         productId: selectedProduct?.id,
+        // The device's own day (owner 2026-12-10); the server uses it when it is within a day of the operation time.
+        invoiceDate: toLocalDateString(new Date()),
       }, 10);
       if (operation.status === 'failed') {
         toast.error(operation.error || (isEn ? 'Could not queue purchase for sync' : 'تعذر وضع الشراء في قائمة المزامنة'));

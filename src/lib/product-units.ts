@@ -336,3 +336,15 @@ export function purchaseUnitCount(value: string): number {
   const count = Number(value);
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
+
+/**
+ * Low-stock alert level (owner decision 2026-12-10: «إذا كان 0 الحد الأدنى للمخزون بصير 1»). An empty or invalid value takes
+ * the caller's default; 0 or below becomes 1; a fraction is rounded to a whole number (the column is integer).
+ * Alert only — no stock or money effect.
+ */
+export function minStockLevelValue(value: unknown, fallback: number): number {
+  if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.round(n));
+}

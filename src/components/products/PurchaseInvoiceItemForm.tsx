@@ -14,7 +14,7 @@ import { getCategoryNamesCloud, getCategoryNamesLocalFirst } from '@/lib/cloud/c
 import { EVENTS } from '@/lib/events';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 import { useImageUpload } from '@/hooks/use-image-upload';
-import { purchaseUnitCount } from '@/lib/product-units';
+import { minStockLevelValue, purchaseUnitCount } from '@/lib/product-units';
 import { editablePriceText, preciseDivide } from '@/lib/money-engine';
 import { useMoney } from '@/hooks/use-money';
 
@@ -271,7 +271,7 @@ export function PurchaseInvoiceItemForm({ onAdd, onClose, loading, invoiceCurren
       order_notes: orderNotes || undefined,
       author: author || undefined,
       publisher: publisher || undefined,
-      min_stock_level: minStockLevel ? Number.parseInt(minStockLevel) : undefined,
+      min_stock_level: minStockLevel.trim() ? minStockLevelValue(minStockLevel, 5) : undefined,
       image_url: imageUrl || undefined,
       track_by_unit: trackByUnit,
       bulk_unit: bulkUnit,

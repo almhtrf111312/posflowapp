@@ -1,6 +1,7 @@
 import { getActiveShift, getCashDrawerId, getCachedGeneralDrawerId } from '@/lib/cashbox-store';
 import { markExpensePaidFromDrawer, takeExpensePaidFromDrawer } from '@/lib/drawer-expense-marks';
-import { useState, useEffect, useRef } from 'react';
+import { acknowledgeDuplicate, acknowledgedDuplicateKeys, findDuplicateExpenses } from '@/lib/expense-duplicates';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -232,6 +233,23 @@ export default function Expenses() {
       setSearchParams(searchParams, { replace: true });
     }
   }, [searchParams, setSearchParams, recurringExpenses]);
+
+  // Owner decision 2026-12-10: same name + amount at the same time -> a card here (keep both or reverse the later one).
+  // «إغلاق» hides it until the page is opened again, so the owner can look at the list and come back.
+  const [duplicateAckVersion, setDuplicateAckVersion] = useState(0);
+  const [duplicatesHidden, setDuplicatesHidden] = useState(false);
+  const duplicatePairs = useMemo(
+    () => findDuplicateExpenses(expenses, acknowledgedDuplicateKeys()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expenses, duplicateAckVersion],
+  );
+  useEffect(() => {
+    if (searchParams.get('duplicates')) {
+      setDuplicatesHidden(false);
+      searchParams.delete('duplicates');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const filteredExpenses = expenses.filter(expense =>
     expense.typeLabel.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -662,6 +680,55 @@ export default function Expenses() {
           />
         </div>
       </div>
+
+      {/* Possible duplicate expenses (owner decision 2026-12-10) */}
+      {duplicatePairs.length > 0 && !duplicatesHidden && (
+        <div className="p-3 bg-destructive/5 border border-destructive/30 rounded-2xl space-y-2" data-testid="expense-duplicates-card">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-bold text-sm text-destructive">
+              {isRTL ? 'مصروف مكرر محتمل' : 'Possible duplicate expense'} ({duplicatePairs.length})
+            </p>
+            <Button size="sm" variant="ghost" className="h-8 px-2 rounded-xl" onClick={() => setDuplicatesHidden(true)}>
+              <X className="w-4 h-4" />
+              <span>{isRTL ? 'إغلاق مؤقت' : 'Hide for now'}</span>
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {isRTL
+              ? 'تم تسجيل مصروفين بنفس الاسم ونفس المبلغ في نفس الوقت. قارن بينهما ثم اختر: موافق (الإبقاء على الاثنين) أو تراجع عن المصروف الثاني.'
+              : 'Two expenses with the same name and amount were recorded at the same time. Compare them, then keep both or reverse the second one.'}
+          </p>
+          {duplicatePairs.map(pair => (
+            <div key={pair.key} className="bg-card border border-border rounded-xl p-2.5 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                {[pair.first, pair.second].map((e, idx) => (
+                  <div key={e.id} className={cn('rounded-lg p-2 border', idx === 1 ? 'border-destructive/40' : 'border-border')}>
+                    <p className="font-bold text-foreground truncate">{e.customType || e.typeLabel}</p>
+                    <p className="text-muted-foreground">
+                      <span dir="ltr" className="inline-block font-bold text-foreground tabular-nums">{m.fmt(e.amount)}</span>
+                      {' · '}<span dir="ltr" className="inline-block tabular-nums">{formatDateTime(e.createdAt)}</span>
+                    </p>
+                    {e.cashierName && <p className="text-muted-foreground truncate">{e.cashierName}</p>}
+                    {e.notes && <p className="text-muted-foreground truncate">{e.notes}</p>}
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2 justify-end">
+                <Button size="sm" variant="outline" className="rounded-xl"
+                  onClick={() => { acknowledgeDuplicate(pair.key); setDuplicateAckVersion(v => v + 1); }}>
+                  <Check className="w-4 h-4" />
+                  <span>{isRTL ? 'موافق (الإبقاء على الاثنين)' : 'Keep both'}</span>
+                </Button>
+                <Button size="sm" className="rounded-xl bg-warning hover:bg-warning/90 text-warning-foreground"
+                  onClick={() => openDeleteDialog(pair.second)}>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>{isRTL ? 'تراجع عن المكرر' : 'Reverse the duplicate'}</span>
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Due Expenses Alert Banner */}
       {dueExpenses.length > 0 && (

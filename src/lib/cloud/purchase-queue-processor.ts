@@ -29,6 +29,8 @@ interface QuickPurchaseData {
   shiftId?: string;
   /** Required for credit purchases (audit F7, 2026-11-24): the supplier the purchase is owed to. */
   supplierId?: string;
+  /** The device's local day when the purchase was made (YYYY-MM-DD, owner 2026-12-10); older queue items have none. */
+  invoiceDate?: string;
 }
 
 interface PurchaseInvoiceData {

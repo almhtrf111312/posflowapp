@@ -125,6 +125,7 @@ import { getLocalizedUnit as localizeProductUnit } from '@/lib/product-units';
 import { useCamera } from '@/hooks/use-camera';
 import { NativeCameraPreview } from '@/components/camera/NativeCameraPreview';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
+import { isItemCounted, itemKeepsCost, ITEM_KINDS, type ItemKind } from '@/lib/restaurant-items';
 import { ProductImage } from '@/components/products/ProductImage';
 import { ProductLargeCard, type LargeCardPriceRow } from '@/components/products/ProductLargeCard';
 import { getSignedImageUrl } from '@/lib/image-upload';
@@ -322,7 +323,12 @@ export default function Products() {
     bulkCostPrice: 0 as number | string,
     bulkSalePrice: 0 as number | string,
     trackByUnit: 'piece' as 'piece' | 'bulk',
+    // Restaurant item kind (R-2); '' = no kind (other stores, or an item saved before the kinds existed)
+    itemKind: '' as '' | ItemKind,
   });
+  // R-2/R-3: what the form's current kind means in this store (quantity field, cost kept)
+  const formItemCounted = isItemCounted({ itemKind: formData.itemKind }, getCurrentStoreType());
+  const formKeepsCost = itemKeepsCost({ itemKind: formData.itemKind }, getCurrentStoreType());
 
   // State for showing additional barcode fields
   const [showBarcode2, setShowBarcode2] = useState(false);
@@ -648,7 +654,7 @@ export default function Products() {
     }
     if (autoOpenHandledRef.current) return;
     autoOpenHandledRef.current = true;
-    setFormData({ name: '', barcode: '', barcode2: '', barcode3: '', variantLabel: '', category: categoryOptions.length > 0 ? '' : t('products.defaultCategory'), costPrice: 0, salePrice: 0, laborCost: 0, quantity: 0, expiryDate: '', image: '', serialNumber: '', imei: '', batchNumber: '', warranty: '', wholesalePrice: 0, size: '', color: '', minStockLevel: 1, weight: '', fabricType: '', tableNumber: '', orderNotes: '', author: '', publisher: '', bulkUnit: t('products.unitCarton'), smallUnit: t('products.unitPiece'), conversionFactor: 1, bulkCostPrice: 0, bulkSalePrice: 0, trackByUnit: 'piece' });
+    setFormData({ name: '', barcode: '', barcode2: '', barcode3: '', variantLabel: '', category: categoryOptions.length > 0 ? '' : t('products.defaultCategory'), costPrice: 0, salePrice: 0, laborCost: 0, quantity: 0, expiryDate: '', image: '', serialNumber: '', imei: '', batchNumber: '', warranty: '', wholesalePrice: 0, size: '', color: '', minStockLevel: 1, weight: '', fabricType: '', tableNumber: '', orderNotes: '', author: '', publisher: '', bulkUnit: t('products.unitCarton'), smallUnit: t('products.unitPiece'), conversionFactor: 1, bulkCostPrice: 0, bulkSalePrice: 0, trackByUnit: 'piece', itemKind: isRestaurant ? 'dish' : '' });
     setShowAddDialog(true);
     const next = new URLSearchParams(searchParams);
     next.delete('action');
@@ -1049,7 +1055,7 @@ export default function Products() {
     // 2. فحص سعر البيع
     const salePriceNum = Number(formData.salePrice);
     const bulkSalePriceNum = Number(formData.bulkSalePrice);
-    if (!(salePriceNum > 0) && !(bulkSalePriceNum > 0)) {
+    if (!(isRestaurant && formData.itemKind === 'ingredient') && !(salePriceNum > 0) && !(bulkSalePriceNum > 0)) {
       toast.error(isEn ? 'Please enter a valid sale price greater than 0' : 'يرجى تحديد سعر بيع صالح أكبر من 0');
       return;
     }
@@ -1100,7 +1106,7 @@ export default function Products() {
     const numBulkSalePrice = parseFormPriceToUsd(formData.bulkSalePrice);
 
     // تحويل الكمية إلى قطع قبل الحفظ - في وضع الفرن، استخدم كمية كبيرة
-    const quantityInPieces = noInventory
+    const quantityInPieces = !formItemCounted
       ? 99999
       : (formData.trackByUnit === 'bulk'
         ? numQuantity * numConversionFactor
@@ -1113,12 +1119,13 @@ export default function Products() {
       ...formData,
       image: finalImage, // ✅ استخدم مسار السحابة أو فارغ (ليس base64 ضخم)
       barcode: effectiveBarcode,
-      costPrice: noInventory && !isRepairMode ? 0 : numCostPrice,
+      costPrice: formKeepsCost ? numCostPrice : 0,
       salePrice: numSalePrice,
       wholesalePrice: numWholesalePrice,
       laborCost: isRepairMode ? numLaborCost : 0,
       quantity: quantityInPieces, // الكمية دائماً بالقطع
-      bulkCostPrice: noInventory ? 0 : calculatedBulkCostPrice,
+      bulkCostPrice: formItemCounted ? calculatedBulkCostPrice : 0,
+      itemKind: isRestaurant && formData.itemKind ? formData.itemKind : undefined,
       bulkSalePrice: numBulkSalePrice,
       minStockLevel: numMinStockLevel,
       conversionFactor: numConversionFactor,
@@ -1147,7 +1154,7 @@ export default function Products() {
 
       setShowAddDialog(false);
       setImagePreviewBase64('');
-      setFormData({ name: '', barcode: '', barcode2: '', barcode3: '', variantLabel: '', category: categoryOptions.length > 0 ? '' : t('products.defaultCategory'), costPrice: 0, salePrice: 0, laborCost: 0, quantity: 0, expiryDate: '', image: '', serialNumber: '', imei: '', batchNumber: '', warranty: '', wholesalePrice: 0, size: '', color: '', minStockLevel: 1, weight: '', fabricType: '', tableNumber: '', orderNotes: '', author: '', publisher: '', bulkUnit: t('products.unitCarton'), smallUnit: t('products.unitPiece'), conversionFactor: 1, bulkCostPrice: 0, bulkSalePrice: 0, trackByUnit: 'piece' });
+      setFormData({ name: '', barcode: '', barcode2: '', barcode3: '', variantLabel: '', category: categoryOptions.length > 0 ? '' : t('products.defaultCategory'), costPrice: 0, salePrice: 0, laborCost: 0, quantity: 0, expiryDate: '', image: '', serialNumber: '', imei: '', batchNumber: '', warranty: '', wholesalePrice: 0, size: '', color: '', minStockLevel: 1, weight: '', fabricType: '', tableNumber: '', orderNotes: '', author: '', publisher: '', bulkUnit: t('products.unitCarton'), smallUnit: t('products.unitPiece'), conversionFactor: 1, bulkCostPrice: 0, bulkSalePrice: 0, trackByUnit: 'piece', itemKind: isRestaurant ? 'dish' : '' });
       setShowBarcode2(false);
       setShowBarcode3(false);
       setCustomFieldValues({});
@@ -1175,7 +1182,7 @@ export default function Products() {
     // 2. فحص سعر البيع
     const salePriceNum = Number(formData.salePrice);
     const bulkSalePriceNum = Number(formData.bulkSalePrice);
-    if (!(salePriceNum > 0) && !(bulkSalePriceNum > 0)) {
+    if (!(isRestaurant && formData.itemKind === 'ingredient') && !(salePriceNum > 0) && !(bulkSalePriceNum > 0)) {
       toast.error(isEn ? 'Please enter a valid sale price greater than 0' : 'يرجى تحديد سعر بيع صالح أكبر من 0');
       return;
     }
@@ -1249,12 +1256,13 @@ export default function Products() {
     const productData = {
       ...formData,
       image: imageToSave,
-      costPrice: noInventory && !isRepairMode ? 0 : numCostPrice,
+      costPrice: formKeepsCost ? numCostPrice : 0,
       salePrice: numSalePrice,
       wholesalePrice: numWholesalePrice,
       laborCost: isRepairMode ? numLaborCost : 0,
       quantity: quantityInPieces, // الكمية دائماً بالقطع
-      bulkCostPrice: calculatedBulkCostPrice, // سعر التكلفة محسوب تلقائياً
+      bulkCostPrice: formKeepsCost ? calculatedBulkCostPrice : 0, // سعر التكلفة محسوب تلقائياً
+      itemKind: isRestaurant && formData.itemKind ? formData.itemKind : undefined,
       bulkSalePrice: numBulkSalePrice,
       minStockLevel: numMinStockLevel,
       conversionFactor: numConversionFactor,
@@ -1449,6 +1457,7 @@ export default function Products() {
       bulkCostPrice: toActiveCurrency(product.bulkCostPrice || 0),
       bulkSalePrice: toActiveCurrency(product.bulkSalePrice || 0),
       trackByUnit: trackByUnit,
+      itemKind: product.itemKind || '',
     });
     // Check if product has unit settings to auto-expand
     if (product.conversionFactor && product.conversionFactor > 1) {
@@ -1550,10 +1559,11 @@ export default function Products() {
       bulkCostPrice: 0,
       bulkSalePrice: 0,
       trackByUnit: 'piece',
+      itemKind: isRestaurant ? 'dish' : '',
     });
     setImagePreviewBase64('');
     setShowAddDialog(true);
-  }, [categoryOptions, t, setShowAddDialog]);
+  }, [categoryOptions, t, setShowAddDialog, isRestaurant]);
 
   // حالة نافذة تأكيد الإلغاء
   const [showCancelConfirmDialog, setShowCancelConfirmDialog] = useState(false);
@@ -1721,6 +1731,30 @@ export default function Products() {
                     </div>
                   </>
                 )}
+                {isRestaurant && (
+                  <div className="space-y-1.5 col-span-2">
+                    <label className="text-sm font-medium block">{t('products.itemKind')}</label>
+                    <Select
+                      value={formData.itemKind || undefined}
+                      onValueChange={(val) => setFormData(prev => {
+                        const nextKind = val as ItemKind;
+                        // a dish/no-kind item was saved with the placeholder 99999; a counted kind starts from 0, not from it
+                        const becomesCounted = !isItemCounted({ itemKind: prev.itemKind }, 'restaurant') && isItemCounted({ itemKind: nextKind }, 'restaurant');
+                        return { ...prev, itemKind: nextKind, ...(becomesCounted && Number(prev.quantity) >= 99999 ? { quantity: 0 } : {}) };
+                      })}
+                    >
+                      <SelectTrigger className="min-h-11 sm:min-h-10 w-full rounded-[14px]">
+                        <SelectValue placeholder={t('products.itemKind')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ITEM_KINDS.map(kind => (
+                          <SelectItem key={kind} value={kind}>{t(`products.itemKind_${kind}`)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">{formData.itemKind ? t(`products.itemKindHint_${formData.itemKind}`) : t('products.itemKindHint_none')}</p>
+                  </div>
+                )}
                 <div className="space-y-1.5 col-span-2 sm:col-span-1">
                   <label className="text-sm font-medium block">{t('products.category')}</label>
                   <Select
@@ -1737,7 +1771,7 @@ export default function Products() {
                     </SelectContent>
                   </Select>
                 </div>
-                {!noInventory && (
+                {formItemCounted && (
                   <div>
                     <label className="text-sm font-medium mb-1.5 block">{t('products.quantity')}</label>
                     <Input
@@ -1753,7 +1787,7 @@ export default function Products() {
                     />
                   </div>
                 )}
-                {(!noInventory || isRepairMode) && (
+                {formKeepsCost && (
                   <div>
                     <label className="text-sm font-medium mb-1.5 block">{isRepairMode ? `${t('products.pieceCost')} (${currencySymbol})` : `${t('products.costPrice')} (${currencySymbol})`}</label>
                     <Input
@@ -1786,7 +1820,7 @@ export default function Products() {
                     <p className="text-xs text-muted-foreground mt-1">{t('products.laborCostHint')}</p>
                   </div>
                 )}
-                {!isRepairMode && (
+                {!isRepairMode && !(isRestaurant && formData.itemKind === 'ingredient') && (
                   <div className="col-span-2 sm:col-span-1">
                     <label className="text-sm font-medium mb-1.5 block">{t('products.salePrice')} ({currencySymbol})</label>
                     <Input
@@ -2782,7 +2816,7 @@ export default function Products() {
                     {/* Line 2: Stock on Right + Clean Buy & Sell Price Badges on Left */}
                     <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 pt-1 border-t border-dashed border-border/60 text-[11px]">
                       {/* Stock Count (Aligned to Right) */}
-                      {!noInventory ? (
+                      {isItemCounted(product, getCurrentStoreType()) ? (
                         <div className="flex flex-wrap items-center gap-1 text-muted-foreground font-bold">
                           <span className="text-muted-foreground/70 text-[11px]">{t('products.stock') || 'المخزون'}:</span>
                           <span dir="ltr" className="inline-block font-mono tabular-nums text-foreground font-bold text-xs">{product.quantity}</span>
@@ -2925,7 +2959,7 @@ export default function Products() {
                         </div>
 
                         {/* Stock Count */}
-                        {!noInventory ? (
+                        {isItemCounted(product, getCurrentStoreType()) ? (
                           <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-bold">
                             <span className="text-muted-foreground/70 text-[11px]">{t('products.stock') || 'المخزون'}:</span>
                             <span dir="ltr" className="inline-block font-mono tabular-nums text-foreground font-bold text-xs">{product.quantity}</span>
@@ -3039,7 +3073,7 @@ export default function Products() {
                   moreLabel={t('common.more') || 'المزيد'}
                   stockLine={<>
                       {/* Stock Information (Aligned on the right) */}
-                      {!noInventory ? (
+                      {isItemCounted(product, getCurrentStoreType()) ? (
                         <div className="flex items-center gap-1.5 text-xs text-foreground/80 font-bold">
                           <span>{t('products.stock') || 'المخزون'}:</span>
                           <span dir="ltr" className="inline-block font-mono tabular-nums text-sm text-foreground font-bold">{product.quantity}</span>

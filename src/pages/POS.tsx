@@ -42,7 +42,8 @@ import { EVENTS } from '@/lib/events';
 
 import { usePOSShortcuts } from '@/hooks/use-keyboard-shortcuts';
 
-import { getCurrentStoreType, isNoInventoryMode, getVisibleSections } from '@/lib/store-type-config';
+import { getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
+import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
 
 import { playAddToCart } from '@/lib/sound-utils';
 
@@ -110,6 +111,10 @@ interface POSProduct {
   expiryDate?: string;
 
   batchNumber?: string;
+
+  // Restaurant item kind (R-2): product/ingredient counted, dish not counted, ingredient never sold
+
+  itemKind?: ItemKind;
 
 }
 
@@ -260,6 +265,10 @@ interface CartItem {
   /** لقطة معدل صرف وقت اختيار عملة السطر */
 
   priceEntryRateSnapshot?: number;
+
+  /** Restaurant item kind (R-2): decides whether this line's stock is counted */
+
+  itemKind?: ItemKind;
 
 }
 
@@ -895,9 +904,11 @@ export default function POS() {
 
   const formatPosProducts = useCallback((productList: Product[]): POSProduct[] => {
 
+    const storeType = getCurrentStoreType();
+
     return productList
 
-      .filter(p => !p.archived)
+      .filter(p => !p.archived && isItemSellable(p, storeType))
 
       .map(p => ({
 
@@ -940,6 +951,8 @@ export default function POS() {
         expiryDate: p.expiryDate,
 
         batchNumber: p.batchNumber,
+
+        itemKind: p.itemKind,
 
       }));
 
@@ -1423,7 +1436,11 @@ export default function POS() {
 
   const addToCart = (product: POSProduct, unit: 'piece' | 'bulk' = 'piece', quantityToAdd: number = 1) => {
 
-    if (!isNoInventoryMode() && (product.quantity <= 0 || product.archived)) {
+    if (!isItemSellable(product, getCurrentStoreType())) {
+      showToast.warning(t('pos.ingredientNotSellable'));
+      return; // a restaurant ingredient is stock only (the server refuses it too)
+    }
+    if (isItemCounted(product, getCurrentStoreType()) && (product.quantity <= 0 || product.archived)) {
 
       showToast.warning(t('pos.productArchived') || "المنتج موجود في الأرشيف (انتهت الكمية الموجودة في المخزن)");
 
@@ -1469,7 +1486,7 @@ export default function POS() {
 
 
 
-    if (!isNoInventoryMode() && totalCartPieces + additionalPieces > product.quantity) {
+    if (isItemCounted(product, getCurrentStoreType()) && totalCartPieces + additionalPieces > product.quantity) {
 
       const maxAvailable = unit === 'bulk' && product.conversionFactor ? Math.floor(product.quantity / product.conversionFactor) : product.quantity;
 
@@ -1540,6 +1557,8 @@ export default function POS() {
         expiryDate: product.expiryDate,
 
         batchNumber: product.batchNumber,
+
+        itemKind: product.itemKind,
 
       }];
 
@@ -1639,9 +1658,9 @@ export default function POS() {
 
     if (matches.length > 1) {
 
-      if (!isNoInventoryMode()) {
+      if (matches.some(p => isItemCounted(p, getCurrentStoreType()))) {
 
-        const availableMatches = matches.filter(p => p.quantity > 0 && !p.archived);
+        const availableMatches = matches.filter(p => !isItemCounted(p, getCurrentStoreType()) || (p.quantity > 0 && !p.archived));
 
         if (availableMatches.length === 0) {
 
@@ -1687,7 +1706,7 @@ export default function POS() {
 
     if (matches.length === 1) {
 
-      if (!isNoInventoryMode() && (matches[0].quantity <= 0 || matches[0].archived)) {
+      if (isItemCounted(matches[0], getCurrentStoreType()) && (matches[0].quantity <= 0 || matches[0].archived)) {
 
         showToast.warning(t('pos.productArchived') || "المنتج موجود في الأرشيف (انتهت الكمية الموجودة في المخزن)");
 
@@ -1719,7 +1738,7 @@ export default function POS() {
 
       if (cloudProduct) {
 
-        if (!isNoInventoryMode() && (cloudProduct.quantity <= 0 || cloudProduct.archived)) {
+        if (isItemCounted(cloudProduct, getCurrentStoreType()) && (cloudProduct.quantity <= 0 || cloudProduct.archived)) {
 
           showToast.warning(t('pos.productArchived') || "المنتج موجود في الأرشيف (انتهت الكمية الموجودة في المخزن)");
 
@@ -1769,6 +1788,8 @@ export default function POS() {
 
             expiryDate: cloudProduct.expiryDate,
 
+            itemKind: cloudProduct.itemKind,
+
           }, 'piece');
 
           return;
@@ -1805,11 +1826,11 @@ export default function POS() {
 
     const trimmed = query.trim();
 
-    if (trimmed.length >= 2 && !isNoInventoryMode()) {
+    if (trimmed.length >= 2) {
 
       const match = products.find(p => p.barcode === trimmed || p.barcode2 === trimmed || p.barcode3 === trimmed);
 
-      if (match && (match.quantity <= 0 || match.archived)) {
+      if (match && isItemCounted(match, getCurrentStoreType()) && (match.quantity <= 0 || match.archived)) {
 
         showToast.warning(t('pos.productArchived') || "المنتج موجود في الأرشيف (انتهت الكمية الموجودة في المخزن)");
 
@@ -1891,11 +1912,11 @@ export default function POS() {
 
   const updateQuantity = (id: string, change: number, unit?: 'piece' | 'bulk') => {
 
-    if (change > 0 && !isNoInventoryMode()) {
+    if (change > 0) {
 
       const product = products.find(p => p.id === id);
 
-      if (product) {
+      if (product && isItemCounted(product, getCurrentStoreType())) {
 
         const targetUnit = unit || 'piece';
 

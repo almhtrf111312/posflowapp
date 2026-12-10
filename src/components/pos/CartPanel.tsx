@@ -84,6 +84,7 @@ import { discountTaxFactor, lineProfitAfterDiscount } from '@/lib/sale-discount'
 
 import { Calculator } from '@/components/ui/Calculator';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
+import { isItemCounted } from '@/lib/restaurant-items';
 import { MaintenancePanel } from '@/components/pos/MaintenancePanel';
 import { deviceNowIso } from '@/lib/device-clock';
 
@@ -137,6 +138,8 @@ interface CartItem {
   priceEntryCurrencyCode?: string;
   /** لقطة معدل صرف وقت اختيار عملة السطر */
   priceEntryRateSnapshot?: number;
+  /** Restaurant item kind (R-2): decides whether this line's stock is counted */
+  itemKind?: string;
 }
 
 interface Currency {
@@ -862,8 +865,10 @@ export function CartPanel({
           : item.quantity,
       }));
 
-      if (!noInventory) {
-        const deductResult = await deductProductsLocalCache(stockItemsLocal, operationId, stockWarehouseId);
+      // R-2: in a restaurant only counted kinds (product) are deducted locally; dishes are not counted (server mirrors it)
+      const countedStockLocal = stockItemsLocal.filter((_, idx) => isItemCounted(cartSnapshot[idx], getCurrentStoreType()));
+      if (countedStockLocal.length > 0) {
+        const deductResult = await deductProductsLocalCache(countedStockLocal, operationId, stockWarehouseId);
         if (!deductResult.success) {
           const msgs = deductResult.insufficientItems.map(i => `${i.productName} (المطلوب: ${i.requested}, المتاح: ${i.available})`);
           showToast.error('المخزون غير كافٍ: ' + msgs.join('، '));
@@ -1374,8 +1379,10 @@ export function CartPanel({
 
 
       // Validate local stock availability before queuing (unless no-inventory mode)
-      if (!noInventory) {
-        const deductResult = await deductProductsLocalCache(stockItemsLocal, operationId, stockWarehouseId);
+      // R-2: in a restaurant only counted kinds (product) are deducted locally; dishes are not counted (server mirrors it)
+      const countedStockLocal = stockItemsLocal.filter((_, idx) => isItemCounted(cartSnapshot[idx], getCurrentStoreType()));
+      if (countedStockLocal.length > 0) {
+        const deductResult = await deductProductsLocalCache(countedStockLocal, operationId, stockWarehouseId);
         if (!deductResult.success) {
           const msgs = deductResult.insufficientItems.map(i => `${i.productName} (المطلوب: ${i.requested}, المتاح: ${i.available})`);
           showToast.error('فشل في خصم المخزون محلياً: ' + msgs.join('، '));

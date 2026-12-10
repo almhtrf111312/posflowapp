@@ -6,10 +6,12 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** 1.1 item kinds (product / dish / ingredient).
-- **Last commit of this work:** (none yet)
+- **Step in progress:** 1.1 item kinds — code done (SQL + client), waiting for the owner's SQL approval; then 1.2.
+- **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **SQL waiting for owner approval:** `supabase/migrations/20261210100000_restaurant_item_kinds.sql` (NOT applied; golden `RK` 17/17 incl. red proof; rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`). Before applying: check live md5 of the 3 functions = repo W-19 bodies.
-- **Next action:** 1.1 client part (product form kind, POS hides ingredients, per-item stock checks, dish cost 0), then gates.
+- **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
+  `20261210100000` is applied live, or saving a restaurant item fails (unknown column). Other store types never send the column.
+- **Next action:** show the 1.1 SQL to the owner for approval (Arabic report); meanwhile start 1.2 design (tables/orders migration).
 
 ## 1. Owner decisions (2026-12-10, binding)
 | # | Decision |
@@ -52,8 +54,11 @@
 
 ## 4. Plan and progress
 ### Phase 1 — foundations (no new money rule)
-- [ ] 1.1 Item kinds: migration (column + per-line counted rule in sale / refund / partial refund; ingredient never sold), golden test,
+- [~] 1.1 Item kinds: migration (column + per-line counted rule in sale / refund / partial refund; ingredient never sold), golden test,
       client (product form kind field in restaurant, POS hides ingredients, stock checks per item, dish cost 0 per R-3). SQL → owner approval.
+      Code + gates done; open: owner approval + live apply (md5 check first), law entry D-58 + tracker row, owner device test.
+      Follow-ups (not done, store-wide still): Dashboard low-stock alerts, Reports stock value and Sidebar inventory entries hide all
+      restaurant stock; quantity shows per item only in the Products list and the form.
 - [ ] 1.2 Tables and orders storage: migration (3 tables, RLS = store members, realtime), golden test for RLS/isolation. SQL → owner approval.
 - [ ] 1.3 Tables screen (tablet/desktop): add/rename tables, grid busy/free, side panel, open table, add/cancel items, waiter name.
 - [ ] 1.4 Pay a table on the main device: load into the POS cart → existing checkout → order marked paid with its invoice (idempotent).
@@ -68,5 +73,10 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — 1.1 client done: `src/lib/restaurant-items.ts` (+ production test 16/16 in finance:check); `products-cloud.ts` maps
+  `item_kind` (sent only when set); POS/ProductGrid hide ingredients and check stock per item; CartPanel deducts locally only counted lines
+  (the full list still goes to the server, which decides); Products form: kind selector (restaurant, new item = dish), quantity field for
+  counted kinds, cost kept for product/ingredient and 0 for dish (R-3), ingredient needs no sale price, switching a 99999 placeholder item
+  to a counted kind starts at 0; Products list shows quantity per item. AR/EN keys added. Gates: tsc 0, finance:check GREEN (854), finance:sql GREEN 797/797, build 0, maps ok, lint clean on changed files.
 - 2026-12-10 — 1.1 SQL done: migration 20261210100000 (patches sale/full refund/partial refund in place, column products.item_kind + check), golden `supabase/tests/golden/restaurant-kinds.mjs` registered in `scripts/finance-sql-check.mjs`, 17/17 alone. Purchases left unchanged (they already count stock in a restaurant).
 - 2026-12-10 — Handoff created; decisions R-1..R-13 recorded; facts §2 verified; plan §4.

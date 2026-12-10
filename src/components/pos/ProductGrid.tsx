@@ -13,7 +13,8 @@ import { toast } from '@/lib/sonner-bridge';
 import { useLanguage } from '@/hooks/language-context';
 import { saveUnifiedStoreSettings } from '@/lib/store-settings-sync';
 import { isGuestDemoMode } from '@/lib/demo-data';
-import { getCurrentStoreType, isNoInventoryMode } from '@/lib/store-type-config';
+import { getCurrentStoreType } from '@/lib/store-type-config';
+import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
 
 interface Product {
   id: string;
@@ -39,6 +40,7 @@ interface Product {
   warranty?: string;
   minStockLevel?: number;
   archived?: boolean;
+  itemKind?: ItemKind;
 }
 
 interface ProductGridProps {
@@ -135,21 +137,22 @@ export const ProductGrid = memo(function ProductGrid({
   // ✅ استعادة الباركود المعلق — يتم التعامل معها في POS.tsx الآن
   // ProductGrid لم يعد يعالج PENDING_BARCODE_KEY مباشرة لتجنب التكرار
 
-  const noInventory = isNoInventoryMode();
+  const storeType = getCurrentStoreType();
 
   const filteredProducts = useMemo(() => {
     const query = searchQuery.toLowerCase();
     const serialHitId = findSerialLocal(searchQuery);
     return products.filter(product => {
       if (product.archived) return false;
-      if (!noInventory && product.quantity <= 0) return false;
+      if (!isItemSellable(product, storeType)) return false;
+      if (isItemCounted(product, storeType) && product.quantity <= 0) return false;
       const matchesSearch = product.name.toLowerCase().includes(query) ||
         (product.barcode && product.barcode.includes(searchQuery)) ||
         (serialHitId !== undefined && product.id === serialHitId);
       const matchesCategory = selectedCategory === t('common.all') || product.category === selectedCategory;
       return matchesSearch && matchesCategory;
     });
-  }, [products, noInventory, searchQuery, selectedCategory, t]);
+  }, [products, storeType, searchQuery, selectedCategory, t]);
 
   const pageSize = 48;
   const [page, setPage] = useState(0);

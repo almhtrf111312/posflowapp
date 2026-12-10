@@ -462,5 +462,7 @@
   "src/lib/expense-duplicates.ts": "Possible duplicate expenses (same name + amount within 10 minutes, or a fixed expense paid twice the same day); keep/announce state on the device.",
   "src/lib/__tests__/min-stock-level.test.ts": "Production test: low-stock alert level (0 = 1, empty = default) (finance gate)",
   "src/lib/__tests__/expense-duplicates.test.ts": "Production test: duplicate expense detection, keep and announce once (finance gate)",
-  "src/lib/__tests__/device-clock.test.ts": "Production test: device clock gap vs server time and its warning (finance gate)"
+  "src/lib/__tests__/device-clock.test.ts": "Production test: device clock gap vs server time and its warning (finance gate)",
+  "src/lib/restaurant-items.ts": "Restaurant item kinds (R-2/R-3): product/ingredient counted, dish not counted (cost 0), ingredient never sold; mirrors migration 20261210100000.",
+  "src/lib/__tests__/restaurant-items.test.ts": "Production test: restaurant item kinds counted/sellable/keeps-cost per store type (finance gate)"
 }

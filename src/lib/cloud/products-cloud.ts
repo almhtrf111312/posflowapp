@@ -16,6 +16,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import { splitStockUpdate, type StockChange } from '../stock-adjust';
 import { splitPriceUpdate } from '../atomic-fields';
+import { normalizeItemKind, type ItemKind } from '../restaurant-items';
 const sb = supabase;
 import {
   saveProductsToIDB,
@@ -60,6 +61,8 @@ export interface CloudProduct {
   bulk_cost_price?: number | null;
   bulk_sale_price?: number | null;
   track_by_unit?: 'piece' | 'bulk' | null;
+  /** Restaurant item kind (migration 20261210100000): product | dish | ingredient; null = as before. */
+  item_kind?: string | null;
 }
 
 // Legacy Product interface for backwards compatibility
@@ -101,6 +104,8 @@ export interface Product {
   bulkCostPrice?: number;
   bulkSalePrice?: number;
   trackByUnit?: 'piece' | 'bulk';
+  /** Restaurant item kind (docs/HANDOFF.md R-2): product = counted, dish = not counted, ingredient = counted, never sold. */
+  itemKind?: ItemKind;
   archived?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -153,6 +158,7 @@ function toProduct(cloud: CloudProduct): Product {
     bulkCostPrice: Number(cloud.bulk_cost_price ?? cloud.bulk_cost_price) || 0,
     bulkSalePrice: Number(cloud.bulk_sale_price ?? cloud.bulk_sale_price) || 0,
     trackByUnit: cloud.track_by_unit || cloud.track_by_unit || 'piece',
+    itemKind: normalizeItemKind(cloud.item_kind),
     createdAt: cloud.created_at || undefined,
     updatedAt: cloud.updated_at || undefined,
     archived: cloud.archived === true,
@@ -216,6 +222,8 @@ function toCloudProduct(product: Omit<Product, 'id' | 'status'>): Record<string,
     bulk_cost_price: product.bulkCostPrice || 0,
     bulk_sale_price: product.bulkSalePrice || 0,
     track_by_unit: product.trackByUnit || 'piece',
+    // sent only when set (restaurant items): a store that never sets a kind never writes the column
+    ...(product.itemKind ? { item_kind: product.itemKind } : {}),
   };
 }
 
@@ -1072,6 +1080,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
   if (data.bulkCostPrice !== undefined) updates.bulk_cost_price = data.bulkCostPrice;
   if (data.bulkSalePrice !== undefined) updates.bulk_sale_price = data.bulkSalePrice;
   if (data.trackByUnit !== undefined) updates.track_by_unit = data.trackByUnit;
+  if (data.itemKind !== undefined) updates.item_kind = data.itemKind;
   if (data.archived !== undefined) updates.archived = data.archived;
 
   // ✅ Merge static fields (wholesalePrice, serialNumber, etc.) into custom_fields
@@ -1138,6 +1147,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
           bulkCostPrice: data.bulkCostPrice || 0,
           bulkSalePrice: data.bulkSalePrice || 0,
           trackByUnit: data.trackByUnit || 'piece',
+          itemKind: data.itemKind,
           image: data.image,
           expiryDate: data.expiryDate,
           customFields: data.customFields,
@@ -1206,6 +1216,7 @@ export const updateProductCloud = async (id: string, data: Partial<Omit<Product,
         bulkCostPrice: data.bulkCostPrice || 0,
         bulkSalePrice: data.bulkSalePrice || 0,
         trackByUnit: data.trackByUnit || 'piece',
+        itemKind: data.itemKind,
         image: data.image,
         expiryDate: data.expiryDate,
         customFields: data.customFields,

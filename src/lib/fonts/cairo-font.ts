@@ -8,8 +8,18 @@ export const ARABIC_FONT_NAME = 'NotoSansArabic';
 let cachedRegularBase64: string | null = null;
 let cachedBoldBase64: string | null = null;
 
-const STORAGE_KEY_REGULAR = 'posflow_font_noto_reg_v1';
-const STORAGE_KEY_BOLD = 'posflow_font_noto_bold_v1';
+// v2 (2026-12-10): the PDF font is Noto Sans Arabic merged with the Noto Sans Latin subset (public/fonts/pdf/). The plain
+// Arabic font has only « !,-.0-9:», so jsPDF dropped $, #, /, (), %, Latin letters (USD, SAR) and text next to them
+// (partners statement PDF: empty summary values, «الرصيد المتاح (حالياً)» printed as «حالياً»). New keys so a device does not
+// keep using the old cached font; the two old font-cache keys are removed when the new font is saved.
+const STORAGE_KEY_REGULAR = 'posflow_font_noto_reg_v2';
+const STORAGE_KEY_BOLD = 'posflow_font_noto_bold_v2';
+const OLD_FONT_CACHE_KEYS = ['posflow_font_noto_reg_v1', 'posflow_font_noto_bold_v1'];
+const dropOldFontCache = () => {
+  for (const k of OLD_FONT_CACHE_KEYS) {
+    try { localStorage.removeItem(k); } catch { /* ignore */ }
+  }
+};
 
 const arrayBufferToBase64 = (buffer: ArrayBuffer): string => {
   const bytes = new Uint8Array(buffer);
@@ -49,7 +59,10 @@ export const loadArabicFont = async (doc: jsPDF): Promise<void> => {
   }
 
   const regularSources = [
-    // Local public bundled font (100% offline support in web & Capacitor app)
+    // Local bundled PDF font: Arabic + Latin + punctuation (100% offline support in web & Capacitor app)
+    '/fonts/pdf/NotoSansArabicPdf-Regular.ttf',
+    'fonts/pdf/NotoSansArabicPdf-Regular.ttf',
+    // Arabic-only fallbacks (no Latin glyphs)
     '/fonts/NotoSansArabic-Regular.ttf',
     'fonts/NotoSansArabic-Regular.ttf',
     // Google Fonts CDN repo (reliable online fallback)
@@ -61,7 +74,10 @@ export const loadArabicFont = async (doc: jsPDF): Promise<void> => {
   ];
 
   const boldSources = [
-    // Local public bundled font
+    // Local bundled PDF font (Arabic + Latin)
+    '/fonts/pdf/NotoSansArabicPdf-Bold.ttf',
+    'fonts/pdf/NotoSansArabicPdf-Bold.ttf',
+    // Arabic-only fallbacks
     '/fonts/NotoSansArabic-Bold.ttf',
     'fonts/NotoSansArabic-Bold.ttf',
     // CDN fallbacks
@@ -86,6 +102,7 @@ export const loadArabicFont = async (doc: jsPDF): Promise<void> => {
         doc.setFont(ARABIC_FONT_NAME, 'normal');
         cachedRegularBase64 = base64;
         try {
+          dropOldFontCache();
           localStorage.setItem(STORAGE_KEY_REGULAR, base64);
         } catch {
           // Ignore quota exceed

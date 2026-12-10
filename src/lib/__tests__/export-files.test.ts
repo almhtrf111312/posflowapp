@@ -15,7 +15,7 @@ const STUBS = path.join(HERE, 'export-files/stubs.ts');
 async function run() {
   const font = (f: string) => fs.readFileSync(path.join(ROOT, 'public/fonts', f)).toString('base64');
   (globalThis as any).__seedStorage = {
-    posflow_font_noto_reg_v1: font('NotoSansArabic-Regular.ttf'), posflow_font_noto_bold_v1: font('NotoSansArabic-Bold.ttf'),
+    posflow_font_noto_reg_v2: font('pdf/NotoSansArabicPdf-Regular.ttf'), posflow_font_noto_bold_v2: font('pdf/NotoSansArabicPdf-Bold.ttf'),
   };
   const server = await createServer({
     root: ROOT, configFile: false, logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',

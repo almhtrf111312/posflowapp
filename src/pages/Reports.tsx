@@ -722,19 +722,20 @@ function ReportsContent() {
     partnerReportData.partners.forEach(p => {
       const st = p.statement;
       const sumRow = (item: string, usd: number, notes = '') => rows.push({ partner: p.name, section: 'ملخص', date: '', item, ref: '', amount: conv(usd), notes });
-      const shareText = p.accessAll ? `عام ${p.sharePercentage}%` : 'تخصصي';
-      sumRow('الأرباح', st.profit, `${st.profitInvoices} فاتورة — ${shareText}`);
-      sumRow('الخسائر', st.loss, `${st.lossInvoices} فاتورة`);
+      // Notes start with Arabic and keep numbers inside: jsPDF reorders a leading number or a trailing % (checked by render)
+      const shareText = p.accessAll ? `نسبة عامة ${p.sharePercentage}%` : 'تخصصي';
+      sumRow('الأرباح', st.profit, `${shareText} - عدد الفواتير ${st.profitInvoices}`);
+      sumRow('الخسائر', st.loss, `عدد الفواتير ${st.lossInvoices}`);
       sumRow('صافي الأرباح', st.netProfit);
       sumRow('حصة المصاريف', -st.expenseShare);
       sumRow('أرباح مسحوبة', -st.profitWithdrawals);
       sumRow('رأس مال مودع', st.capitalDeposits);
       sumRow('رأس مال مسحوب', -st.capitalWithdrawals);
       if (st.balanceDeposits > 0) sumRow('إيداع للرصيد', st.balanceDeposits);
-      sumRow('الرصيد المتاح (حالياً)', p.currentBalance);
-      sumRow('رأس المال الحالي (حالياً)', p.currentCapital);
-      sumRow('أرباح معلقة (حالياً)', p.pendingProfit);
-      sumRow('إجمالي الأرباح المكتسبة (كل الفترات)', p.totalProfitEarned);
+      sumRow('الرصيد المتاح حالياً', p.currentBalance);
+      sumRow('رأس المال الحالي', p.currentCapital);
+      sumRow('أرباح معلقة حالياً', p.pendingProfit);
+      sumRow('إجمالي الأرباح المكتسبة لكل الفترات', p.totalProfitEarned);
       st.movements.forEach(m => rows.push({
         partner: p.name, section: 'حركة', date: fmtAt(m.at), item: kindLabel[m.kind] || m.kind,
         ref: m.ref ? `#${m.ref}` : '', amount: conv(m.amount), notes: m.notes || '',
@@ -751,7 +752,7 @@ function ReportsContent() {
     }), { profit: 0, loss: 0, net: 0, exp: 0 });
     return {
       snap,
-      subtitle: `الفترة: ${dateRange.from} إلى ${dateRange.to} - العملة: ${snap.name} (${snap.symbol})${selectedPartnerId === 'all' ? ' - كل الشركاء' : ''}`,
+      subtitle: `الفترة من ${dateRange.from.replace(/-/g, '/')} إلى ${dateRange.to.replace(/-/g, '/')} - العملة: ${snap.name}${selectedPartnerId === 'all' ? ' - كل الشركاء' : ''}`,
       summary: [
         { label: 'الأرباح', value: formatReportAmount(totals.profit) },
         { label: 'الخسائر', value: formatReportAmount(totals.loss) },
@@ -1925,7 +1926,9 @@ function ReportsContent() {
           await exportToPDF({
             title: 'كشف حساب الشركاء', reportType: 'كشف حساب الشركاء', subtitle: ex.subtitle,
             storeName: storeInfo.name, storePhone: storeInfo.phone, storeAddress: storeInfo.address,
-            currency: ex.snap, summary: ex.summary, columns: ex.columns, data: ex.data,
+            currency: ex.snap, summary: ex.summary, columns: ex.columns,
+            // PDF only: «(200.00 SAR)» → «SAR 200.00» and no brackets, the order jsPDF's bidi prints correctly; Excel keeps the stored text
+            data: ex.data.map(r => ({ ...r, notes: String(r.notes ?? '').replace(/\(?\s*(-?[\d.,]+)\s+([A-Z]{3})\s*\)?/g, '$2 $1').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim() })),
             orientation: 'landscape', fileName: `partners-statement-${dateRange.from}-to-${dateRange.to}.pdf`,
           });
           break;
@@ -3608,7 +3611,7 @@ function ReportsContent() {
                         {st.movements.map((m, idx) => (
                           <div key={idx} className={cn(
                             "p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs",
-                            m.kind === 'loss' ? "bg-destructive/10 border-destructive/40" : "bg-card/60 border-border/70"
+                            (m.kind === 'loss' || (m.kind === 'refund_adjustment' && m.amount < 0)) ? "bg-destructive/10 border-destructive/40" : "bg-card/60 border-border/70"
                           )}>
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 flex-wrap">

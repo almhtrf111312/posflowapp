@@ -14,6 +14,7 @@ import { runEngineXcheck } from '../supabase/tests/golden/engine-xcheck.mjs';
 import { runOccurredTime } from '../supabase/tests/golden/occurred-time.mjs';
 import { runDeviceDate } from '../supabase/tests/golden/device-date.mjs';
 import { runRestaurantKinds } from '../supabase/tests/golden/restaurant-kinds.mjs';
+import { runRestaurantOrders } from '../supabase/tests/golden/restaurant-orders.mjs';
 
 const t0 = Date.now();
 const w = await newWorld();
@@ -30,6 +31,8 @@ try {
   await runDeviceDate(k, () => newWorld());
   // R-2: restaurant item kinds - product counted, dish not, ingredient never sold (owner 2026-12-10)
   await runRestaurantKinds(k, () => newWorld());
+  // R-4..R-9: restaurant tables and orders - store isolation, owner-only tables, items append-only, paid only by a real sale
+  await runRestaurantOrders(k, () => newWorld());
   // the client profit engine replays the server's accounting events (review of 1.5.305: durable engine <-> server cross-check)
   await runEngineXcheck(k, () => newWorld());
 } catch (e) {

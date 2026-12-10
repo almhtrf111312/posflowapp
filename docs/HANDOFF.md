@@ -6,13 +6,16 @@
 
 ## 0. Current position (update this block at every step)
 - **Phase:** 1 — foundations (no new money behaviour).
-- **Step in progress:** 1.2 tables and orders storage (migration + golden). 1.1 done and applied live; its client is on the side branch only.
+- **Step in progress:** 1.2 written and tested, waiting for the owner's SQL approval. 1.1 done and applied live; its client is on the side branch only.
 - **Last commit of this work:** `b08af04f` (1.1 SQL + handoff); the 1.1 client commit follows it on the same branch (`git log`).
 - **Applied live:** `20261210100000` (owner approved 2026-12-10; md5 before = W-19 repo, after = PGlite: sale `48eed2b0…`, full refund `6aee6845…`, partial `1b018974…`). Rollback `supabase/live-snapshots/ROLLBACK_20261210100000_restaurant_item_kinds.sql`.
 - **SHIP ORDER (critical):** the 1.1 client writes `products.item_kind` for restaurant items. It must NOT reach main/live before migration
   `20261210100000` is applied live, or saving a restaurant item fails (unknown column). Other store types never send the column.
   → the migration IS applied now, so the 1.1 client may go to main when the owner says so (not asked yet).
-- **Next action:** 1.2 migration + golden test, then show its SQL to the owner for approval.
+- **SQL waiting for owner approval:** `supabase/migrations/20261210110000_restaurant_tables_orders.sql` (NOT applied; golden `RO` 51/51 incl. red proof;
+  rollback `supabase/live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql`). Before applying: live md5 of
+  `reset_user_store_data()` must be `096eae99…` (checked 2026-12-10; after = `8bf8e26c…`, = live body + patch, verified by SQL).
+- **Next action:** owner approval of 1.2 SQL → apply (md5 check) → 1.3 tables screen (cloud layer `restaurant-cloud.ts` + queue + realtime + UI).
 
 ## 1. Owner decisions (2026-12-10, binding)
 | # | Decision |
@@ -60,7 +63,13 @@
       Code + gates done; applied live 2026-12-10 (md5 checked); law D-58 + tracker row done; open: ship client to main (owner), device test.
       Follow-ups (not done, store-wide still): Dashboard low-stock alerts, Reports stock value and Sidebar inventory entries hide all
       restaurant stock; quantity shows per item only in the Products list and the form.
-- [ ] 1.2 Tables and orders storage: migration (3 tables, RLS = store members, realtime), golden test for RLS/isolation. SQL → owner approval.
+- [~] 1.2 Tables and orders storage: migration (3 tables, RLS = store members, realtime), golden test for RLS/isolation. SQL → owner approval.
+      Done: migration + golden RO 51/51 + rollback; open: owner approval + live apply.
+      Design taken: several open orders may share a table (no offline conflict); items append-only (cancel by status, R-7);
+      only the owner manages tables; 'paid' needs an invoice of the store with operation_id = sale_operation_id (set by the
+      server with the invoice number); paid/cancelled final; delivery open -> sent -> paid, nothing added once sent;
+      orders move no money/stock; store reset clears them; no DELETE grant. Times are server times (an order synced late shows
+      the sync time) — accepted for now, no money effect.
 - [ ] 1.3 Tables screen (tablet/desktop): add/rename tables, grid busy/free, side panel, open table, add/cancel items, waiter name.
 - [ ] 1.4 Pay a table on the main device: load into the POS cart → existing checkout → order marked paid with its invoice (idempotent).
 - [ ] 1.5 External orders: create, send with driver, cancel, pay on return (same checkout path).
@@ -74,6 +83,7 @@
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-10 — 1.2 written: migration `20261210110000` (3 tables + guards + RLS + realtime + reset patch), golden `restaurant-orders.mjs` 51/51 alone and in finance:sql (848/848), rollback tested (restores reset md5 `096eae99…`). Live reset body + patch = PGlite body (`8bf8e26c…`), checked by a read-only query.
 - 2026-12-10 — Owner approved; `20261210100000` applied live. Before: 3 bodies md5 = W-19 repo, 1 overload each, no column. After: md5 = PGlite result, column + check present, 0 products with a kind, grants unchanged.
 - 2026-12-10 — 1.1 client done: `src/lib/restaurant-items.ts` (+ production test 16/16 in finance:check); `products-cloud.ts` maps
   `item_kind` (sent only when set); POS/ProductGrid hide ingredients and check stock per item; CartPanel deducts locally only counted lines

@@ -116,12 +116,19 @@
 ### Phase 2 — money rules (each needs a law decision + SQL approval)
 - [x] 2.1 Tips with waiter (R-10a): [x] tip line at payment (D-59); [x] 2.1b per-waiter tip report (tables screen, owner; online read).
 - [x] 2.2 Service charge (R-14): one % for all table orders, set by the owner on the main device (localStorage), line of the sale (D-59).
-- [~] 2.3 Delivery (R-11a): [x] 2.3a fee typed per delivery order, line of the sale (D-59); [ ] 2.3b driver pay «now» (expense) / «weekly» (SQL).
+- [~] 2.3 Delivery (R-11a): [x] 2.3a fee typed per delivery order, line of the sale (D-59); [~] 2.3b driver pay: SQL applied live 2026-12-11 (`20261211000000`); client (pay dialog + driver account close) not done.
 - [ ] 2.4 Ingredient purchase = expense (R-3) without a second drawer movement; purchases of dishes refused.
 ### Phase 3 — local network without internet (R-12)
 - [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
 
 ## 5. Log (newest first)
+- 2026-12-11 — Owner approved («جدول دفعات السائقين تمام طبقه»); `20261211000000` applied live. Before: reset md5 `8bf8e26c…`, no table/columns.
+  After: reset md5 `c7dee7e5…` and guard md5 `0c0af2fc…` = PGlite result; guard not executable by the app; no UPDATE/DELETE for the app; anon
+  no SELECT; RLS on; realtime on; 2 order columns. Golden DRV 36/36, finance:sql 882/882. Owner: «weekly» = an open account the owner
+  closes ANY day (pays the balance) and it starts again from zero → the payout row is the close; period = from the previous payout.
+  Owner on 2.4: do not invent a new path, make the restaurant like the bakery (counted+sold = product; sold not counted; raw material
+  bought in Purchases and spent as an expense); fractions only for kilo/bulk, never for pieces. Verified: the bakery today does NOT turn
+  raw-material purchases into an expense (profit engine has no purchases; finalize creates a 99999 product) — told the owner, waiting.
 - 2026-12-10 — Owner test: «منتج جاهز» items showed no stock count. Live check: «كولا 2 لتر» saved at 16:48 with quantity 100 but item_kind NULL. Cause: `item_kind` missing from the products column list in `supabase-store.ts` (filterTablePayload), so every insert/update/replay dropped the kind since 1.1 → all restaurant items stayed «no kind» (not counted on the server). Fixed + test `product-payload.test.ts` (red proof: 3 FAIL). Items saved before the fix must be re-saved with their kind.
 - 2026-12-10 — Owner shipped phase 1 + 2.1–2.3a to main for testing (APK 1.5.316 + live w77). Owner test: product form fix (barcode shown in a restaurant; serial/IMEI/warranty hidden whatever the saved fields say) → main + live w78. 2.1b tip report: waiter = who opened the order; fully refunded invoices excluded; a partial refund of the tip line is NOT taken off (known limit).
 - 2026-12-10 — 2.1–2.3a done on the side branch (D-59): system items by barcode (created once from the owner's device), pay step on the tables screen (service %, delivery fee, tip → lines of the same sale), owner service-% setting. Live sale function checked read-only: it refuses only negative line prices and keeps the sent price. Gates in the commit message. Not tested on a real device.

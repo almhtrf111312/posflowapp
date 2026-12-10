@@ -124,7 +124,8 @@ export async function runRestaurantOrders(k, newWorldFn) {
   // security of the guards themselves
   const g = await w.one(`select has_function_privilege('authenticated','public.restaurant_orders_guard()','EXECUTE') a`);
   check('RO the guard functions are not callable by the app', g.a, false);
-  const rt = await w.one(`select count(*)::int c from pg_publication_tables where pubname='supabase_realtime' and tablename like 'restaurant_%'`);
+  const rt = await w.one(`select count(*)::int c from pg_publication_tables where pubname='supabase_realtime'
+      and tablename in ('restaurant_tables','restaurant_orders','restaurant_order_items')`);
   check('RO the three tables are in realtime', rt.c, 3);
 
   // a store reset clears the restaurant data
@@ -145,6 +146,8 @@ export async function runRestaurantOrders(k, newWorldFn) {
 
   // rollback removes everything and restores the reset function; re-applying works
   const resetMd5 = async () => (await w.one(`select md5(prosrc) m from pg_proc where proname='reset_user_store_data' and pronargs=0`)).m;
+  // later migrations patch the same function: roll them back first (newest first, as on the live DB)
+  await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/ROLLBACK_20261211000000_restaurant_driver_pay.sql', import.meta.url), 'utf8'));
   const patched = await resetMd5();
   await w.db.exec(fs.readFileSync(new URL('../../live-snapshots/ROLLBACK_20261210110000_restaurant_tables_orders.sql', import.meta.url), 'utf8'));
   const gone = await w.one(`select to_regclass('public.restaurant_orders') is null a, to_regprocedure('public.restaurant_orders_guard()') is null b`);

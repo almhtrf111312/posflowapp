@@ -2,11 +2,11 @@
 // Includes:
 //  - Sequential incoming cashier orders queue for the Owner (Approve & Print / Approve).
 //  - Owner toolbar: Add Table, Service Charge %, Waiter Tips, Driver Accounts.
-//  - Live Table Board (free/busy) + Table Order dialog with sellable products, print ticket, unlock, and Pay in POS.
+//  - Live table board opens the main POS grid; secondary order actions remain in the table menu.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair, ArrowLeftRight, Ban, BellRing, Check, CreditCard, HandCoins, Loader2,
-  Minus, MoreVertical, Pencil, Percent, Plus, Printer, Search, Trash2, Unlock, UtensilsCrossed, X,
+  MoreVertical, Pencil, Percent, Plus, Printer, Trash2, Unlock, UtensilsCrossed, X,
 } from 'lucide-react';
 import { RestaurantLanBadge } from '@/components/RestaurantLan';
 import { RestaurantDrivers } from '@/components/RestaurantDrivers';
@@ -34,7 +34,6 @@ import { useAuth } from '@/hooks/auth-context';
 import { showSmartToast } from '@/hooks/use-smart-toast';
 import { EVENTS, subscribeToEvent } from '@/lib/events';
 import { deviceNowMs } from '@/lib/device-clock';
-import { isItemSellable } from '@/lib/restaurant-items';
 import { loadProductsCloud, type Product } from '@/lib/cloud/products-cloud';
 import {
   ensureRestaurantSystemItems,
@@ -53,7 +52,6 @@ import {
   orderTotal,
   payExtraCartLines,
   payExtras,
-  RESTAURANT_SYSTEM_BARCODES,
   tableBoard,
   type PayExtraKind,
   type RestaurantState,
@@ -62,6 +60,7 @@ import {
 } from '@/lib/restaurant-orders';
 import { fromUsd, round8, toUsd } from '@/lib/money-engine';
 import { getActiveStoreCurrency } from '@/lib/currencies';
+import type { PosTableTarget } from '@/lib/restaurant-pos-draft';
 
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
 const SERVICE_PCT_KEY = 'posflow_restaurant_service_pct';
@@ -73,7 +72,6 @@ const readServicePct = () => {
     return 0;
   }
 };
-const SYSTEM_BARCODES = new Set(Object.values(RESTAURANT_SYSTEM_BARCODES));
 const parseAmount = (v: string): number | null => {
   const t = v.trim().replace(',', '.');
   if (!t) return 0;
@@ -108,9 +106,10 @@ function TableDrawing({ seats }: { seats?: number }) {
 export interface RestaurantTablesPanelProps {
   /** Called right after loading a table order into the POS cart so POS switches to the Sale tab. */
   onPayInPos: () => void;
+  onOpenOrderInPos: (target: PosTableTarget) => void;
 }
 
-export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps) {
+export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: RestaurantTablesPanelProps) {
   const { language, isRTL } = useLanguage();
   const isEn = language === 'en';
   const tx = useCallback((ar: string, en: string) => (isEn ? en : ar), [isEn]);
@@ -128,15 +127,12 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
   const [base, setBase] = useState<RestaurantState>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const addingItem = useRef(false);
   const [, setTick] = useState(0);
   const [lanVersion, setLanVersion] = useState(0);
   const [incomingTickets, setIncomingTickets] = useState<IncomingTableTicket[]>(() => getIncomingTableTickets());
   const [products, setProducts] = useState<Product[]>([]);
   const [openTableId, setOpenTableId] = useState<string | null>(null);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [qty, setQty] = useState(1);
   const [tableDialog, setTableDialog] = useState<{ mode: 'add' | 'rename'; id?: string; name: string; seats: string } | null>(null);
   const [confirmArchiveTable, setConfirmArchiveTable] = useState<{ id: string; name: string } | null>(null);
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<string | null>(null);
@@ -211,19 +207,6 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
   }, [base, lanVersion]);
   const board = useMemo(() => tableBoard(view), [view]);
 
-  const sellable = useMemo(() => {
-    void lanVersion;
-    const q = search.trim().toLowerCase();
-    const localList = products.filter((p) => isItemSellable(p, 'restaurant') && !SYSTEM_BARCODES.has(p.barcode));
-    const source: Pick<Product, 'id' | 'name' | 'salePrice' | 'barcode'>[] =
-      localList.length > 0
-        ? localList
-        : lanStatus().clientMenu.map((m) => ({ id: m.id, name: m.name, salePrice: m.salePrice, barcode: '' }));
-    return source
-      .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q))
-      .slice(0, 60);
-  }, [products, search, lanVersion]);
-
   const openCard = board.find((c) => c.table.id === openTableId) || null;
   const tableOrders = openCard ? openCard.openOrders : [];
   const activeOrder = tableOrders.find((o) => o.id === activeOrderId) || tableOrders[0] || null;
@@ -279,41 +262,6 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
     },
     [tx, isOwner, reloadSoon]
   );
-
-  const addItem = async (p: Pick<Product, 'id' | 'name' | 'salePrice'>) => {
-    if (!openCard || addingItem.current || isActiveOrderLocked) return;
-    addingItem.current = true;
-    const tableId = openCard.table.id;
-    const existingOrderId = activeOrder?.id ?? activeOrderId;
-    const oid = existingOrderId ?? crypto.randomUUID();
-    const id = crypto.randomUUID();
-    try {
-      const ok = await act(async () => {
-        if (!existingOrderId) {
-          await runRestaurantOp({ kind: 'order_open', id: oid, orderType: 'table', tableId, openedByName: myName });
-          setActiveOrderId(oid);
-        }
-        try {
-          const result = await runRestaurantOp({
-            kind: 'item_add', id, orderId: oid, productId: p.id, productName: p.name,
-            unitPrice: Number(p.salePrice) || 0, quantity: qty, addedByName: myName,
-          });
-          // Refetch while controls remain disabled so Save always reflects the saved lines.
-          await reload().catch((e) => console.error('[Restaurant] reload after save:', e));
-          return result;
-        } catch (e) {
-          if (!existingOrderId) {
-            await runRestaurantOp({ kind: 'order_cancel', id: oid, reason: 'rollback-empty' }).catch(() => {});
-            setActiveOrderId(null);
-          }
-          throw e;
-        }
-      });
-      if (ok) setQty(1);
-    } finally {
-      addingItem.current = false;
-    }
-  };
 
   const saveTable = async () => {
     if (!tableDialog) return;
@@ -661,19 +609,16 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
               >
                 <button type="button" aria-label={tx(`طلب طاولة ${card.table.name}`, `Order for table ${card.table.name}`)}
                   className="absolute inset-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                  onClick={() => {
-                    setOpenTableId(card.table.id);
-                    setActiveOrderId(card.openOrders[0]?.id ?? null);
-                    setSearch('');
-                    setQty(1);
-                  }}
+                  onClick={() => onOpenOrderInPos({
+                    tableId: card.table.id, tableName: card.table.name, orderId: card.openOrders[0]?.id ?? null,
+                  })}
                 />
                 <div className="flex items-center justify-between gap-1">
                   <div className="min-w-0">
                       <div className="font-bold text-sm break-words">{card.table.name}</div>
                       <div className="text-xs text-muted-foreground">{seats ? tx(`الكراسي: ${seats}`, `Seats: ${seats}`) : tx('عدد الكراسي غير محدد', 'Seats not set')}</div>
                   </div>
-                  {isOwner && (
+                  {(isOwner || card.busy) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                         <Button variant="ghost" size="icon" className="relative z-10 size-11 shrink-0" aria-label={tx('خيارات الطاولة', 'Table options')}>
@@ -681,6 +626,14 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent onClick={(e) => e.stopPropagation()}>
+                        {card.busy && <DropdownMenuItem onClick={() => {
+                          setOpenTableId(card.table.id);
+                          setActiveOrderId(card.openOrders[0]?.id ?? null);
+                        }}>
+                          <UtensilsCrossed className="w-4 h-4 me-2" />
+                          {tx('إدارة الطلب', 'Manage order')}
+                        </DropdownMenuItem>}
+                        {isOwner && <>
                         <DropdownMenuItem onClick={() => setTableDialog({ mode: 'rename', id: card.table.id, name: card.table.name, seats: seats?.toString() ?? '' })}>
                           <Pencil className="w-4 h-4 me-2" />
                           {tx('تعديل الاسم والكراسي', 'Edit name and seats')}
@@ -693,6 +646,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                           <Trash2 className="w-4 h-4 me-2" />
                           {card.busy ? tx('مشغولة: لا تُحذف', 'Busy') : tx('حذف الطاولة', 'Remove')}
                         </DropdownMenuItem>
+                        </>}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -722,7 +676,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
       <Dialog
         open={!!openCard}
         onOpenChange={(v) => {
-          if (!v && !busy && !addingItem.current) {
+          if (!v && !busy) {
             setOpenTableId(null);
             setActiveOrderId(null);
           }
@@ -753,7 +707,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                 ))}
               </div>
             )}
-            <div className="grid gap-4 md:grid-cols-2">
+            <div>
               <div className="space-y-2">
                 <div className="font-semibold">{tx('أصناف الطاولة', 'Table items')}</div>
                 {activeItems.length === 0 && (
@@ -805,64 +759,19 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                 )}
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 absolute top-3 start-3 text-muted-foreground" />
-                    <Input
-                      className="ps-9"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={tx('ابحث عن منتج لإضافته للطاولة…', 'Search item to add…')}
-                    />
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => setQty((q) => Math.max(1, q - 1))}>
-                      <Minus className="w-4 h-4" />
-                    </Button>
-                    <span className="w-8 text-center font-bold tabular-nums">{qty}</span>
-                    <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => setQty((q) => q + 1)}>
-                      <Plus className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 max-h-[48vh] overflow-y-auto">
-                  {sellable.map((p) => (
-                    <button
-                      key={p.id}
-                      disabled={busy || isActiveOrderLocked}
-                      className="rounded-xl border p-2.5 text-start hover:bg-muted active:scale-[0.98] transition-all disabled:opacity-50"
-                      onClick={() => void addItem(p)}
-                    >
-                      <div className="font-medium text-sm break-words">{p.name}</div>
-                      <div className="text-xs text-muted-foreground tabular-nums">{money(Number(p.salePrice) || 0)}</div>
-                    </button>
-                  ))}
-                  {sellable.length === 0 && (
-                    <div className="text-sm text-muted-foreground col-span-full">{tx('لا توجد أصناف للبيع.', 'No items available.')}</div>
-                  )}
-                </div>
-              </div>
             </div>
           </DialogBody>
           <DialogFooter className="flex-wrap gap-2">
-            <Button
+            {openCard && <Button
               className="min-h-11"
-              disabled={busy || !activeOrder || !activeItems.some((i) => i.status === 'active')}
-              onClick={() => {
-                if (addingItem.current) return;
-                setOpenTableId(null);
-                setActiveOrderId(null);
-                showSmartToast({
-                  type: 'success',
-                  title: tx('حُفظ طلب الطاولة', 'Table order saved'),
-                  description: tx('الطاولة تبقى مشغولة. لم يتم القبض أو الطباعة.', 'The table remains occupied. No payment or printing.'),
-                } as never);
-              }}
+              disabled={busy || isActiveOrderLocked}
+              onClick={() => onOpenOrderInPos({
+                tableId: openCard.table.id, tableName: openCard.table.name, orderId: activeOrder?.id ?? null,
+              })}
             >
-              <Check className="size-4 me-1" aria-hidden />
-              {tx('حفظ طلب الطاولة', 'Save table order')}
-            </Button>
+              <Plus className="size-4 me-1" aria-hidden />
+              {tx('إضافة من نقطة البيع', 'Add from POS')}
+            </Button>}
             {activeOrder && (
               <>
                 {isOwner && (

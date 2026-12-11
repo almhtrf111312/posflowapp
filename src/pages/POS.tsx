@@ -22,15 +22,15 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { BottomNav, MOBILE_BOTTOM_NAV_ENABLED } from '@/components/layout/BottomNav';
 import { useQuickNavMode } from '@/lib/quick-nav-mode';
 
-import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-import { ShoppingCart } from 'lucide-react';
+import { ArrowLeft, ShoppingCart } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 
-import { cn, formatNumber } from '@/lib/utils';
+import { cn, formatCurrency, formatNumber } from '@/lib/utils';
 
 import { loadProductsCloud, loadProductsLocalFirst, getProductByBarcodeCloud, Product, invalidateProductsCache } from '@/lib/cloud/products-cloud';
 
@@ -44,7 +44,11 @@ import { usePOSShortcuts } from '@/hooks/use-keyboard-shortcuts';
 
 import { getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
-import { takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
+import { loadRestaurantState, restaurantView, runRestaurantOp, takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
+import { RESTAURANT_SYSTEM_BARCODES, type RestaurantOrderItem } from '@/lib/restaurant-orders';
+import { appendPosTableLine, confirmPosTableDraft, type PosTableDraft, type PosTableTarget } from '@/lib/restaurant-pos-draft';
+import { TableOrderCart } from '@/components/pos/TableOrderCart';
+import { fromUsd } from '@/lib/money-engine';
 import { RestaurantTablesPanel } from '@/components/pos/RestaurantTablesPanel';
 import { LAN_CHANGED, lanStatus, lockLanOrder } from '@/lib/restaurant-lan';
 import { useUserRole } from '@/hooks/user-role-context';
@@ -340,12 +344,12 @@ export default function POS() {
   const isTablet = useIsTablet();
 
   const { t, tDynamic, language, isRTL, storeType } = useLanguage();
-  const { isOwner } = useUserRole();
+  const { isOwner, ownerId } = useUserRole();
   const isRestaurantStore = storeType === 'restaurant';
   const [restaurantTab, setRestaurantTab] = useState<'sale' | 'tables'>('sale');
   const [restaurantIncomingCount, setRestaurantIncomingCount] = useState<number>(() => (isOwner ? lanStatus().incomingCount : 0));
 
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
 
   const { activeWarehouse, isLoading: isWarehouseLoading } = useWarehouse();
 
@@ -356,6 +360,19 @@ export default function POS() {
   // تبدأ السلة مغلقة دائماً عند تشغيل الشاشة / التطبيق
 
   const [cartOpen, setCartOpen] = useState(false);
+  const [tableCartOpen, setTableCartOpen] = useState(false);
+  const [tableDraftKey, setTableDraftKey] = useState<string | null>(null);
+  const [tableDrafts, setTableDrafts] = useState<Record<string, PosTableDraft & { frozen?: boolean }>>({});
+  const [tableSavedLines, setTableSavedLines] = useState<RestaurantOrderItem[]>([]);
+  const [tableSaving, setTableSaving] = useState(false);
+  const tableSavingRef = useRef(false);
+  const [tableMenu, setTableMenu] = useState(() => lanStatus().clientMenu);
+  const [tableLockedOrders, setTableLockedOrders] = useState<string[]>(() => lanStatus().hub?.lockedOrders ?? []);
+  const tableSessionKey = ownerId && user?.id ? `${ownerId}:${user.id}:` : '';
+  const tableDraft = isRestaurantStore && tableDraftKey && tableSessionKey && tableDraftKey.startsWith(tableSessionKey)
+    ? tableDrafts[tableDraftKey] : undefined;
+  const tableOrderLocked = Boolean(tableDraft && tableLockedOrders.includes(tableDraft.orderId ?? tableDraft.draftOrderId));
+  const tableTx = (ar: string, en: string) => language === 'en' ? en : ar;
 
 
 
@@ -1627,6 +1644,118 @@ export default function POS() {
 
 
 
+  // The restaurant draft is never loaded into the ordinary sale cart, even on a failed or repeated save.
+  const openTableOrderInPos = (target: PosTableTarget) => {
+    if (!ownerId || !tableSessionKey || tableSavingRef.current) return;
+    const key = `${tableSessionKey}${target.tableId}:${target.orderId ?? 'new'}`;
+    const firstDraft = { ...target, ownerId, draftOrderId: crypto.randomUUID(), lines: [] };
+    const resumed = target.orderId && Object.entries(tableDrafts).find(([draftKey, draft]) =>
+      draftKey.startsWith(tableSessionKey) && draft.tableId === target.tableId && draft.draftOrderId === target.orderId);
+    const selectedKey = resumed ? resumed[0] : key;
+    setTableDrafts((prev) => prev[selectedKey] ? prev : { ...prev, [selectedKey]: firstDraft });
+    setTableSavedLines([]);
+    setTableDraftKey(selectedKey);
+    setTableCartOpen(false);
+    handleSetCartOpen(false);
+    setActiveMode('products');
+    setRestaurantTab('sale');
+  };
+
+  useEffect(() => {
+    if (!tableDraftKey || !tableDraft) return;
+    let current = true;
+    const refresh = () => void loadRestaurantState().then(({ state }) => {
+      if (!current) return;
+      const view = restaurantView(state);
+      const id = tableDraft.orderId ?? tableDraft.draftOrderId;
+      setTableSavedLines(view.items.filter(i => i.orderId === id && i.status === 'active'));
+    }).catch(() => {});
+    refresh();
+    const off = subscribeToEvent(LAN_CHANGED, refresh);
+    return () => { current = false; off(); };
+    // This tracks the selected order, not each item the user stages.
+  }, [tableDraftKey, tableDraft?.orderId, tableDraft?.draftOrderId]);
+
+  useEffect(() => {
+    if (!isRestaurantStore) return;
+    const refresh = () => {
+      const status = lanStatus();
+      setTableMenu(status.clientMenu);
+      setTableLockedOrders(status.hub?.lockedOrders ?? []);
+    };
+    refresh();
+    return subscribeToEvent(LAN_CHANGED, refresh);
+  }, [isRestaurantStore]);
+
+  const leaveTableOrder = () => {
+    if (tableSavingRef.current) return;
+    setTableDraftKey(null);
+    setTableCartOpen(false);
+  };
+
+  const addTableProduct = (product: POSProduct, quantity = 1) => {
+    if (!tableDraftKey || !tableDraft || tableDraft.frozen || tableOrderLocked || tableSavingRef.current) return;
+    if (!isItemSellable(product, 'restaurant') || product.archived ||
+      (isItemCounted(product, 'restaurant') && product.quantity <= 0) ||
+      Object.values(RESTAURANT_SYSTEM_BARCODES).includes(product.barcode ?? '') ||
+      !Number.isFinite(product.price) || product.price < 0 || !Number.isFinite(quantity) || quantity <= 0) return;
+    const line = {
+      id: crypto.randomUUID(), productId: product.id, productName: product.name,
+      unitPrice: product.price, quantity,
+    };
+    setTableDrafts((prev) => {
+      const draft = prev[tableDraftKey];
+      if (!draft || draft.frozen) return prev;
+      return { ...prev, [tableDraftKey]: { ...draft, lines: appendPosTableLine(draft.lines, line) } };
+    });
+    playAddToCart();
+  };
+
+  const editTableQuantity = (lineId: string, delta: number | null) => {
+    if (!tableDraftKey || !tableDraft || tableDraft.frozen || tableOrderLocked || tableSavingRef.current) return;
+    setTableDrafts((prev) => {
+      const draft = prev[tableDraftKey];
+      if (!draft || draft.frozen) return prev;
+      const lines = delta === null
+        ? draft.lines.filter(l => l.id !== lineId)
+        : draft.lines.map(l => l.id === lineId ? { ...l, quantity: Math.max(1, l.quantity + delta) } : l);
+      return { ...prev, [tableDraftKey]: { ...draft, lines } };
+    });
+  };
+
+  const confirmTable = async () => {
+    if (!tableDraftKey || !tableDraft?.lines.length || tableSavingRef.current || tableOrderLocked) return;
+    tableSavingRef.current = true;
+    setTableSaving(true);
+    try {
+      const { state } = await loadRestaurantState();
+      const current = restaurantView(state);
+      if (lanStatus().hub?.lockedOrders.includes(tableDraft.orderId ?? tableDraft.draftOrderId)) {
+        throw new Error(tableTx('الطلب قيد الدفع', 'Order is being paid'));
+      }
+      const result = await confirmPosTableDraft(tableDraft, profile?.full_name || null, current, async (op, id, expectedOwnerId) => {
+        // Once a request may have been written, keep the id and payload immutable for retry.
+        setTableDrafts((prev) => ({ ...prev, [tableDraftKey]: { ...tableDraft, frozen: true } }));
+        return runRestaurantOp(op, id, expectedOwnerId);
+      });
+      setTableDrafts((prev) => {
+        const next = { ...prev };
+        delete next[tableDraftKey];
+        return next;
+      });
+      setTableDraftKey(null);
+      setTableCartOpen(false);
+      setRestaurantTab('tables');
+      if (result === 'queued') showToast.info(tableTx('تثبّت على هذا الجهاز بانتظار المزامنة', 'Confirmed on this device, awaiting sync'));
+      else showToast.success(tableTx('تم تثبيت طلب الطاولة', 'Table order confirmed'));
+    } catch (error) {
+      showToast.error(error instanceof Error ? error.message : tableTx('تعذّر تثبيت الطلب', 'Unable to confirm order'));
+    } finally {
+      tableSavingRef.current = false;
+      setTableSaving(false);
+    }
+  };
+
   // Handle barcode scan
 
   const handleBarcodeScan = async (barcode: string) => {
@@ -1640,6 +1769,13 @@ export default function POS() {
     try { localStorage.removeItem(PENDING_BARCODE_KEY); } catch { /* intentionally empty */ }
 
 
+
+    if (tableDraft) {
+      const matches = products.filter(p => p.barcode === barcode || p.barcode2 === barcode || p.barcode3 === barcode);
+      if (matches.length === 1) addTableProduct(matches[0]);
+      else setSearchQuery(barcode);
+      return;
+    }
 
     // 1. Try local products first (FAST) - search all 3 barcodes
 
@@ -2383,7 +2519,7 @@ export default function POS() {
 
     },
 
-    enabled: !isMobile,
+    enabled: !isMobile && !tableDraft,
 
   });
 
@@ -2399,7 +2535,32 @@ export default function POS() {
     return subscribeToEvent(LAN_CHANGED, syncCount);
   }, [isRestaurantStore, isOwner]);
 
-  const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const cartItemsCount = tableDraft
+    ? tableDraft.lines.reduce((sum, line) => sum + line.quantity, 0)
+    : cart.reduce((sum, item) => sum + item.quantity, 0);
+  const tableProducts = tableDraft
+    ? products.filter(product => !Object.values(RESTAURANT_SYSTEM_BARCODES).includes(product.barcode ?? ''))
+    : products;
+  const tableFallbackProducts: POSProduct[] = tableDraft && !tableProducts.length
+    ? tableMenu.map(({ id, name, salePrice }) => ({ id, name, price: salePrice, quantity: 0, itemKind: 'dish' }))
+    : [];
+  const showCurrentCart = () => tableDraft ? setTableCartOpen(true) : handleSetCartOpen(true);
+  const tableCart = tableDraft && {
+    tableName: tableDraft.tableName,
+    lines: tableDraft.lines,
+    saved: tableSavedLines,
+    busy: tableSaving,
+    frozen: Boolean(tableDraft.frozen),
+    locked: tableOrderLocked,
+    tx: tableTx,
+    money: (usd: number) => formatCurrency(
+      fromUsd(usd, catalogCurrency.code, catalogCurrency.rate), catalogCurrency.symbol,
+      catalogCurrency.rate >= 100 ? 0 : 2, catalogCurrency.code,
+    ),
+    onChangeQuantity: (id: string, delta: number) => editTableQuantity(id, delta),
+    onRemove: (id: string) => editTableQuantity(id, null),
+    onConfirm: () => void confirmTable(),
+  };
 
 
 
@@ -2437,7 +2598,7 @@ export default function POS() {
 
         <POSHeader
 
-          onCartClick={() => handleSetCartOpen(true)}
+          onCartClick={showCurrentCart}
 
           cartItemsCount={cartItemsCount}
 
@@ -2447,12 +2608,16 @@ export default function POS() {
 
           onModeChange={setActiveMode}
 
-          hideMaintenance={hideMaintenanceSection}
+          hideMaintenance={hideMaintenanceSection || Boolean(tableDraft)}
 
           onMenuClick={usesBottomNav ? undefined : () => setSidebarOpen(true)}
           showRestaurantToggle={isRestaurantStore}
           restaurantTab={restaurantTab}
-          onRestaurantTabChange={setRestaurantTab}
+          onRestaurantTabChange={(tab) => {
+            if (tableSavingRef.current) return;
+            leaveTableOrder();
+            setRestaurantTab(tab);
+          }}
           restaurantIncomingCount={restaurantIncomingCount}
 
         />
@@ -2462,7 +2627,7 @@ export default function POS() {
         {/* Content Area */}
 
         {isRestaurantStore && restaurantTab === 'tables' ? (
-          <RestaurantTablesPanel onPayInPos={() => setRestaurantTab('sale')} />
+          <RestaurantTablesPanel onPayInPos={() => { leaveTableOrder(); setRestaurantTab('sale'); }} onOpenOrderInPos={openTableOrderInPos} />
         ) : (
         <div className="flex-1 flex overflow-hidden">
 
@@ -2476,11 +2641,22 @@ export default function POS() {
 
           )}>
 
+            {tableDraft && <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-primary/5 px-3 py-1.5">
+              <span className="min-w-0 break-words text-sm font-semibold">{tableTx('طلب الطاولة', 'Table order')}: {tableDraft.tableName}</span>
+              <Button variant="ghost" className="min-h-11 shrink-0 gap-1 px-2" disabled={tableSaving} onClick={() => {
+                leaveTableOrder();
+                setRestaurantTab('tables');
+              }}>
+                <ArrowLeft className={cn('size-4', isRTL && 'rotate-180')} aria-hidden />
+                {tableTx('الطاولات', 'Tables')}
+              </Button>
+            </div>}
             <ProductGrid
+              key={tableDraft ? tableDraftKey : 'normal-sale'}
 
-              isLoading={isLoadingProducts}
+              isLoading={isLoadingProducts && !tableFallbackProducts.length}
 
-              products={products}
+              products={tableFallbackProducts.length ? tableFallbackProducts : tableProducts}
 
               categories={categories}
 
@@ -2492,9 +2668,9 @@ export default function POS() {
 
               onCategoryChange={setSelectedCategory}
 
-              onProductClick={(product, qty) => addToCart(product, 'piece', qty || 1)}
+              onProductClick={(product, qty) => tableDraft ? addTableProduct(product, qty || 1) : addToCart(product, 'piece', qty || 1)}
 
-              onAddToCart={(product, qty) => addToCart(product, 'piece', qty || 1)}
+              onAddToCart={(product, qty) => tableDraft ? addTableProduct(product, qty || 1) : addToCart(product, 'piece', qty || 1)}
 
               onBarcodeScan={handleBarcodeScan}
 
@@ -2518,7 +2694,7 @@ export default function POS() {
 
             )} data-tour="cart-panel">
 
-              <CartPanel
+              {tableCart ? <TableOrderCart {...tableCart} /> : <CartPanel
 
                 cart={cart}
 
@@ -2568,7 +2744,7 @@ export default function POS() {
 
                 isMobile={false}
 
-              />
+              />}
 
             </div>
 
@@ -2585,7 +2761,7 @@ export default function POS() {
 
       {isMobile && (
 
-        <Sheet open={cartOpen} onOpenChange={handleSetCartOpen}>
+        <Sheet open={!tableDraft && cartOpen} onOpenChange={handleSetCartOpen}>
 
           <SheetContent side="bottom" className="h-[90dvh] max-h-[calc(100dvh-var(--app-safe-top,0px))] p-0 [&>button]:hidden bg-transparent border-none">
 
@@ -2650,6 +2826,16 @@ export default function POS() {
       )}
 
 
+
+      {isMobile && tableCart && (
+        <Sheet open={tableCartOpen} onOpenChange={(open) => { if (!tableSavingRef.current) setTableCartOpen(open); }}>
+          <SheetContent side="bottom" className="h-[90dvh] p-0 [&>button]:hidden">
+            <SheetTitle className="sr-only">{tableTx('سلة طلب الطاولة', 'Table order cart')}: {tableCart.tableName}</SheetTitle>
+            <SheetDescription className="sr-only">{tableTx('تثبيت الطلب من دون قبض أو طباعة', 'Confirm without taking payment or printing')}</SheetDescription>
+            <TableOrderCart {...tableCart} onClose={() => setTableCartOpen(false)} />
+          </SheetContent>
+        </Sheet>
+      )}
 
       {/* Scanned Product Dialog */}
 
@@ -2745,7 +2931,7 @@ export default function POS() {
           (-translate-x-1/2), so the button jumped half its width to the side under the finger and the release landed on
           the product. It is now centred without a transform (inset-x-0 mx-auto), and ::before adds a 12px touch margin. */}
 
-      {(isMobile || isTablet) && !(isRestaurantStore && restaurantTab === 'tables') && cartItemsCount > 0 && (
+      {(isMobile || isTablet) && !(isRestaurantStore && restaurantTab === 'tables') && (cartItemsCount > 0 || Boolean(tableDraft)) && (
 
         <Button
 
@@ -2753,7 +2939,7 @@ export default function POS() {
 
           aria-label={t('pos.cart')}
 
-          onClick={() => handleSetCartOpen(true)}
+          onClick={showCurrentCart}
 
           className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom)+var(--bottom-nav-offset,0px))] inset-x-0 mx-auto z-40 
 

@@ -92,8 +92,8 @@ const server = await createServer({
                   match: (m) => ({
                     in: () => ({
                       select: async () => {
-                        if (patch?.paid_by_sale_id) {
-                          globalThis.__sentOrderPays.push({ orderId: m.id, saleOperationId: patch.paid_by_sale_id, opId: 'direct' });
+                        if (patch?.sale_operation_id) {
+                          globalThis.__sentOrderPays.push({ orderId: m.id, saleOperationId: patch.sale_operation_id, opId: 'direct' });
                         }
                         return { data: [{ id: 'ok' }], error: null };
                       },

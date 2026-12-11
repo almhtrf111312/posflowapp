@@ -9,6 +9,7 @@ Custom native Android code (Capacitor plugins). Default example tests omitted.
 | `main/java/com/posflow/app/auth/PosFlowGoogleAuthPlugin.java` | Native Google sign-in plugin. |
 | `main/java/com/posflow/app/files/BackupFolderPlugin.java` | Persists Android Documents folder access and writes and lists verified backups. |
 | `main/java/com/posflow/app/files/PosFlowMediaScanPlugin.java` | Media scan plugin: indexes saved backups in Documents/PosFlow App so file managers show them. |
+| `main/java/com/posflow/app/lan/LanCredential.java` | Verifies scoped, expiring Ed25519 LAN assertions and native key possession. |
 | `main/java/com/posflow/app/lan/LanFiles.java` | Private native atomic LAN journals scoped by store, excluded from backup. |
 | `main/java/com/posflow/app/lan/LanTls.java` | Android Keystore server identity and QR-pinned TLS 1.2 transport. |
 | `main/java/com/posflow/app/lan/RestaurantLanPlugin.java` | Capacitor bridge for pinned Wi-Fi transport, per-store journals and owner pairing management. |

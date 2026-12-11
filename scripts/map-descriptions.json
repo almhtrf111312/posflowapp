@@ -44,7 +44,7 @@
   "src/components/NotificationPermissionPrompt.tsx": "Notification permission prompt.",
   "src/components/PrivacyPolicyScreen.tsx": "First-launch privacy policy screen.",
   "src/components/RestaurantDrivers.tsx": "Driver identities, order wage terms and locked same-currency settlement using the existing payout ledger.",
-  "src/components/RestaurantLan.tsx": "Android main-device setup and authenticated waiter discovery with direct-address fallback.",
+  "src/components/RestaurantLan.tsx": "Automatically starts the Android owner hub and links signed same-store cashier devices; includes diagnostics.",
   "src/components/auth/AppLockOverlay.tsx": "App PIN lock overlay.",
   "src/components/auth/DeviceBanGate.tsx": "Gate showing only the ban screen for banned devices.",
   "src/components/auth/DeviceBlockedScreen.tsx": "Device blocked screen.",
@@ -485,5 +485,7 @@
   "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
   "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
   "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
-  "supabase/tests/golden/driver-atomic-settlement.mjs": "Driver identity, currency balance, partial atomic payment, drawer and replay acceptance."
+  "supabase/tests/golden/driver-atomic-settlement.mjs": "Driver identity, currency balance, partial atomic payment, drawer and replay acceptance.",
+  "android/app/src/main/java/com/posflow/app/lan/LanCredential.java": "Verifies scoped, expiring Ed25519 LAN assertions and native key possession.",
+  "supabase/functions/issue-restaurant-lan-credential/": "Issues expiring device-bound LAN assertions after verifying authenticated store membership."
 }

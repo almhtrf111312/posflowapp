@@ -88,6 +88,16 @@ const server = await createServer({
             export const supabase = {
               from: () => ({
                 upsert: async () => ({ error: null }),
+                select: () => ({
+                  match: (m) => ({
+                    maybeSingle: async () => ({
+                      data: globalThis.__matchingCloudPay &&
+                        Object.entries(m).every(([key, value]) => globalThis.__matchingCloudPay[key] === value)
+                        ? { id: m.id } : null,
+                      error: null,
+                    }),
+                  }),
+                }),
                 update: (patch) => ({
                   match: (m) => ({
                     in: () => ({
@@ -95,7 +105,7 @@ const server = await createServer({
                         if (patch?.sale_operation_id) {
                           globalThis.__sentOrderPays.push({ orderId: m.id, saleOperationId: patch.sale_operation_id, opId: 'direct' });
                         }
-                        return { data: [{ id: 'ok' }], error: null };
+                        return { data: globalThis.__forceZeroRows ? [] : [{ id: m.id }], error: null };
                       },
                     }),
                     select: async () => ({ data: [{ id: 'ok' }], error: null }),
@@ -208,12 +218,27 @@ try {
   ok('enqueueing order_pay while offline does not prematurely delete pending pay record', cloud.getPendingOrderPay(order1, tenantA) !== null && sentOrderPays.length === 1);
 
   // 3. Simulate restart / online recovery: closes ONCE with exact same saleOp1 and stagedOpId
-  (globalThis as Record<string, unknown>).__forceOffline = false;
-  queue.length = 0;
+  const queuedPay = queue.find((op) => op.type === 'restaurant_op')!;
+  ok('queued marker uses the original staged operation ID', queuedPay.data.opId === stagedOpId && queuedPay.data.saleOperationId === saleOp1);
   sentOrderPays.length = 0;
+  ok('pre-checkout retry remains blocked while that marker is queued', await rejects(() => cloud.prepareRestaurantOrdersPayCommit(cart1, saleOp2)));
   await cloud.recoverPendingRestaurantPayments(tenantA, openState);
-  ok('restart recovery closes order ONCE with original saleOperationId and stagedOpId', sentOrderPays.length === 1 && sentOrderPays[0].saleOperationId === saleOp1 && sentOrderPays[0].opId === stagedOpId);
-  ok('pending pay record cleared only after cloud done closure', cloud.getPendingOrderPay(order1, tenantA) === null);
+  ok('recovery does not send a duplicate marker while the original is queued', sentOrderPays.length === 0);
+  (globalThis as Record<string, unknown>).__forceOffline = false;
+  (globalThis as Record<string, unknown>).__forceZeroRows = true;
+  (globalThis as Record<string, unknown>).__matchingCloudPay = {
+    id: order1, user_id: tenantA, status: 'paid', sale_operation_id: saleOp2,
+  };
+  ok('zero-row cloud replay with a different sale does not acknowledge the marker', await rejects(() => cloud.replayRestaurantOp(queuedPay.data)));
+  ok('zero-row replay for a different sale keeps the pending record', cloud.getPendingOrderPay(order1, tenantA)?.orderPayOpId === stagedOpId);
+  (globalThis as Record<string, unknown>).__matchingCloudPay = {
+    id: order1, user_id: tenantA, status: 'paid', sale_operation_id: saleOp1,
+  };
+  ok('zero-row replay may acknowledge an already closed order only for the same sale', await cloud.replayRestaurantOp(queuedPay.data));
+  queue.length = 0;
+  (globalThis as Record<string, unknown>).__forceZeroRows = false;
+  await cloud.markRestaurantOrdersPaid(cart1, saleOp1);
+  ok('a late checkout callback does not recreate a cleared record', cloud.getPendingOrderPay(order1, tenantA) === null);
   ok('confirmed proof preserved after queue removal and isolated from tenantB', proof.isConfirmedSaleSynced(saleOp1, tenantA) && !proof.isConfirmedSaleSynced(saleOp1, tenantB));
 
   // 4. Reconcile & requestRestaurantPay with queued/offline result must NOT delete pending pay record

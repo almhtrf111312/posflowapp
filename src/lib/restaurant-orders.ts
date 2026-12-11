@@ -95,7 +95,7 @@ export function restaurantOpRequest(op: RestaurantOp, ownerId: string): Restaura
       const sale = typeof op.saleOperationId === 'string' ? op.saleOperationId.trim() : '';
       if (sale.length < 8) throw new Error('معرّف عملية البيع غير صالح');
       // The server guard accepts 'paid' only when the store has an invoice with this operation id (the sale reached it first).
-      return { table: 'restaurant_orders', mode: 'update', patch: { status: 'paid', sale_operation_id: sale }, match: { id: op.id }, statusIn: LIVE };
+      return { table: 'restaurant_orders', mode: 'update', patch: { status: 'paid', sale_operation_id: sale }, match: { id: op.id, user_id: ownerId }, statusIn: LIVE };
     }
     case 'item_add': {
       if (!isUuid(op.orderId)) throw new Error('الطلب غير صالح');

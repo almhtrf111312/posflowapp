@@ -121,9 +121,9 @@ type OpInput = RestaurantOp extends infer T ? T extends RestaurantOp ? Omit<T, '
  * One user action. Validated first (an invalid op is never queued). Offline, or while older operations still wait in the
  * queue, it is queued and shown at once; a lost connection queues it with the same op id; a server refusal is thrown.
  */
-export async function runRestaurantOp(input: OpInput, fixedOpId?: string): Promise<RestaurantSubmitResult> {
+export async function runRestaurantOp(input: OpInput, fixedOpId?: string, expectedOwnerId?: string): Promise<RestaurantSubmitResult> {
   const ownerId = await getOwnerIdForInsert();
-  if (!ownerId) throw new Error('لا يوجد مالك للمتجر');
+  if (!ownerId || (expectedOwnerId && ownerId !== expectedOwnerId)) throw new Error('لا يوجد مالك مطابق للمتجر الحالي');
   const op = { ...input, opId: fixedOpId || crypto.randomUUID(), at: new Date(deviceNowMs()).toISOString() } as RestaurantOp;
   try {
     const lan = await submitLanOp({ ...op, ownerId });
@@ -134,7 +134,8 @@ export async function runRestaurantOp(input: OpInput, fixedOpId?: string): Promi
       enqueue: (o) => { addUniqueOperation(RESTAURANT_QUEUE_TYPE, { ...o }, `restaurant:${o.opId}`); if (!isAppOffline()) requestQueueSync(); },
       isNetworkFailure,
     });
-    if (res === 'done' && op.kind === 'order_pay') {
+    if (op.kind === 'order_pay' && (res === 'done' ||
+      (res === 'unchanged' && await hasMatchingCloudPay(op.id, op.saleOperationId, ownerId)))) {
       confirmOrderPayCloudClosed(op.id, op.saleOperationId, ownerId);
     }
     return res;
@@ -153,15 +154,20 @@ export async function replayRestaurantOp(data: Record<string, unknown>): Promise
   const ownerId = (typeof op.ownerId === 'string' && op.ownerId) || await getOwnerIdForInsert();
   if (!ownerId) throw new Error('No owner id');
   const req = restaurantOpRequest(op, ownerId);
-  const { error } = await sendRequest(req);
-  emitEvent(RESTAURANT_UPDATED);
+  const { error, rows } = await sendRequest(req);
   if (!error) {
-    lanCloudOutcome(op.opId);
     if (op.kind === 'order_pay') {
+      // No update can mean a lost acknowledgement, an unopened row or a different sale.
+      if (!(rows !== undefined && rows > 0) && !(await hasMatchingCloudPay(op.id, op.saleOperationId, ownerId))) {
+        throw new Error('لم يؤكد الخادم إغلاق الطلب بنفس عملية البيع');
+      }
       confirmOrderPayCloudClosed(op.id, op.saleOperationId, ownerId);
     }
+    lanCloudOutcome(op.opId);
+    emitEvent(RESTAURANT_UPDATED);
     return true;
   }
+  emitEvent(RESTAURANT_UPDATED);
   if (isRestaurantRefusal(error)) {
     if (req.mode === 'insert') {
       const { data: existing } = await db.from(req.table).select('id').eq('id', req.row.id).maybeSingle();
@@ -228,12 +234,18 @@ function pendingPayKey(ownerId: string): string {
   return PENDING_PAY_PREFIX + ownerId;
 }
 
-function readPendingPays(ownerId: string): Record<string, PendingOrderPayRecord> {
+function readPendingPays(ownerId: string, strict = false): Record<string, PendingOrderPayRecord> {
   if (!ownerId) return {};
   try {
     const raw = localStorage.getItem(PENDING_PAY_PREFIX + ownerId);
-    return raw ? (JSON.parse(raw) as Record<string, PendingOrderPayRecord>) : {};
-  } catch { return {}; }
+    if (!raw) return {};
+    const entries = JSON.parse(raw);
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid payment journal');
+    return entries as Record<string, PendingOrderPayRecord>;
+  } catch {
+    if (strict) throw new Error('تعذّر قراءة سجل القبض؛ لا تبدأ عملية بيع جديدة');
+    return {};
+  }
 }
 
 function writePendingPays(ownerId: string, map: Record<string, PendingOrderPayRecord>): void {
@@ -330,21 +342,13 @@ export async function prepareRestaurantOrdersPayCommit(
   return withPayCommitLock(async () => {
     const ownerId = await getOwnerIdForInsert();
     if (!ownerId) throw new Error('لا يوجد مالك للمتجر لحفظ قيد القبض');
-    const map = readPendingPays(ownerId);
+    const map = readPendingPays(ownerId, true);
     for (const id of ids) {
       const existing = map[id];
       if (existing) {
         if (isSaleRecordedInStore(existing, ownerId)) {
-          void runRestaurantOp(
-            { kind: 'order_pay', id, saleOperationId: existing.saleOperationId },
-            existing.orderPayOpId
-          ).then(() => withPayCommitLock(async () => {
-            const latest = readPendingPays(ownerId);
-            if (latest[id]?.saleOperationId === existing.saleOperationId) {
-              delete latest[id];
-              writePendingPays(ownerId, latest);
-            }
-          })).catch((e) => console.error('[Restaurant] recovery order_pay failed:', id, e));
+          void recoverPendingRestaurantPayments(ownerId, readCache(ownerId)).catch((e) =>
+            console.error('[Restaurant] recovery order_pay failed:', id, e));
           throw new Error('يوجد قبض معلق لهذا الطلب قيد الاستعادة بنفس معرّف البيع؛ لا يمكن بدء بيع جديد');
         }
         if (isSaleFailedOrCancelled(existing.saleOperationId, ownerId)) {
@@ -405,6 +409,14 @@ export async function releaseConfirmedPreSalePay(cart: PayCartLine[], saleOperat
   });
 }
 
+async function hasMatchingCloudPay(orderId: string, saleOperationId: string, ownerId: string): Promise<boolean> {
+  const { data, error } = await db.from('restaurant_orders').select('id')
+    .match({ id: orderId, user_id: ownerId, status: 'paid', sale_operation_id: saleOperationId })
+    .maybeSingle();
+  if (error) throw error;
+  return data?.id === orderId;
+}
+
 function confirmOrderPayCloudClosed(orderId: string, saleOperationId: string, ownerId: string): void {
   if (!orderId || !saleOperationId || !ownerId) return;
   if (!isConfirmedSaleSynced(saleOperationId, ownerId)) return;
@@ -420,10 +432,10 @@ function confirmOrderPayCloudClosed(orderId: string, saleOperationId: string, ow
 }
 
 function isOrderPayInFlight(entry: PendingOrderPayRecord): boolean {
-  if (!entry.orderPayDispatched) return false;
   return loadQueue().some(
     (q) =>
       q.type === RESTAURANT_QUEUE_TYPE &&
+      q.data?.ownerId === entry.ownerId &&
       q.data?.opId === entry.orderPayOpId &&
       (q.status === 'pending' || q.status === 'processing')
   );
@@ -438,7 +450,7 @@ export async function reconcilePendingOrderPay(
   return withPayCommitLock(async () => {
     if (!ownerId) throw new Error('لا يوجد معرّف متجر');
     const activeOwner = await getOwnerIdForInsert().catch(() => null);
-    if (activeOwner && activeOwner !== ownerId) {
+    if (activeOwner !== ownerId) {
       throw new Error('لا يمكن تسوية طلب لمتجر غير الجلسة الحالية');
     }
     const map = readPendingPays(ownerId);
@@ -453,7 +465,8 @@ export async function reconcilePendingOrderPay(
       writePendingPays(ownerId, map);
       await runRestaurantOp(
         { kind: 'order_pay', id: entry.orderId, saleOperationId: entry.saleOperationId },
-        entry.orderPayOpId
+        entry.orderPayOpId,
+        ownerId
       );
       // Do NOT delete on queued/LAN-done; confirmOrderPayCloudClosed clears it only when cloud closure is confirmed.
       return;
@@ -473,14 +486,15 @@ export async function reconcilePendingOrderPay(
 export async function recoverPendingRestaurantPayments(ownerId: string, _state: RestaurantState): Promise<void> {
   if (!ownerId) return;
   const activeOwner = await getOwnerIdForInsert().catch(() => null);
-  if (activeOwner && activeOwner !== ownerId) return;
+  if (activeOwner !== ownerId) return;
   return withPayCommitLock(async () => {
     const latestOwner = await getOwnerIdForInsert().catch(() => null);
-    if (latestOwner && latestOwner !== ownerId) return;
-    const map = readPendingPays(ownerId);
-    const entries = Object.values(map);
-    if (entries.length === 0) return;
-    for (const entry of entries) {
+    if (latestOwner !== ownerId) return;
+    for (const id of Object.keys(readPendingPays(ownerId))) {
+      // A cloud acknowledgement can arrive after any await. Never write an older snapshot back.
+      const map = readPendingPays(ownerId);
+      const entry = map[id];
+      if (!entry) continue;
       // Check sync failure/cancellation FIRST so reconciliation trace is never lost.
       if (isSaleFailedOrCancelled(entry.saleOperationId, ownerId)) {
         continue;
@@ -498,7 +512,8 @@ export async function recoverPendingRestaurantPayments(ownerId: string, _state: 
         writePendingPays(ownerId, map);
         await runRestaurantOp(
           { kind: 'order_pay', id: entry.orderId, saleOperationId: entry.saleOperationId },
-          entry.orderPayOpId
+          entry.orderPayOpId,
+          ownerId
         );
       } catch (e) {
         console.error('[Restaurant] pending order_pay recovery failed:', entry.orderId, e);
@@ -543,24 +558,16 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
       return;
     }
     const map = readPendingPays(ownerId);
-    const at = new Date(deviceNowMs()).toISOString();
     const resolved: Record<string, PendingOrderPayRecord> = {};
     for (const id of ids) {
       const existing = map[id];
-      const rec: PendingOrderPayRecord = existing
-        ? { ...existing, status: confirmedSynced ? 'committed' : 'queued', orderPayDispatched: confirmedSynced }
-        : {
-            orderId: id,
-            ownerId,
-            saleOperationId,
-            orderPayOpId: crypto.randomUUID(),
-            at,
-            status: confirmedSynced ? 'committed' : 'queued',
-            orderPayDispatched: confirmedSynced,
-          };
+      // A staged record is mandatory. A missing record may already have been acknowledged.
+      if (!existing || existing.ownerId !== ownerId || existing.saleOperationId !== saleOperationId) continue;
+      const rec: PendingOrderPayRecord = { ...existing, status: confirmedSynced ? 'committed' : 'queued', orderPayDispatched: confirmedSynced };
       map[id] = rec;
       resolved[id] = rec;
     }
+    if (!Object.keys(resolved).length) return;
     try {
       writePendingPays(ownerId, map);
     } catch (e) {
@@ -572,7 +579,7 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
       return;
     }
     const view = restaurantView(readCache(ownerId));
-    for (const id of ids) {
+    for (const id of Object.keys(resolved)) {
       const missed = view ? uncoveredOrderItems(view, id, cart) : [];
       if (missed.length > 0) {
         const list = missed.map(m => `${m.productName} × ${m.quantity}`).join('، ');
@@ -582,10 +589,10 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
           description: `${list}. أضفها في بيع جديد إن قُدّمت للزبون.`,
         } as never)).catch(() => {});
       }
-      const rec = resolved[id];
-      if (isOrderPayInFlight(rec)) continue;
+      const rec = readPendingPays(ownerId)[id];
+      if (!rec || rec.saleOperationId !== saleOperationId || isOrderPayInFlight(rec)) continue;
       try {
-        await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId);
+        await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId, ownerId);
       } catch (e) {
         console.error('[Restaurant] could not record the order as paid:', id, e);
       }
@@ -604,13 +611,9 @@ export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>, owne
   const existingPay = ownerId ? readPendingPays(ownerId)[req.orderId] : undefined;
   if (existingPay) {
     if (ownerId && isSaleRecordedInStore(existingPay, ownerId)) {
-      if (!isOrderPayInFlight(existingPay)) {
-        void runRestaurantOp(
-          { kind: 'order_pay', id: req.orderId, saleOperationId: existingPay.saleOperationId },
-          existingPay.orderPayOpId
-        ).catch((e) => console.error('[Restaurant] recovery order_pay failed:', req.orderId, e));
-      }
-      throw new Error('هذا الطلب مدفوع وموثق في المزامنة؛ تمت استعادة إغلاقه بنفس معرّف البيع');
+      void recoverPendingRestaurantPayments(ownerId, readCache(ownerId)).catch((e) =>
+        console.error('[Restaurant] recovery order_pay failed:', req.orderId, e));
+      throw new Error('البيع مؤكّد وإغلاق الطلب قيد الاستعادة بنفس معرّف البيع؛ لا تبدأ قبضاً جديداً');
     }
     if (ownerId && isSaleFailedOrCancelled(existingPay.saleOperationId, ownerId)) {
       throw new Error('فشلت مزامنة البيع السابق لهذا الطلب وهو قيد التسوية؛ لا يمكن بدء قبض ثانٍ');

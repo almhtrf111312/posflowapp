@@ -45,6 +45,26 @@ const sentOrderPays: { orderId: string; saleOperationId: string; opId: string }[
 let currentOwner = tenantA;
 
 const stubId = '\0recovery-stubs';
+const STUB_MAP: Record<string, string> = {
+  'integrations/supabase/client': 'supabase',
+  'hooks/use-network-status': 'network',
+  'lib/supabase-store': 'store',
+  'lib/sync-queue': 'queue',
+  'lib/cancellation-registry': 'cancel',
+  'lib/events': 'events',
+  'lib/store-credit-op': 'credit',
+  'lib/device-clock': 'clock',
+  'lib/restaurant-lan-bridge': 'lan',
+};
+
+const matchStub = (id: string): string | null => {
+  const clean = id.replace(/\\/g, '/').replace(/\.(ts|tsx|js)$/, '');
+  for (const [suffix, name] of Object.entries(STUB_MAP)) {
+    if (clean === `@/${suffix}` || clean.endsWith(`/${suffix}`)) return `${stubId}:${name}`;
+  }
+  return null;
+};
+
 const server = await createServer({
   root,
   configFile: false,
@@ -55,25 +75,14 @@ const server = await createServer({
   plugins: [
     {
       name: 'recovery-stubs',
+      enforce: 'pre',
       resolveId(id) {
-        if (
-          id === '@/integrations/supabase/client' ||
-          id === '@/hooks/use-network-status' ||
-          id === '@/lib/supabase-store' ||
-          id === '@/lib/sync-queue' ||
-          id === '@/lib/cancellation-registry' ||
-          id === '@/lib/events' ||
-          id === '@/lib/store-credit-op' ||
-          id === '@/lib/device-clock'
-        ) {
-          return `${stubId}:${id}`;
-        }
-        return null;
+        return matchStub(id);
       },
       load(id) {
         if (!id.startsWith(`${stubId}:`)) return null;
         const target = id.slice(stubId.length + 1);
-        if (target === '@/integrations/supabase/client') {
+        if (target === 'supabase') {
           return `
             export const supabase = {
               from: () => ({
@@ -88,13 +97,13 @@ const server = await createServer({
             };
           `;
         }
-        if (target === '@/hooks/use-network-status') {
+        if (target === 'network') {
           return `export const isAppOffline = () => false;`;
         }
-        if (target === '@/lib/supabase-store') {
+        if (target === 'store') {
           return `export const getOwnerIdForInsert = async () => globalThis.__testOwner;`;
         }
-        if (target === '@/lib/sync-queue') {
+        if (target === 'queue') {
           return `
             export const loadQueue = () => globalThis.__testQueue;
             export const hasQueueBacklog = () => globalThis.__testQueue.some((q) => q.status === 'pending' || q.status === 'processing');
@@ -113,17 +122,28 @@ const server = await createServer({
             };
           `;
         }
-        if (target === '@/lib/cancellation-registry') {
+        if (target === 'cancel') {
           return `export const isOperationCancelled = (id) => globalThis.__testCancelled.has(id);`;
         }
-        if (target === '@/lib/events') {
+        if (target === 'events') {
           return `export const EVENTS = { RESTAURANT_UPDATED: 'restaurant' }; export const emitEvent = () => {};`;
         }
-        if (target === '@/lib/store-credit-op') {
+        if (target === 'credit') {
           return `export const isNetworkFailure = () => false;`;
         }
-        if (target === '@/lib/device-clock') {
+        if (target === 'clock') {
           return `export const deviceNowMs = () => Date.now();`;
+        }
+        if (target === 'lan') {
+          return `
+            export const lanRestaurantState = () => null;
+            export const submitLanOp = async () => null;
+            export const isLanWaiter = () => false;
+            export const lanCloudOutcome = () => {};
+            export const lanMergeServerState = async () => null;
+            export const lanReserveOrderPay = async () => {};
+            export const lanReleaseOrderPay = async () => {};
+          `;
         }
         return null;
       },

@@ -810,6 +810,7 @@ export const processQueue = async (
         if (getCurrentUserId() !== sessionUserId || getKnownTenantId() !== sessionTenant) break;
         
         if (success) {
+          let keepCompletedInQueue = false;
           if (operation.type === 'invoice_create' || operation.type === 'debt_sale_bundle') {
             const saleOpId = String(operation.data?.operationId || operation.data?.localId || '');
             const saleTenantId = operation.tenantId || sessionTenant || '';
@@ -817,11 +818,17 @@ export const processQueue = async (
               try {
                 recordConfirmedSaleSync(saleOpId, saleTenantId, operation.id);
               } catch (proofErr) {
-                console.error('[SyncQueue] Failed to record confirmed sale sync proof:', proofErr);
+                console.error('[SyncQueue] Failed to record confirmed sale sync proof; preserving completed op for recovery:', proofErr);
+                keepCompletedInQueue = true;
               }
             }
           }
-          removeFromQueue(operation.id);
+          if (keepCompletedInQueue) {
+            // Never re-send and never delete when proof persistence failed: keep status='completed' for restart recovery.
+            updateOperationStatus(operation.id, 'completed');
+          } else {
+            removeFromQueue(operation.id);
+          }
           if (operation.type === 'store_settings_update') {
             // أي نسخ قديمة مكررة من تحديث الإعدادات أصبحت متجاوزة بعد نجاح الرفع الأخير
             const remainingSettingsOps = loadQueue().filter(

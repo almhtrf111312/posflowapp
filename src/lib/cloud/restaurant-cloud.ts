@@ -3,10 +3,10 @@
 // No money and no stock here: an order is paid by the normal POS checkout (phase 1.4).
 import { lanRestaurantState, submitLanOp, isLanWaiter, lanCloudOutcome, lanMergeServerState, lanReserveOrderPay, lanReleaseOrderPay } from '@/lib/restaurant-lan-bridge';
 import { isOperationCancelled } from '@/lib/cancellation-registry';
-import { isConfirmedSaleSynced } from '@/lib/restaurant-sale-proof';
+import { isConfirmedSaleSynced, recordConfirmedSaleSync } from '@/lib/restaurant-sale-proof';
 import { supabase } from '@/integrations/supabase/client';
 import { EVENTS, emitEvent } from '@/lib/events';
-import { addUniqueOperation, hasQueueBacklog, loadQueue, requestQueueSync } from '@/lib/sync-queue';
+import { addUniqueOperation, hasQueueBacklog, loadQueue, removeFromQueue, requestQueueSync } from '@/lib/sync-queue';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { isNetworkFailure } from '@/lib/store-credit-op';
@@ -272,11 +272,30 @@ function isSaleFailedOrCancelled(saleOperationId: string, ownerId: string): bool
   }
 }
 
-/** Final payment proof: ONLY confirmed sync from sync-queue for the same tenantId and operationId. */
+/** Final payment proof: confirmed sync proof OR preserved completed sale op in sync-queue for same tenantId & operationId. */
 function isSaleRecordedInStore(entry: PendingOrderPayRecord, ownerId: string): boolean {
   if (!ownerId || entry.ownerId !== ownerId) return false;
   if (isOperationCancelled(entry.saleOperationId)) return false;
-  return isConfirmedSaleSynced(entry.saleOperationId, ownerId);
+  if (isConfirmedSaleSynced(entry.saleOperationId, ownerId)) return true;
+  try {
+    const completedOp = loadQueue().find(
+      (q) =>
+        (q.type === 'invoice_create' || q.type === 'debt_sale_bundle') &&
+        q.status === 'completed' &&
+        (q.data?.operationId === entry.saleOperationId || q.data?.localId === entry.saleOperationId) &&
+        (!q.tenantId || q.tenantId === ownerId)
+    );
+    if (completedOp) {
+      try {
+        recordConfirmedSaleSync(entry.saleOperationId, ownerId, completedOp.id);
+        removeFromQueue(completedOp.id);
+      } catch {
+        /* still provable via preserved completed queue record */
+      }
+      return true;
+    }
+  } catch { /* ignore */ }
+  return false;
 }
 
 export function getPendingOrderPay(orderId: string, ownerId: string): PendingOrderPayRecord | null {

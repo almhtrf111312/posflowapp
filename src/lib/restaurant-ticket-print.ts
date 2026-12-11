@@ -2,7 +2,8 @@
 // Supports native Android Bluetooth ESC/POS raster printing (58mm/80mm) AND HTML printing fallback.
 import { getPrintSettings, getStoreSettings, printHTML } from '@/lib/native-print';
 import { getStoredPrinterConfig } from '@/lib/printer/printer-config';
-import { isNativeAndroid, printParts } from '@/lib/printer/posflow-printer';
+import { isNativeAndroid } from '@/lib/printer/posflow-printer';
+import { printParts } from '@/lib/printer/bluetooth-printer';
 import { buildReceiptParts, type PaperWidth, type ReceiptLine } from '@/lib/printer/receipt-escpos';
 import { escapeHtml } from '@/lib/print-sanitize';
 

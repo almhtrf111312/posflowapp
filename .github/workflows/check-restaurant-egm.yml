@@ -17,7 +17,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --prefer-offline --no-audit
-      - run: npx tsc --noEmit
+      - run: npx tsc -p tsconfig.app.json --noEmit
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://example.supabase.co

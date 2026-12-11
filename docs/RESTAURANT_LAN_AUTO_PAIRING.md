@@ -1,0 +1,23 @@
+# Restaurant LAN v4: automatic owner/cashier pairing
+
+## Rollout order and limits
+
+- The new APK includes native protocol v4. Update both Android devices (same store). An older APK or an owner/cashier session that has never synced after installation cannot enroll offline.
+- Before testing/releases, deploy the branch's `issue-restaurant-lan-credential` Edge Function in an isolated PosFlow project and exercise the active-owner, cashier, disabled, and cross-store cases. The already provisioned `LEASE_SIGNING_PRIVATE_KEY` must correspond to the public key already pinned by the app's signed offline lease. Do not copy or expose the signing key. This change needs **no SQL migration** and an APK-only build does not deploy this function.
+- Open PosFlow on each device with internet at least once after upgrade while signed into its genuine account. Its short-lived signed native device credential is downloaded silently. Renewal is attempted online after 15 minutes (retries no faster than every minute). A cached grant remains usable for up to 12 hours; if the service is unreachable or internet stays down beyond that, the app cannot silently grant additional local access. Already saved orders remain durable; the status must not show a working link.
+- After provisioning, connect both to the same private Wi-Fi/hotspot. Use the real owner account on the main device, and the cashier account(s) on the others. No address or pairing confirmation is used in the normal path. A hotspot/router with device isolation can block both mDNS and direct traffic between clients; use owner as the hotspot host or a non-isolated router. This is not something software can bypass safely.
+- DNS-SD is only a redundant candidate source, not an authorization grant. A manually entered address is diagnostics, still subject to proof and TLS pinning. Windows hosting is not changed.
+
+## Authorization and order guarantees
+
+- The broker derives tenant and role from the authenticated Supabase user + active role row + owner resolver, never from tenant/role fields supplied by a caller. Every assertion is purpose-specific, exact-tenant, exact-role and bound to one native certificate fingerprint. LEASE is not a LAN assertion despite a common signer. The Supabase access token goes only to its issuer online, never into packets or native LAN files.
+- The client learns a candidate via HMAC-signed UDP or HMAC-signed mDNS and requests the owner's assertion over a provisional pinned TLS connection that sends no cashier session material. It validates the broker signature, exact owner role and TLS certificate fingerprint **before** sending the cashier's proof. The owner's server then verifies the cashier assertion and possession of its native key, bound to owner TLS pin, epoch and device session. Only signed authorized peers can poll/order; old approval rows cannot bypass v4. Cashiers never get the owner payment endpoint. Revoked IDs and known certificate fingerprints remain denied; remote account deactivation stops renewal, so an already issued offline grant can survive only until its expiry if the main device has no revocation information.
+- While online and no LAN work remains unfinished, operations and normal reads remain cloud-first. When the network returns, original LAN event IDs/outbox and receipts remain authoritative until unfinished operations sync. Offline retries cannot duplicate operations or clear pending data without the verified host receipt. Existing in-progress payments must be covered by the isolated payment suite.
+
+## Required device verification (not established by JVM/CI)
+
+1. Two distinct Android devices, clean same-store owner + cashier accounts, online authorization refresh; optional offline LAN connection still shows authenticated status with no prompts.
+2. Repeat with no internet after provisioning: owner as hotspot host, then same ordinary router; check first discovery, owner/cashier status, open/add/cancel, app restart and return online. Verify 1–3 seconds after already connected; discovery itself may take longer when the network filters one discovery protocol.
+3. Wrong store, cashier claiming main, altered key, expired assertion, and disabled account: no green status and no attached order/financial effects. Verify old manually enrolled device receives no v4 access without current signed credentials.
+4. When internet recovers, replay known pending order IDs; verify once in owner and cloud and then cloud-first behavior for a new order. Cut Internet again and ensure automatic LAN operation resumes.
+5. If a new signed credential cannot be issued in the isolated project, block release; do not disable assertion checks to make discovery appear successful.

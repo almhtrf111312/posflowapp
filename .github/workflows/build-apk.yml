@@ -39,7 +39,7 @@ jobs:
           cache-read-only: false
 
       - name: Version this test APK (runner only)
-        run: node scripts/bump-version.js --set 710 --name 1.5.322 --desc "Restaurant LAN diagnostics and hotspot test (PR 19)"
+        run: node scripts/bump-version.js --set 711 --name 1.5.323 --desc "Gemini LAN TLS trial"
 
       - name: Read authoritative version
         shell: bash
@@ -56,7 +56,7 @@ jobs:
 
       - name: Build embedded web application
         env:
-          VITE_BUILD_COMMIT: 9bde7fb2caeb68dcfe52372ede35a7fa87a631c8
+          VITE_BUILD_COMMIT: b52b9ab0ee04ce9bb5f9576214b9252346dbc330
           VITE_APP_VERSION: ${{ env.VERSION_NAME }}
           VITE_VERSION_NAME: ${{ env.VERSION_NAME }}
           VITE_VERSION_CODE: ${{ env.VERSION_CODE }}

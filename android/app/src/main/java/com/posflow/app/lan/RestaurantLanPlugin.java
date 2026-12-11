@@ -58,6 +58,10 @@ public class RestaurantLanPlugin extends Plugin {
   c.resolve(new JSObject().put("version", 4).put("credentialSupport", LanCredential.supported()));
  }
 
+ @PluginMethod public void diagnostics(PluginCall c) {
+  work(io, c, () -> RestaurantLanService.diagnostics(getContext()));
+ }
+
  @PluginMethod public void deviceIdentity(PluginCall c) {
   work(io, c, () -> new JSONObject().put("pin", LanTls.pin()));
  }
@@ -199,10 +203,15 @@ public class RestaurantLanPlugin extends Plugin {
    // With discovery filtered, a previously authenticated owner can still be reached by pinned TLS.
    JSONObject trusted = prior.optJSONObject("connection");
    if (trusted == null) trusted = prior.optJSONObject("trustedConnection");
-   if (found == null && !directHost.isEmpty() && trusted != null && o.equals(trusted.optString("ownerId"))
-     && epoch.equals(trusted.optString("epoch")) && trusted.optString("pin").matches("[a-f0-9]{64}")) {
-    found = new JSONObject().put("host", directHost).put("port", trusted.optInt("port"))
-     .put("pin", trusted.getString("pin")).put("epoch", epoch);
+   if (found == null && trusted != null && o.equals(trusted.optString("ownerId"))
+     && epoch.equals(trusted.optString("epoch")) && trusted.optString("pin").matches("[a-f0-9]{64}")
+     && trusted.optInt("port") == RestaurantLanService.TCP_PORT) {
+    String candidate = directHost.isEmpty() ? trusted.optString("host", "") : directHost;
+    if (candidate.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
+      && RestaurantLanService.localPeer(getContext(), InetAddress.getByName(candidate))) {
+     found = new JSONObject().put("host", candidate).put("port", RestaurantLanService.TCP_PORT)
+      .put("pin", trusted.getString("pin")).put("epoch", epoch);
+    }
    }
    if (found == null) throw new IllegalStateException("لم يُعثر على جهاز المالك على الشبكة الداخلية");
    if (!epoch.equals(found.optString("epoch"))) throw new SecurityException("بيانات المتجر مختلفة؛ حدّث الجهازين بالإنترنت");

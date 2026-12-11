@@ -47,6 +47,15 @@ public class RestaurantLanService extends Service {
  private final ExecutorService workers = new ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.AbortPolicy());
  private NsdManager nsd;
  private NsdManager.RegistrationListener registration;
+ volatile boolean nsdRegistered;
+ static JSONObject diagnostics(Context context) throws JSONException {
+  RestaurantLanService active = instance;
+  DatagramSocket udp = active == null ? null : active.udpSocket;
+  return new JSONObject()
+    .put("listening", active != null && active.isListening())
+    .put("udpActive", udp != null && !udp.isClosed() && udp.isBound())
+    .put("nsdActive", active != null && active.nsdRegistered);
+ }
  private String invitation = "";
  private long expires;
 
@@ -194,9 +203,9 @@ public class RestaurantLanService extends Service {
     info.setAttribute("proof", nsdProof(storeSecret, owner, port, pin, hubEpoch));
    }
    registration = new NsdManager.RegistrationListener() {
-    public void onServiceRegistered(NsdServiceInfo s) {}
-    public void onRegistrationFailed(NsdServiceInfo s, int e) {}
-    public void onServiceUnregistered(NsdServiceInfo s) {}
+    public void onServiceRegistered(NsdServiceInfo s) { nsdRegistered = true; }
+    public void onRegistrationFailed(NsdServiceInfo s, int e) { nsdRegistered = false; }
+    public void onServiceUnregistered(NsdServiceInfo s) { nsdRegistered = false; }
     public void onUnregistrationFailed(NsdServiceInfo s, int e) {}
    };
    nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration);
@@ -298,7 +307,7 @@ public class RestaurantLanService extends Service {
   // Hotspot hosts may not have a client Wi-Fi Network. Never use mobile/VPN interfaces.
   try {
    for (NetworkInterface iface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-    if (!iface.isUp() || !iface.getName().matches("(?i)(wlan|ap|softap|swlan)[0-9]+")) continue;
+    if (!iface.isUp() || iface.isLoopback() || !iface.getName().matches("(?i)(?:wlan(?:_?ap)?|ap(?:_br_wlan)?|softap|swlan|tether)_?[0-9]+")) continue;
     for (InterfaceAddress a : iface.getInterfaceAddresses()) {
      if (a.getAddress() instanceof Inet4Address && a.getAddress().isSiteLocalAddress()
        && a.getNetworkPrefixLength() > 0) local.add(new LocalLink(a.getAddress(), a.getNetworkPrefixLength()));

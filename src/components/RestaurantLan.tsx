@@ -14,6 +14,7 @@ import {
   LAN_CHANGED,
   lanStatus,
   lanHostAddress,
+  lanDiagnostics,
   lanApprove,
   startLanWaiter,
   refreshLanHostMenu,
@@ -143,6 +144,7 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
   const [busy, setBusy] = useState(false);
   const [direct, setDirect] = useState('');
   const [address, setAddress] = useState('');
+  const [diag, setDiag] = useState<Awaited<ReturnType<typeof lanDiagnostics>> | null>(null);
   const [error, setError] = useState('');
   const st = lanStatus();
 
@@ -153,6 +155,15 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
     lanHostAddress().then((r) => { if (alive) setAddress(r.host); }).catch(() => {});
     return () => { alive = false; };
   }, [open, st.mode, st.connected]);
+
+  useEffect(() => {
+    if (!open) return;
+    let mounted = true;
+    const update = () => { void lanDiagnostics().then((d) => { if (mounted) setDiag(d); }).catch(() => {}); };
+    update();
+    const timer = setInterval(update, 2000);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [open]);
 
   if (!st.ready) return null;
 
@@ -214,6 +225,16 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
           )}
           {st.status && <p className="text-sm" role="status">{st.status}</p>}
           {st.pending > 0 && <p className="text-sm">{tx(`${st.pending} تعديلات محفوظة على هذا الجهاز بانتظار الرئيسي`, `${st.pending} changes saved on this device, waiting for the main device`)}</p>}
+          {diag && (
+            <div className="rounded-md border p-2 text-xs">
+              <p>{tx('مفتاح المتجر', 'Store key')}: {diag.hasStoreKey ? tx('جاهز', 'Ready') : tx('غير جاهز', 'Not ready')}</p>
+              <p>{tx('تصريح الجهاز', 'Device authorization')}: {diag.hasDeviceCredential ? tx('جاهز', 'Ready') : tx('غير جاهز', 'Not ready')}</p>
+              {diag.transport && st.mode === 'host' && (
+                <p>{tx('TCP / UDP / اكتشاف محلي', 'TCP / UDP / local discovery')}: {[diag.transport.listening, diag.transport.udpActive, diag.transport.nsdActive].map((active) => active ? '✓' : '—').join(' / ')}</p>
+              )}
+              {diag.status && <p>{diag.status}</p>}
+            </div>
+          )}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         </DialogBody>
         {!isOwner && <DialogFooter className="gap-2">

@@ -137,6 +137,8 @@ export interface Invoice {
   cashierId?: string;
   cashierName?: string;
   exchangeRate?: number;
+  operationId?: string;
+  ownerId?: string;
 }
 
 /**

@@ -1,0 +1,28 @@
+name: Check restaurant EGM & LAN recovery
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feat/restaurant-egm-completion]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-compile-only
+      - run: npm run maps:check
+      - run: npx tsx src/lib/__tests__/restaurant-pay-recovery.test.ts
+      - run: npx tsx src/lib/__tests__/restaurant-lan-runtime.test.ts
+      - run: npx tsx src/lib/__tests__/restaurant-lan.test.ts

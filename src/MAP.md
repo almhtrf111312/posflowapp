@@ -18,7 +18,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `components/invoices/` | 1 | Invoice UI pieces. | — |
 | `components/layout/` | 11 | main layout, headers, navigation | [MAP.md](components/layout/MAP.md) |
 | `components/license/` | 7 | license / subscription UI | [MAP.md](components/license/MAP.md) |
-| `components/pos/` | 12 | POS screen pieces (cart, scanner dialogs, variants) | [MAP.md](components/pos/MAP.md) |
+| `components/pos/` | 14 | POS screen pieces (cart, scanner dialogs, variants) | [MAP.md](components/pos/MAP.md) |
 | `components/printer/` | 1 | Printer pairing UI. | — |
 | `components/privacy/` | 1 | Privacy acceptance state (versioned) hook. | — |
 | `components/products/` | 8 | product & purchase forms | [MAP.md](components/products/MAP.md) |
@@ -32,7 +32,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `contexts/` | 2 | React contexts (page activity). | — |
 | `hooks/` | 43 | React hooks (auth, currency, network, sync, device…) | [MAP.md](hooks/MAP.md) |
 | `integrations/supabase/` | 2 | Supabase client and generated types.ts (stale vs live DB). | — |
-| `lib/` | 128 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
+| `lib/` | 130 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
 | `lib/auth/` | 2 | Google sign-in (native/desktop) and phone-claim helpers. | — |
 | `lib/cache/` | 1 | Native stale-while-revalidate (SWR) cache engine. | — |
 | `lib/cloud/` | 31 | Supabase access per domain — every RPC call lives here | [MAP.md](lib/cloud/MAP.md) |
@@ -41,6 +41,6 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `lib/locales/` | 5 | translation dictionaries | [MAP.md](lib/locales/MAP.md) |
 | `lib/printer/` | 4 | receipt / A4 printing | [MAP.md](lib/printer/MAP.md) |
 | `lib/reports/` | 1 | Generic dataset-to-PDF/Excel export builder. | — |
-| `pages/` | 28 | one file per screen (route targets) | [MAP.md](pages/MAP.md) |
+| `pages/` | 27 | one file per screen (route targets) | [MAP.md](pages/MAP.md) |
 | `providers/` | 1 | App-wide providers (cloud sync). | — |
 | `types/` | 1 | Shared TypeScript types. | — |

@@ -12,6 +12,7 @@ import { addToHistory, updateHistoryStatus } from './sync-history';
 import { isGuestDemoMode } from './demo-data';
 import { isCloudWriteBlocked } from './subscription-lock';
 import { isOperationCancelled } from './cancellation-registry';
+import { recordConfirmedSaleSync } from './restaurant-sale-proof';
 import { isDrawerCurrencyRefusal, isReconciliationRefusal } from './drawer-currency';
 import { getCurrentUserId, getKnownTenantId, getOwnerIdForInsert, setCurrentUserId, withTimeout } from './supabase-store';
 import { supabase } from '@/integrations/supabase/client';
@@ -809,6 +810,17 @@ export const processQueue = async (
         if (getCurrentUserId() !== sessionUserId || getKnownTenantId() !== sessionTenant) break;
         
         if (success) {
+          if (operation.type === 'invoice_create' || operation.type === 'debt_sale_bundle') {
+            const saleOpId = String(operation.data?.operationId || operation.data?.localId || '');
+            const saleTenantId = operation.tenantId || sessionTenant || '';
+            if (saleOpId && saleTenantId) {
+              try {
+                recordConfirmedSaleSync(saleOpId, saleTenantId, operation.id);
+              } catch (proofErr) {
+                console.error('[SyncQueue] Failed to record confirmed sale sync proof:', proofErr);
+              }
+            }
+          }
           removeFromQueue(operation.id);
           if (operation.type === 'store_settings_update') {
             // أي نسخ قديمة مكررة من تحديث الإعدادات أصبحت متجاوزة بعد نجاح الرفع الأخير

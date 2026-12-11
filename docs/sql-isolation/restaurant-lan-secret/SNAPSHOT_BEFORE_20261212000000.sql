@@ -1,0 +1,9 @@
+-- Safe SQL Snapshot BEFORE 20261212000000_restaurant_lan_secret.sql
+-- Reference main SHA: 014a481d4f52b5413b8cb66af546af25fb1cb6a9
+--
+-- State in main before this change:
+-- 1. public.restaurant_lan_keys: DID NOT EXIST.
+-- 2. public.get_or_create_restaurant_lan_secret(): DID NOT EXIST.
+-- 3. public.rotate_restaurant_lan_secret(): DID NOT EXIST.
+-- 4. Dependent existing helper: public.get_owner_id(uuid) — unchanged, read-only dependency.
+-- 5. Existing restaurant tables/orders migrations (20261210110000_restaurant_tables_orders.sql) — unchanged.

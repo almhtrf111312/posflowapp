@@ -85,8 +85,9 @@ import { discountTaxFactor, lineProfitAfterDiscount } from '@/lib/sale-discount'
 import { Calculator } from '@/components/ui/Calculator';
 import { isNoInventoryMode, getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted } from '@/lib/restaurant-items';
-import { markRestaurantOrdersPaid } from '@/lib/cloud/restaurant-cloud';
+import { markRestaurantOrdersPaid, prepareRestaurantOrdersPayCommit, releaseConfirmedPreSalePay, verifyRestaurantSaleQueued } from '@/lib/cloud/restaurant-cloud';
 import { MaintenancePanel } from '@/components/pos/MaintenancePanel';
+import { RestaurantDeliveryButton } from '@/components/pos/RestaurantDeliveryDrawer';
 import { deviceNowIso } from '@/lib/device-clock';
 
 const isRepairStoreType = () => getCurrentStoreType() === 'repair';
@@ -253,7 +254,7 @@ export function CartPanel({
 }: CartPanelProps) {
   const { user, profile } = useAuth();
   const { isCashier } = useUserRole();
-  const { t, language, isRTL } = useLanguage();
+  const { t, language, isRTL, storeType } = useLanguage();
   const isEn = language === 'en';
   const { activeWarehouse } = useWarehouse();
   // المستودع الرئيسي يخزن كمياته في المنتج نفسه وليس في جدول مخزون المستودعات
@@ -850,6 +851,13 @@ export function CartPanel({
           ...((getSelectedSerials(item.id)?.length) ? { serials: [...(getSelectedSerials(item.id) as string[])] } : {}),
         };
       });
+      let committedOwnerId: string | null = null;
+      try {
+        committedOwnerId = await prepareRestaurantOrdersPayCommit(cartSnapshot, operationId, invoiceNumber);
+      } catch (prepErr) {
+        showToast.error((prepErr as Error)?.message || 'تعذّر حجز إغلاق طلب المطعم؛ لم يتم تسجيل البيع');
+        return;
+      }
       // الأرقام التسلسلية أصبحت ضمن عناصر البيع (تُحفظ في الطابور) — نفرّغ الاختيار ونخفي المباعة محلياً
       markSerialsSoldLocally(localItems.flatMap((i: { serials?: string[] }) => i.serials || []));
       clearSelectedSerials(localItems.map((i: { id: string }) => i.id));
@@ -873,6 +881,7 @@ export function CartPanel({
       if (countedStockLocal.length > 0) {
         const deductResult = await deductProductsLocalCache(countedStockLocal, operationId, stockWarehouseId);
         if (!deductResult.success) {
+          await releaseConfirmedPreSalePay(cartSnapshot, operationId);
           const msgs = deductResult.insufficientItems.map(i => `${i.productName} (المطلوب: ${i.requested}, المتاح: ${i.available})`);
           showToast.error('المخزون غير كافٍ: ' + msgs.join('، '));
           return;
@@ -934,6 +943,8 @@ export function CartPanel({
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
         warehouseId: stockWarehouseId,
+        operationId,
+        ownerId: committedOwnerId || undefined,
       };
       recordOfflineInvoiceLocal(offlineCashInvoice);
       recordSaleInNativeSQLite({
@@ -1017,6 +1028,8 @@ export function CartPanel({
           taxMode: (taxMode === 'gross' ? 'inclusive' : 'exclusive') as 'inclusive' | 'exclusive',
         },
       }, operationId);
+      // Record durable sale proof ONLY after addUniqueOperation has persisted the sale in sync-queue.
+      verifyRestaurantSaleQueued(cartSnapshot, operationId, committedOwnerId);
       // Restaurant 1.4: orders loaded into this cart are marked paid by this sale (queued behind it; no money of its own).
       markRestaurantOrdersPaid(cartSnapshot, operationId);
 
@@ -1133,8 +1146,13 @@ export function CartPanel({
 
     } catch (error) {
       console.error('Cash sale error:', error);
-      failSync('حدث خطأ - الفاتورة محفوظة محلياً');
-      showToast.warning('تم حفظ الفاتورة أوفلاين - سيتم رفعها تلقائياً');
+      if (cartSnapshot.some((i) => !!i.restaurantOrderId)) {
+        failSync('تعذّر تأكيد حفظ قيد الإغلاق؛ راجع المطابقة');
+        showToast.error('تعذّر تأكيد حفظ قيد إغلاق الطلب؛ لا تعِد الدفع وراجع المطابقة في شاشة الطاولات');
+      } else {
+        failSync('حدث خطأ - الفاتورة محفوظة محلياً');
+        showToast.warning('تم حفظ الفاتورة أوفلاين - سيتم رفعها تلقائياً');
+      }
     } finally {
       if (globalLock.lockId) {
         releaseLock(globalLock.lockId);
@@ -1328,6 +1346,13 @@ export function CartPanel({
           ...((getSelectedSerials(item.id)?.length) ? { serials: [...(getSelectedSerials(item.id) as string[])] } : {}),
         };
       });
+      let committedOwnerId: string | null = null;
+      try {
+        committedOwnerId = await prepareRestaurantOrdersPayCommit(cartSnapshot, operationId, invoiceNumber);
+      } catch (prepErr) {
+        showToast.error((prepErr as Error)?.message || 'تعذّر حجز إغلاق طلب المطعم؛ لم يتم تسجيل البيع');
+        return;
+      }
       markSerialsSoldLocally(localItems.flatMap((i: { serials?: string[] }) => i.serials || []));
       clearSelectedSerials(localItems.map((i: { id: string }) => i.id));
 
@@ -1389,6 +1414,7 @@ export function CartPanel({
       if (countedStockLocal.length > 0) {
         const deductResult = await deductProductsLocalCache(countedStockLocal, operationId, stockWarehouseId);
         if (!deductResult.success) {
+          await releaseConfirmedPreSalePay(cartSnapshot, operationId);
           const msgs = deductResult.insufficientItems.map(i => `${i.productName} (المطلوب: ${i.requested}, المتاح: ${i.available})`);
           showToast.error('فشل في خصم المخزون محلياً: ' + msgs.join('، '));
           savingRef.current = false;
@@ -1439,6 +1465,8 @@ export function CartPanel({
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
         warehouseId: stockWarehouseId,
+        operationId,
+        ownerId: committedOwnerId || undefined,
       };
       recordOfflineInvoiceLocal(offlineDebtInvoice);
       recordSaleInNativeSQLite({
@@ -1514,6 +1542,8 @@ export function CartPanel({
 
       // 2. ✅ إضافة حزمة البيع الآجل لطابور المزامنة sync-queue
       addUniqueOperation('debt_sale_bundle', { localId: operationId, bundle }, operationId);
+      // Record durable sale proof ONLY after addUniqueOperation has persisted the sale in sync-queue.
+      verifyRestaurantSaleQueued(cartSnapshot, operationId, committedOwnerId);
       // Restaurant 1.4: orders loaded into this cart are marked paid by this sale (queued behind it; no money of its own).
       markRestaurantOrdersPaid(cartSnapshot, operationId);
 
@@ -1637,9 +1667,14 @@ export function CartPanel({
 
     } catch (error) {
       console.error('Debt sale error:', error);
-      failSync(t('pos.savedLocallyRetry') || 'حدث خطأ - الفاتورة محفوظة محلياً');
-      if (isNotificationEventAllowed('sync_offline_queued_warning')) {
-        showToast.warning(t('pos.offlineSaleWarning') || 'تم حفظ فاتورة البيع المؤجل أوفلاين - سيتم رفعها تلقائياً');
+      if (cartSnapshot.some((i) => !!i.restaurantOrderId)) {
+        failSync('تعذّر تأكيد حفظ قيد الإغلاق؛ راجع المطابقة');
+        showToast.error('تعذّر تأكيد حفظ قيد إغلاق الطلب؛ لا تعِد الدفع وراجع المطابقة في شاشة الطاولات');
+      } else {
+        failSync(t('pos.savedLocallyRetry') || 'حدث خطأ - الفاتورة محفوظة محلياً');
+        if (isNotificationEventAllowed('sync_offline_queued_warning')) {
+          showToast.warning(t('pos.offlineSaleWarning') || 'تم حفظ فاتورة البيع المؤجل أوفلاين - سيتم رفعها تلقائياً');
+        }
       }
     } finally {
       if (globalLock.lockId) {
@@ -1948,8 +1983,8 @@ export function CartPanel({
         {/* Cart Header */}
         <div className="p-3 md:p-3.5 border-b border-border/40 bg-transparent">
           {/* Arabic layout (owner 2026-12-08): the title sits on the left; mode/clear/close controls on the right. */}
-          <div className={cn("flex items-center justify-between", isRTL && "flex-row-reverse")}>
-            <div className="flex items-center gap-2">
+          <div className={cn("flex flex-wrap items-center justify-between gap-2", isRTL && "flex-row-reverse")}>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <ShoppingCart className="w-4 h-4 md:w-5 md:h-5 text-primary" />
               <h2 className="font-bold text-base md:text-lg">{t('pos.shoppingCart')}</h2>
               {cart.length > 0 && (
@@ -1971,6 +2006,23 @@ export function CartPanel({
                   <Wrench className="w-3.5 h-3.5" />
                   <span>{t('pos.maintenance') || 'صيانة'}</span>
                 </button>
+              )}
+              {storeType === 'restaurant' && (
+                <RestaurantDeliveryButton
+                  cart={cart.map((item) => ({
+                    id: item.id,
+                    name: item.name,
+                    price: item.price,
+                    quantity: item.quantity,
+                    unit: item.unit,
+                    conversionFactor: item.conversionFactor,
+                    manualPrice: item.manualPrice,
+                    effectiveUnitPrice: getItemPrice(item),
+                  }))}
+                  selectedCurrency={selectedCurrency}
+                  defaultCustomerName={customerName}
+                  onClearCart={onClearCart}
+                />
               )}
             </div>
             <div className={cn("flex items-center gap-2", isRTL && "flex-row-reverse")}>

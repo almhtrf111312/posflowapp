@@ -103,6 +103,8 @@ export interface Invoice {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  operationId?: string;
+  ownerId?: string;
 }
 
 // Debt types

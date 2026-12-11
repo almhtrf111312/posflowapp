@@ -1,3 +1,7 @@
+## Android LAN implementation — 2026-12-11
+
+Owner explicitly requested completion and publishing to main/stable (not beta). Android-only implementation is on ai/restaurant-lan, pending native compilation and release verification. See docs/RESTAURANT_LAN.md for pairing, acceptance and limits. Native APK required on both devices. Waiters have a separate order-only screen and never upload their LAN outbox to Supabase. Main native journals precede acknowledgements and feed the existing restaurant queue. No SQL/migration or financial formula changed. Windows hosting, ingredient-expense accounting and physical-device acceptance remain open.
+
 # HANDOFF — Restaurant mode (وضع المطعم)
 
 > Read this FIRST after any context reset. It says where the work is and what comes next.

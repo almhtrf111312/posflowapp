@@ -6,7 +6,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | directory | source files | purpose | map |
 |---|---|---|---|
 | `assets/` | 0 | Static assets bundled by Vite. | — |
-| `components/` | 7 | Cross-feature components: barcode scanner, category manager, exit/privacy/notification dialogs. | [MAP.md](components/MAP.md) |
+| `components/` | 8 | Cross-feature components: barcode scanner, category manager, exit/privacy/notification dialogs. | [MAP.md](components/MAP.md) |
 | `components/auth/` | 11 | login / signup / lock UI | [MAP.md](components/auth/MAP.md) |
 | `components/barcode/` | 3 | Barcode scanning UI helpers. | [MAP.md](components/barcode/MAP.md) |
 | `components/camera/` | 1 | Camera capture UI. | — |
@@ -32,7 +32,7 @@ Read the MAP.md of the directory you need; do not open source files blindly. 18 
 | `contexts/` | 2 | React contexts (page activity). | — |
 | `hooks/` | 43 | React hooks (auth, currency, network, sync, device…) | [MAP.md](hooks/MAP.md) |
 | `integrations/supabase/` | 2 | Supabase client and generated types.ts (stale vs live DB). | — |
-| `lib/` | 125 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
+| `lib/` | 128 | domain logic: *-store.ts (local/offline state), money-engine, sync-queue, utilities | [MAP.md](lib/MAP.md) |
 | `lib/auth/` | 2 | Google sign-in (native/desktop) and phone-claim helpers. | — |
 | `lib/cache/` | 1 | Native stale-while-revalidate (SWR) cache engine. | — |
 | `lib/cloud/` | 31 | Supabase access per domain — every RPC call lives here | [MAP.md](lib/cloud/MAP.md) |

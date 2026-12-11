@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(com.posflow.app.lan.RestaurantLanPlugin.class);
         registerPlugin(PosFlowKeystorePlugin.class); // Keystore-wrapped local storage key
         registerPlugin(PosFlowPrinterPlugin.class);
         registerPlugin(PosFlowGoogleAuthPlugin.class); // Google sign-in (removable)

@@ -48,6 +48,7 @@ import { PrivacyPolicyScreen } from "./components/PrivacyPolicyScreen";
 import { usePrivacyAccepted } from "./components/privacy/use-privacy-accepted";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
+import { RestaurantLanBoundary } from "./components/RestaurantLan";
 import { FeatureErrorBoundary } from "@/components/debug/FeatureErrorBoundary";
 
 // Lazy-loaded heavy pages to keep the initial startup bundle ultra-fast
@@ -570,7 +571,7 @@ const App = () => (
                         <DemoModeBanner />
                         <RemoteUpdatesGate />
                         <LicenseGuard>
-                          <AppContent />
+                          <RestaurantLanBoundary><AppContent /></RestaurantLanBoundary>
                           {/* شرح إذن الإشعارات بدلاً من طلبه تلقائياً عند الإقلاع */}
                           <NotificationPermissionPrompt />
                         </LicenseGuard>

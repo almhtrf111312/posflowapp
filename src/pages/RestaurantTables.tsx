@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Armchair, ArrowLeftRight, Ban, Bike, CreditCard, HandCoins, Loader2, ShoppingBag, Minus, MonitorSmartphone, MoreVertical, Pencil, Percent, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { RestaurantLanSettings } from '@/components/RestaurantLan';
+import { lockLanOrder, lanStatus } from '@/lib/restaurant-lan';
 import { RestaurantDrivers } from '@/components/RestaurantDrivers';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -52,8 +54,10 @@ export default function RestaurantTables() {
   const myName = (profile as { full_name?: string | null } | null)?.full_name || null;
   const canManageTables = !isCashier; // server: only the owner adds/renames/removes tables (RLS)
   const navigate = useNavigate();
-  const [isMainDevice, setIsMainDevice] = useState(readMainDevice);
+  const [mainDeviceFlag, setIsMainDevice] = useState(readMainDevice);
+  const isMainDevice = lanStatus().mode === 'host' || mainDeviceFlag;
   const toggleMainDevice = () => {
+    if (lanStatus().mode !== 'off') { showSmartToast({type: 'warning', title: tx('أوقف ربط الشبكة أولاً بعد إقفال الطلبات', 'Stop the LAN link after closing orders first')} as never); return; }
     const next = !isMainDevice;
     try { if (next) localStorage.setItem(MAIN_DEVICE_KEY, '1'); else localStorage.removeItem(MAIN_DEVICE_KEY); } catch { /* not saved */ }
     setIsMainDevice(next);
@@ -248,6 +252,9 @@ export default function RestaurantTables() {
       return;
     }
     const out = orderCartLines(view, d.orderId, new Set(current.map(p => p.id)));
+    try { await lockLanOrder(d.orderId, true, view); } catch(e) {
+      showSmartToast({type: 'warning', title: String((e as Error).message)} as never); reloadSoon(); return;
+    }
     requestRestaurantPay({ orderId: d.orderId, label: d.label, lines: [...out.lines, ...extra.lines], missing: out.missing });
     setPayDialog(null);
     closeOrderDialog();
@@ -291,6 +298,8 @@ export default function RestaurantTables() {
         ) : undefined}
       />
 
+      <RestaurantLanSettings isOwner={canManageTables} />
+      {lanStatus().cloudRefused > 0 && <p role="alert" className="border border-destructive rounded p-3 text-destructive">{tx('توجد طلبات شبكة رفضها الخادم. راجع العمليات المرفوضة في المزامنة وطابقها قبل المتابعة؛ استلام الرئيسي لا يعني نجاح السحابة.', 'Some LAN events were refused by the server. Review refused sync operations and reconcile before continuing; main-device receipt is not cloud confirmation.')}</p>}
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div>
           {loading ? (
@@ -439,6 +448,7 @@ export default function RestaurantTables() {
                   <span>{tx('المجموع', 'Total')}</span>
                   <span>{money(activeOrder ? orderTotal(view, activeOrder.id) : 0)}</span>
                 </div>
+                {activeOrder && lanStatus().hub?.lockedOrders.includes(activeOrder.id) && <Button variant="outline" disabled={busy} onClick={()=>void lockLanOrder(activeOrder.id,false).catch(e=>showSmartToast({type:'error',title:String((e as Error).message)} as never))}>{tx('فك الحجز بعد حذف سلة الدفع', 'Unlock after removing POS cart')}</Button>}
                 {!isMainDevice && <div className="text-xs text-muted-foreground">{tx('الدفع على الجهاز الرئيسي فقط.', 'Payment is taken on the main device only.')}</div>}
               </div>
 

@@ -1,6 +1,7 @@
 // Restaurant tables and orders: server access (migration 20261210110000) + the device copy + the offline queue path.
 // Rules live in ../restaurant-orders (pure). The screen shows: last server copy + this device's ops still in the queue.
 // No money and no stock here: an order is paid by the normal POS checkout (phase 1.4).
+import { lanRestaurantState, submitLanOp, isLanWaiter, lanCloudOutcome } from '@/lib/restaurant-lan-bridge';
 import { supabase } from '@/integrations/supabase/client';
 import { EVENTS, emitEvent } from '@/lib/events';
 import { addUniqueOperation, hasQueueBacklog, loadQueue, requestQueueSync } from '@/lib/sync-queue';
@@ -49,6 +50,8 @@ export function pendingRestaurantOps(): RestaurantOp[] {
 export async function loadRestaurantState(): Promise<{ state: RestaurantState; fromServer: boolean }> {
   const ownerId = await getOwnerIdForInsert();
   if (!ownerId) return { state: EMPTY, fromServer: false };
+  const lan = lanRestaurantState();
+  if (lan) return { state: lan, fromServer: false };
   if (isAppOffline()) return { state: readCache(ownerId), fromServer: false };
   try {
     const [tables, orders] = await Promise.all([
@@ -74,7 +77,7 @@ export async function loadRestaurantState(): Promise<{ state: RestaurantState; f
 }
 
 /** What the screen shows: the loaded state plus this device's ops still waiting to upload. */
-export const restaurantView = (s: RestaurantState): RestaurantState => withPendingOps(s, pendingRestaurantOps());
+export const restaurantView = (s: RestaurantState): RestaurantState => lanRestaurantState() ?? withPendingOps(s, pendingRestaurantOps());
 
 /** The single server write of an op (online call and queue replay). `rows` = rows an update changed. */
 async function sendRequest(req: RestaurantRequest): Promise<{ error: unknown; rows?: number }> {
@@ -100,6 +103,8 @@ export async function runRestaurantOp(input: OpInput): Promise<RestaurantSubmitR
   if (!ownerId) throw new Error('لا يوجد مالك للمتجر');
   const op = { ...input, opId: crypto.randomUUID(), at: new Date(deviceNowMs()).toISOString() } as RestaurantOp;
   try {
+    const lan = await submitLanOp({ ...op, ownerId });
+    if (lan !== null) return lan;
     return await submitRestaurantOp(op, ownerId, {
       offline: () => isAppOffline() || hasQueueBacklog(),
       send: sendRequest,
@@ -123,13 +128,14 @@ export async function replayRestaurantOp(data: Record<string, unknown>): Promise
   const req = restaurantOpRequest(op, ownerId);
   const { error } = await sendRequest(req);
   emitEvent(RESTAURANT_UPDATED);
-  if (!error) return true;
+  if (!error) { lanCloudOutcome(op.opId); return true; }
   if (isRestaurantRefusal(error)) {
     if (req.mode === 'insert') {
       const { data: existing } = await db.from(req.table).select('id').eq('id', req.row.id).maybeSingle();
       if (existing) return true;
     }
     const msg = (error as { message?: string }).message || '';
+    lanCloudOutcome(op.opId, msg);
     throw new Error(`${RESTAURANT_REFUSAL_MARKER}: ${msg}`);
   }
   const e = error as { message?: string; code?: string };
@@ -172,6 +178,7 @@ export interface RestaurantPayRequest { orderId: string; label: string; lines: O
 
 /** The tables screen asks the POS to open this order in a cart. */
 export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>): void {
+  if (isLanWaiter()) throw new Error('النادل لا يقبض؛ استخدم الجهاز الرئيسي');
   try { sessionStorage.setItem(PAY_KEY, JSON.stringify({ ...req, at: Date.now() })); } catch { /* the POS then shows nothing */ }
   emitEvent(RESTAURANT_PAY_EVENT);
 }

@@ -11,16 +11,17 @@
  * kind = 'model'      → the test re-implements logic itself: proves the spec is consistent, NOT that production conforms (KD-02).
  */
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_DIR = path.join(ROOT, 'src/lib/__tests__');
-const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');
+// Import the same tsx loader directly: the CLI opens an unnecessary IPC socket (blocked in isolated runners).
 
 const REGISTERED = [
+  { file: 'restaurant-lan-runtime.test.ts', kind: 'production', covers: 'LAN native journal boundary: durability, serialized host queue, waiter outbox, no waiter cloud uploads, restart, late cloud refusal and epoch stop (transport mocked)' },
+  { file: 'restaurant-lan.test.ts', kind: 'production', covers: 'LAN order authority: exactly-once replay, owner menu, paired waiter permissions, checkout lock, terminal order states, restart and durable outbox' },
   { file: 'financial-precision.test.ts', kind: 'production', covers: 'money-engine: rounding, conversion, precise arithmetic' },
   { file: 'profit-engine.test.ts', kind: 'production', covers: 'profit-engine: realized/pending profit, write-offs, ranges' },
   { file: 'invoice-profit.test.ts', kind: 'production', covers: 'invoice-profit: invoice profit metrics' },
@@ -91,7 +92,7 @@ let productionPass = 0, modelPass = 0;
 for (const t of REGISTERED) {
   const file = path.join(TEST_DIR, t.file);
   if (!fs.existsSync(file)) { red = true; problems.push(`registered test missing: ${t.file}`); continue; }
-  const r = spawnSync(process.execPath, [tsxCli, file], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+  const r = spawnSync(process.execPath, ['--import', 'tsx', file], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
   const out = `${r.stdout || ''}\n${r.stderr || ''}`;
   const failedCases = Number((out.match(/Failed Cases:\s*(\d+)/) || [])[1] || 0);
   const failLines = out.split('\n').filter((l) => /^\s*(FAIL|✗|❌)\b/.test(l)).length;

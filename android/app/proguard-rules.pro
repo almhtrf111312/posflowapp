@@ -27,3 +27,6 @@
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class com.posflow.app.auth.** { *; }
 -keep class com.posflow.app.security.** { *; }
+
+# LAN plugins are invoked by Capacitor reflection and the foreground service by manifest.
+-keep class com.posflow.app.lan.** { *; }

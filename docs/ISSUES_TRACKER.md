@@ -144,3 +144,8 @@
 ### Restaurant driver settlement — 2026-12-11
 
 Stable driver identity and atomic partial/full payout implemented on ai/restaurant-implementation. Extends the already live driver-pay ledger. New migration 20261211020000 applied with owner authorization. A driver lock protects the remaining original-currency balance and add_expense_atomic posts cash and partner expense shares once. The owner dialog sets wages before checkout and explicitly pays on return/later. Ingredient-expense accounting, LAN and real-device acceptance remain open.
+
+
+### Android restaurant LAN — 2026-12-11
+
+Implemented on ai/restaurant-lan with pinned native TLS, owner-approved pairing, durable same-id resend, main-only cloud upload and an order-only waiter UI. Tests exercise the real reducer and runtime with transport mocked; Android native compilation and final release are checked separately. Real-device 1–3s/reboot acceptance remains OPEN, as do Windows hosting, background/locked-screen hosting and safe cross-device primary transfer. See docs/RESTAURANT_LAN.md. No financial SQL changed.

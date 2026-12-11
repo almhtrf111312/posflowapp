@@ -9,6 +9,10 @@ Custom native Android code (Capacitor plugins). Default example tests omitted.
 | `main/java/com/posflow/app/auth/PosFlowGoogleAuthPlugin.java` | Native Google sign-in plugin. |
 | `main/java/com/posflow/app/files/BackupFolderPlugin.java` | Persists Android Documents folder access and writes and lists verified backups. |
 | `main/java/com/posflow/app/files/PosFlowMediaScanPlugin.java` | Media scan plugin: indexes saved backups in Documents/PosFlow App so file managers show them. |
+| `main/java/com/posflow/app/lan/LanFiles.java` | Private native atomic LAN journals scoped by store, excluded from backup. |
+| `main/java/com/posflow/app/lan/LanTls.java` | Android Keystore server identity and QR-pinned TLS 1.2 transport. |
+| `main/java/com/posflow/app/lan/RestaurantLanPlugin.java` | Capacitor bridge for pinned Wi-Fi transport, per-store journals and owner pairing management. |
+| `main/java/com/posflow/app/lan/RestaurantLanService.java` | Private-subnet foreground order hub with NSD advertising, pairing approvals and durable inbox. |
 | `main/java/com/posflow/app/printer/PosFlowPrinterPlugin.java` | Native thermal/Bluetooth printer plugin. |
 | `main/java/com/posflow/app/push/PosFlowFirebaseService.java` | Firebase Cloud Messaging service (incoming push). |
 | `main/java/com/posflow/app/push/PosFlowPushPlugin.java` | Native push token plugin. |

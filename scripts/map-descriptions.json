@@ -470,5 +470,14 @@
   "src/lib/__tests__/restaurant-items.test.ts": "Production test: restaurant item kinds counted/sellable/keeps-cost per store type (finance gate)",
   "src/lib/restaurant-orders.ts": "Restaurant tables/orders rules (pure, R-4..R-9): op→server request (online + replay), optimistic apply, busy tables, order totals, submit with offline queue; 1.4 pay: order→POS cart lines, orders paid by a cart, items not covered by the cart; 1.5 delivery out with the driver (order_send). Phase 2 (D-59): payExtras (service %, delivery fee, tip) and payExtraCartLines on the system items. 2.1b: tipsByWaiter.",
   "src/lib/__tests__/restaurant-orders.test.ts": "Production test: restaurant tables/orders rules, op mapping, offline/refusal submit (finance gate)",
-  "src/lib/cloud/restaurant-cloud.ts": "Restaurant tables/orders server access: load + device copy, runRestaurantOp (queue 'restaurant_op'), replayRestaurantOp (refusal = final); 1.4: pay hand-off tables→POS, markRestaurantOrdersPaid after a checkout. Phase 2: find/ensure the tip/service/delivery system items (by barcode). 2.1b: loadTipReport (online read)."
+  "src/lib/cloud/restaurant-cloud.ts": "Restaurant tables/orders server access: load + device copy, runRestaurantOp (queue 'restaurant_op'), replayRestaurantOp (refusal = final); 1.4: pay hand-off tables→POS, markRestaurantOrdersPaid after a checkout. Phase 2: find/ensure the tip/service/delivery system items (by barcode). 2.1b: loadTipReport (online read).",
+  "src/lib/restaurant-lan-protocol.ts": "Authoritative LAN order rules: event receipts, fixed main-menu prices, waiter permissions and checkout locks.",
+  "src/lib/restaurant-lan-bridge.ts": "Narrow order-cloud bridge injected by the native LAN runtime; inert on unsupported platforms.",
+  "src/lib/restaurant-lan.ts": "Android LAN lifecycle, native durable hub/client journals, same-id retry and host-only cloud queue.",
+  "src/components/RestaurantLan.tsx": "Android owner pairing QR/approval and isolated waiter order screen with persistent send status.",
+  "android/app/src/main/java/com/posflow/app/lan/LanFiles.java": "Private native atomic LAN journals scoped by store, excluded from backup.",
+  "android/app/src/main/java/com/posflow/app/lan/LanTls.java": "Android Keystore server identity and QR-pinned TLS 1.2 transport.",
+  "android/app/src/main/java/com/posflow/app/lan/RestaurantLanService.java": "Private-subnet foreground order hub with NSD advertising, pairing approvals and durable inbox.",
+  "android/app/src/main/java/com/posflow/app/lan/RestaurantLanPlugin.java": "Capacitor bridge for pinned Wi-Fi transport, per-store journals and owner pairing management.",
+  ".github/workflows/check-restaurant-lan.yml": "Compiles Android LAN native release sources on the work branch/main without signing or publishing an APK."
 }

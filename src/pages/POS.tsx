@@ -2160,19 +2160,19 @@ export default function POS() {
   // Restaurant 1.4: a table order sent from the tables screen opens in a cart named after the table. Every line carries the
   // order id, so the checkout marks that order paid (CartPanel → markRestaurantOrdersPaid). Price = what the order showed.
   const consumeRestaurantPay = useCallback(async () => {
-    let catalog = products;
-    if (catalog.length === 0) {
+    type CatalogEntry = POSProduct | Awaited<ReturnType<typeof loadProductsCloud>>[number];
+    let byId = new Map<string, CatalogEntry>(products.map(p => [p.id, p]));
+    if (byId.size === 0) {
       if (!sessionStorage.getItem('posflow_restaurant_pay_v1')) return;
       try {
         const loaded = await loadProductsCloud();
         if (loaded.length > 0) {
-          catalog = loaded;
-          setProducts(loaded);
+          byId = new Map<string, CatalogEntry>(loaded.map(p => [p.id, p]));
         }
       } catch {
         /* wait for products state hydration */
       }
-      if (catalog.length === 0) return;
+      if (byId.size === 0) return;
     }
     const req = takeRestaurantPayRequest();
     if (!req) return;
@@ -2190,14 +2190,11 @@ export default function POS() {
       showToast.warning(`${t('pos.restaurantOrderAlreadyInCart')}: ${holder?.name || req.label}`);
       return;
     }
-    let byId = new Map(catalog.map(p => [p.id, p]));
     if (req.lines.some((l) => !byId.has(l.productId))) {
       try {
         const refreshed = await loadProductsCloud();
         if (refreshed.length > 0) {
-          catalog = refreshed;
-          setProducts(refreshed);
-          byId = new Map(catalog.map(p => [p.id, p]));
+          byId = new Map<string, CatalogEntry>(refreshed.map(p => [p.id, p]));
         }
       } catch {
         /* use existing catalog */

@@ -61,54 +61,55 @@ export function ticketToReceiptLines(ticket: OrderTicketData, paper: PaperWidth)
         ? 'طلب توصيل'
         : 'طلب سفري';
 
-  if (store.name) lines.push({ text: store.name, align: 'center', bold: true, size: 'md' });
+  const sepLine: ReceiptLine = { text: '─'.repeat(maxChars), align: 'center', size: 0.9 };
+  if (store.name) lines.push({ text: store.name, align: 'center', bold: true, size: 1.15 });
   lines.push({
     text: `${typeLabel}${ticket.sequenceNumber ? ` #${ticket.sequenceNumber}` : ''}`,
     align: 'center',
     bold: true,
-    size: 'lg',
+    size: 1.35,
   });
-  lines.push({ text: ticket.title, align: 'center', bold: true, size: 'lg' });
+  lines.push({ text: ticket.title, align: 'center', bold: true, size: 1.35 });
   lines.push({
     text: `${formatTicketTime(ticket.createdAt)}${ticket.cashierName ? ` · ${ticket.cashierName}` : ''}`,
     align: 'center',
-    size: 'sm',
+    size: 0.9,
   });
 
   if (ticket.customerName || ticket.customerPhone || ticket.deliveryAddress || ticket.driverName) {
-    lines.push({ separator: true });
-    if (ticket.customerName) lines.push({ text: `الزبون: ${ticket.customerName}`, align: 'right', size: 'sm' });
-    if (ticket.customerPhone) lines.push({ text: `الهاتف: ${ticket.customerPhone}`, align: 'right', size: 'sm' });
+    lines.push(sepLine);
+    if (ticket.customerName) lines.push({ text: `الزبون: ${ticket.customerName}`, align: 'right', size: 0.95 });
+    if (ticket.customerPhone) lines.push({ text: `الهاتف: ${ticket.customerPhone}`, align: 'right', size: 0.95 });
     if (ticket.deliveryAddress) {
       for (const l of wrapText(`العنوان: ${ticket.deliveryAddress}`, maxChars)) {
-        lines.push({ text: l, align: 'right', size: 'sm' });
+        lines.push({ text: l, align: 'right', size: 0.95 });
       }
     }
-    if (ticket.driverName) lines.push({ text: `السائق: ${ticket.driverName}`, align: 'right', bold: true, size: 'sm' });
+    if (ticket.driverName) lines.push({ text: `السائق: ${ticket.driverName}`, align: 'right', bold: true, size: 0.95 });
   }
 
-  lines.push({ separator: true });
+  lines.push(sepLine);
   for (const it of ticket.items) {
     const qtyLabel = `× ${it.quantity}`;
     const wrapped = wrapText(it.productName, Math.max(12, maxChars - qtyLabel.length - 2));
-    lines.push({ text: `${wrapped[0]}   ${qtyLabel}`, align: 'right', bold: true, size: 'md' });
+    lines.push({ text: `${wrapped[0]}   ${qtyLabel}`, align: 'right', bold: true, size: 1.1 });
     for (let i = 1; i < wrapped.length; i++) {
-      lines.push({ text: wrapped[i], align: 'right', bold: true, size: 'md' });
+      lines.push({ text: wrapped[i], align: 'right', bold: true, size: 1.1 });
     }
     if (it.notes) {
       for (const n of wrapText(`• ${it.notes}`, maxChars)) {
-        lines.push({ text: n, align: 'right', size: 'sm' });
+        lines.push({ text: n, align: 'right', size: 0.9 });
       }
     }
   }
 
   if (ticket.notes) {
-    lines.push({ separator: true });
+    lines.push(sepLine);
     for (const l of wrapText(`ملاحظات: ${ticket.notes}`, maxChars)) {
-      lines.push({ text: l, align: 'right', size: 'sm' });
+      lines.push({ text: l, align: 'right', size: 0.95 });
     }
   }
-  lines.push({ separator: true });
+  lines.push(sepLine);
   return lines;
 }
 

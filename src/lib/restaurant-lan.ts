@@ -50,6 +50,7 @@ interface NativeLan {
   stop(): Promise<void>;
   heartbeat(a: { ownerId: string }): Promise<void>;
   hostAddress(): Promise<{ host: string }>;
+  diagnostics(): Promise<{ listening: boolean; udpActive: boolean; nsdActive: boolean }>;
   invitation(a: { ownerId: string }): Promise<Record<string, unknown>>;
   connect(a: { ownerId: string; invitation: string; name: string }): Promise<Reply>;
   autoConnect(a: { ownerId: string; lanSecret: string; epoch: string; name: string; directHost?: string; credential?: string }): Promise<Reply>;
@@ -305,6 +306,18 @@ export const lanStatus = () => ({
   clientMenu: client?.menu || [],
   incomingCount: readTickets(owner).length,
 });
+
+/** Only boolean readiness and transport state; never export a key or credential. */
+export async function lanDiagnostics() {
+  const transport = await native.diagnostics().catch(() => null);
+  return {
+    transport,
+    hasStoreKey: cachedSecret.length >= 32,
+    hasDeviceCredential: credentialSupport && grantReady(),
+    bridgeVersion: nativeBridgeVersion,
+    status,
+  };
+}
 
 let nativeBridgeVersion = 0;
 
@@ -626,6 +639,7 @@ export async function submitLanOp(op: RestaurantOp): Promise<'done' | 'queued' |
       if (client.pending.length >= 500) throw new Error('طابور الجهاز ممتلئ؛ وصّله بشبكة المالك');
       await saveClient({ ...client, pending: [...client.pending, op] });
       notify();
+      setTimeout(() => { void tickLan(); }, 0);
       return 'queued';
     }
     return null;

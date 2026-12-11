@@ -26,6 +26,7 @@ jobs:
       - run: npx tsx src/lib/__tests__/restaurant-pay-recovery.test.ts
       - run: npx tsx src/lib/__tests__/restaurant-lan-runtime.test.ts
       - run: npx tsx src/lib/__tests__/restaurant-lan.test.ts
+      - run: npx tsx src/lib/__tests__/restaurant-pos-draft.test.ts
   compile-android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

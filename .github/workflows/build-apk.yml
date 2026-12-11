@@ -1,28 +1,14 @@
 name: Build PosFlow APK
 
-# Manual only (owner decision 2026-11-26): pushing or merging to main no longer starts a build.
-# Run it from the Actions tab (Run workflow) or on explicit request.
-on:
-  workflow_dispatch:
-    inputs:
-      publish_telegram:
-        description: 'إرسال الـ APK لتيليجرام بعد انتهاء البناء مباشرة'
-        required: false
-        default: false
-        type: boolean
-      custom_notes:
-        description: 'ملاحظات مخصصة للنشر (اختياري)'
-        required: false
-        default: ''
-        type: string
+# Isolated signed test build. No rolling release, metadata sync, or Telegram.
+on: workflow_dispatch
 
 concurrency:
   group: build-apk-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
   build:
@@ -52,38 +38,8 @@ jobs:
         with:
           cache-read-only: false
 
-      # رفع رقم الإصدار قبل البناء (وليس بعده) حتى يطابق رقم الـ APK المبني آخر رقم على main
-      # كان الرفع يتم بعد البناء في ملف منفصل، فيظهر على main إصدار لم يُبنَ أبداً
-      # التشغيل اليدوي (workflow_dispatch) كان يلغي تشغيل الـ push الذي يرفع الرقم (concurrency)، فتخرج عدة بناءات بنفس الرقم.
-      # الآن يرفع الرقم أيضاً في التشغيل اليدوي على main، إلا إذا كان آخر commit هو نفسه commit رفع الرقم.
-      - name: Bump version before build (main pushes and manual runs)
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, 'chore(release)')
-        shell: bash
-        run: |
-          set -euo pipefail
-          if git log -1 --pretty=%s | grep -q '^chore(release)'; then
-            echo "ℹ️ HEAD is already a release commit. Building it as is."
-            exit 0
-          fi
-          if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qx 'version.json'; then
-            echo "ℹ️ version.json already updated in this commit. Building it as is."
-            exit 0
-          fi
-          node scripts/bump-version.js --desc "Auto-bump on push (${GITHUB_SHA:0:7})"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add version.json public/version.json package.json package-lock.json
-          NEW_VER=$(node -p "require('./version.json').versionName")
-          NEW_CODE=$(node -p "require('./version.json').versionCode")
-          git commit -m "chore(release): bump version to v${NEW_VER} (Build ${NEW_CODE}) [skip ci]"
-          for attempt in 1 2 3; do
-            if git pull --rebase origin main && git push origin HEAD:main; then
-              echo "✅ Version v${NEW_VER} (Build ${NEW_CODE}) committed to main before building."
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::warning::Could not push the version bump to main; the APK still uses v${NEW_VER}."
+      - name: Version this test APK (runner only)
+        run: node scripts/bump-version.js --set 710 --name 1.5.322 --desc "Restaurant LAN diagnostics and hotspot test (PR 19)"
 
       - name: Read authoritative version
         shell: bash
@@ -100,7 +56,7 @@ jobs:
 
       - name: Build embedded web application
         env:
-          VITE_BUILD_COMMIT: ${{ github.sha }}
+          VITE_BUILD_COMMIT: 9bde7fb2caeb68dcfe52372ede35a7fa87a631c8
           VITE_APP_VERSION: ${{ env.VERSION_NAME }}
           VITE_VERSION_NAME: ${{ env.VERSION_NAME }}
           VITE_VERSION_CODE: ${{ env.VERSION_CODE }}
@@ -200,140 +156,19 @@ jobs:
           echo "FINAL_APK_PATH=$RELEASE_DIR/$FINAL_APK" >> "$GITHUB_ENV"
           ls -lh "$RELEASE_DIR/$FINAL_APK"
 
+      - name: Verify APK production signature and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools/apksigner" verify --print-certs "$FINAL_APK_PATH"
+          "$tools/aapt" dump badging "$FINAL_APK_PATH" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PosFlow-v${{ env.VERSION_NAME }}
+          name: PosFlow-test-v${{ env.VERSION_NAME }}
           path: ${{ env.FINAL_APK_PATH }}
-          retention-days: 90
+          retention-days: 14
           compression-level: 6
 
-      - name: Keep Latest 30 Artifacts (Prune Older)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          node -e '
-          async function pruneArtifacts() {
-            const token = process.env.GH_TOKEN;
-            const repo = process.env.REPO;
-            if (!token || !repo) return;
-
-            console.log("🔍 Checking existing artifacts count...");
-            const res = await fetch(`https://api.github.com/repos/${repo}/actions/artifacts?per_page=100`, {
-              headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-            });
-            if (!res.ok) {
-              console.log("Could not fetch artifacts list:", res.statusText);
-              return;
-            }
-
-            const data = await res.json();
-            const artifacts = (data.artifacts || [])
-              .filter(a => !a.expired && a.name.toLowerCase().includes("posflow") && !/win|exe|setup/i.test(a.name))
-              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-
-            console.log(`📊 Found ${artifacts.length} active PosFlow artifacts.`);
-            const KEEP_LIMIT = 30;
-
-            if (artifacts.length > KEEP_LIMIT) {
-              const toDelete = artifacts.slice(KEEP_LIMIT);
-              console.log(`🧹 Removing ${toDelete.length} older artifacts to maintain exactly ${KEEP_LIMIT}...`);
-              for (const item of toDelete) {
-                try {
-                  const delRes = await fetch(`https://api.github.com/repos/${repo}/actions/artifacts/${item.id}`, {
-                    method: "DELETE",
-                    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-                  });
-                  if (delRes.ok) console.log(`   Deleted: ${item.name} (ID: ${item.id})`);
-                } catch (e) {}
-              }
-            } else {
-              console.log(`✅ Artifacts count (${artifacts.length}) is within the safe limit (${KEEP_LIMIT}). Nothing pruned.`);
-            }
-          }
-          pruneArtifacts().catch(console.error);
-          '
-
-      - name: Sync release metadata to cloud
-        shell: bash
-        env:
-          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          # الـ commit الفعلي المبني (يشمل commit رفع الإصدار إن وُجد)
-          export COMMIT_SHA=$(git rev-parse HEAD)
-          if [ -n "$SUPABASE_URL" ] && [ -n "$SERVICE_KEY" ]; then
-            echo "📡 Syncing release metadata to cloud..."
-            node -e "
-              const fs = require('fs');
-              const v = require('./version.json');
-              const payload = {
-                latest_version_code: v.versionCode,
-                latest_version_name: v.versionName,
-                commit_sha: process.env.COMMIT_SHA,
-                commit_message: 'Auto-build v' + v.versionName + ' (Build ' + v.versionCode + ')'
-              };
-              fs.writeFileSync('sync-payload.json', JSON.stringify(payload, null, 2));
-            "
-            curl -s -o /dev/null -w "%{http_code}\n" -X POST "${SUPABASE_URL}/functions/v1/sync-release-metadata" \
-              -H "Content-Type: application/json" \
-              -H "Authorization: Bearer ${SERVICE_KEY}" \
-              --data @sync-payload.json || true
-          fi
-
-      - name: Package versioned source ZIP
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: |
-          set -euo pipefail
-          SOURCE_ZIP="$RUNNER_TEMP/PosFlow-v${VERSION_NAME}-source.zip"
-          echo "RELEASE_SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          git archive --format=zip --prefix="PosFlow-v${VERSION_NAME}/" --output="$SOURCE_ZIP" HEAD
-          echo "RELEASE_SOURCE_ZIP=$SOURCE_ZIP" >> "$GITHUB_ENV"
-
-      - name: Create tagged release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            ${{ env.FINAL_APK_PATH }}
-            ${{ env.RELEASE_SOURCE_ZIP }}
-          generate_release_notes: true
-
-      - name: Publish rolling "latest" release (direct download link)
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          test -s "$FINAL_APK_PATH"
-          test -s "$RELEASE_SOURCE_ZIP"
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest "$FINAL_APK_PATH" "$RELEASE_SOURCE_ZIP" \
-            --target "$RELEASE_SOURCE_SHA" \
-            --title "آخر نسخة: v${VERSION_NAME}" \
-            --notes "ملف APK وأرشيف المصدر ZIP للإصدار v${VERSION_NAME} (Build ${VERSION_CODE})." \
-            --latest=false
-
-      - name: Publish exact APK to Telegram (If Requested)
-        if: ${{ inputs.publish_telegram == true }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
-          CUSTOM_NOTES: ${{ inputs.custom_notes }}
-        run: |
-          gh workflow run telegram-public-release.yml \
-            --repo "$REPO" \
-            --ref "$REF_NAME" \
-            -f source_branch="$REF_NAME" \
-            -f confirm_publish=true \
-            -f custom_notes="$CUSTOM_NOTES"
-          echo "✅ تم تشغيل «Telegram public release» — تابع نتيجته في تبويب Actions."

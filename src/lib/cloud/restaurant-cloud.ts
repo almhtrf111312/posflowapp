@@ -3,7 +3,7 @@
 // No money and no stock here: an order is paid by the normal POS checkout (phase 1.4).
 import { lanRestaurantState, submitLanOp, isLanWaiter, lanCloudOutcome, lanMergeServerState, lanReserveOrderPay, lanReleaseOrderPay } from '@/lib/restaurant-lan-bridge';
 import { isOperationCancelled } from '@/lib/cancellation-registry';
-import { isConfirmedSaleSynced, recordConfirmedSaleSync } from '@/lib/restaurant-sale-proof';
+import { isConfirmedSaleSynced, recordConfirmedSaleSync, registerConfirmedSaleListener } from '@/lib/restaurant-sale-proof';
 import { supabase } from '@/integrations/supabase/client';
 import { EVENTS, emitEvent } from '@/lib/events';
 import { addUniqueOperation, hasQueueBacklog, loadQueue, removeFromQueue, requestQueueSync } from '@/lib/sync-queue';
@@ -443,13 +443,7 @@ export async function recoverPendingRestaurantPayments(ownerId: string, state: R
     if (entries.length === 0) return;
     let changed = false;
     for (const entry of entries) {
-      const ord = state.orders.find((o) => o.id === entry.orderId);
-      if (ord && (ord.status === 'paid' || ord.status === 'cancelled')) {
-        delete map[entry.orderId];
-        changed = true;
-        continue;
-      }
-      // If sync refused/failed the sale later, NEVER consider the table paid; keep it in reconciliation and block second charge.
+      // Check sync failure/cancellation FIRST so reconciliation trace is never lost even if local order looks paid/cancelled.
       if (isSaleFailedOrCancelled(entry.saleOperationId, ownerId)) {
         continue;
       }
@@ -457,13 +451,31 @@ export async function recoverPendingRestaurantPayments(ownerId: string, state: R
       if (!isSaleRecordedInStore(entry, ownerId)) {
         continue;
       }
+      const ord = state.orders.find((o) => o.id === entry.orderId);
+      if (ord && ord.status === 'paid') {
+        delete map[entry.orderId];
+        changed = true;
+        continue;
+      }
+      // If already dispatched once in-flight (e.g. queued), do not send a second time unless not yet dispatched.
+      if (entry.orderPayDispatched) {
+        const queuedPay = loadQueue().some(
+          (q) => q.type === 'restaurant_op' && q.data?.opId === entry.orderPayOpId && q.status !== 'failed'
+        );
+        if (queuedPay) continue;
+      }
       try {
-        await runRestaurantOp(
+        map[entry.orderId] = { ...entry, status: 'committed', orderPayDispatched: true };
+        writePendingPays(ownerId, map);
+        const res = await runRestaurantOp(
           { kind: 'order_pay', id: entry.orderId, saleOperationId: entry.saleOperationId },
           entry.orderPayOpId
         );
-        delete map[entry.orderId];
-        changed = true;
+        // Enqueueing ('queued') is NOT permanent closure confirmation; only remove when 'done'.
+        if (res === 'done') {
+          delete map[entry.orderId];
+          changed = true;
+        }
       } catch (e) {
         console.error('[Restaurant] pending order_pay recovery failed:', entry.orderId, e);
       }
@@ -474,18 +486,28 @@ export async function recoverPendingRestaurantPayments(ownerId: string, state: R
   });
 }
 
+// Auto-trigger recovery when sync-queue confirms a sale on the server for this tenant.
+registerConfirmedSaleListener((tenantId) => {
+  const cached = readCache(tenantId);
+  void recoverPendingRestaurantPayments(tenantId, cached);
+});
+
 /**
- * Phase 1.4: called by the POS checkout right AFTER it queued the sale. Every restaurant order with a line in the cart gets
- * an 'order_pay' op with the sale's operation id and fixed orderPayOpId.
- * Never throws (the sale is already done); failures keep the durable committed record for recovery.
+ * Phase 1.4: called by the POS checkout right AFTER it queued the sale.
+ * If the sale is only pending/processing in sync-queue, stores ONLY the waiting state
+ * (ZERO order_pay, ZERO paid status locally or in cloud) and resumes automatically once sync confirms.
  */
-export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: string): void {
+export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: string): Promise<void> {
   const ids = ordersPaidByCart(cart);
-  if (ids.length === 0) return;
-  void withPayCommitLock(async () => {
+  if (ids.length === 0) return Promise.resolve();
+  return withPayCommitLock(async () => {
     const ownerId = await getOwnerIdForInsert().catch(() => null);
     if (!ownerId) {
       console.error('[Restaurant] missing ownerId during markRestaurantOrdersPaid:', saleOperationId);
+      return;
+    }
+    if (isSaleFailedOrCancelled(saleOperationId, ownerId)) {
+      console.error('[Restaurant] aborted order_pay — sale is failed or cancelled:', saleOperationId);
       return;
     }
     const confirmedSynced = isConfirmedSaleSynced(saleOperationId, ownerId);
@@ -500,7 +522,7 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
     for (const id of ids) {
       const existing = map[id];
       const rec: PendingOrderPayRecord = existing
-        ? { ...existing, status: confirmedSynced ? 'committed' : 'queued', orderPayDispatched: true }
+        ? { ...existing, status: confirmedSynced ? 'committed' : 'queued', orderPayDispatched: confirmedSynced }
         : {
             orderId: id,
             ownerId,
@@ -508,7 +530,7 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
             orderPayOpId: crypto.randomUUID(),
             at,
             status: confirmedSynced ? 'committed' : 'queued',
-            orderPayDispatched: true,
+            orderPayDispatched: confirmedSynced,
           };
       map[id] = rec;
       resolved[id] = rec;
@@ -517,6 +539,10 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
       writePendingPays(ownerId, map);
     } catch (e) {
       console.error('[Restaurant] failed to persist queued/committed order_pay record — aborted order_pay:', e);
+      return;
+    }
+    // Sale is still pending/processing in sync-queue: wait for confirmed sync before sending order_pay!
+    if (!confirmedSynced) {
       return;
     }
     const view = restaurantView(readCache(ownerId));
@@ -532,10 +558,9 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
       }
       const rec = resolved[id];
       try {
-        await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId);
-        // Only remove the pending-pay record once the sale itself is confirmed synced for this tenant!
-        // If still pending sync, keep the record so a later sync failure keeps the table in reconciliation.
-        if (isConfirmedSaleSynced(rec.saleOperationId, ownerId)) {
+        const res = await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId);
+        // Only remove when 'done' (confirmed closed); 'queued' is NOT permanent closure confirmation.
+        if (res === 'done' && isConfirmedSaleSynced(rec.saleOperationId, ownerId)) {
           const latest = readPendingPays(ownerId);
           if (latest[id]?.saleOperationId === rec.saleOperationId) {
             delete latest[id];

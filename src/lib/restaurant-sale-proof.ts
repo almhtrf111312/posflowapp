@@ -35,9 +35,17 @@ function readPendingPaySaleIds(tenantId: string): Set<string> {
   return ids;
 }
 
+type ConfirmedSaleListener = (tenantId: string, operationId: string) => void;
+let confirmedSaleListener: ConfirmedSaleListener | null = null;
+
+export function registerConfirmedSaleListener(listener: ConfirmedSaleListener): void {
+  confirmedSaleListener = listener;
+}
+
 /**
  * Records confirmed sync proof ONLY after sync-queue successfully processed the sale on the server.
  * Never prunes entries still referenced by pending order payments for this tenant.
+ * Triggers registered recovery listener so waiting order_pay ops resume automatically.
  */
 export function recordConfirmedSaleSync(
   operationId: string,
@@ -69,6 +77,11 @@ export function recordConfirmedSaleSync(
   localStorage.setItem(key, serialized);
   if (localStorage.getItem(key) !== serialized) {
     throw new Error('تعذّر التحقق من حفظ إثبات مزامنة البيع');
+  }
+  if (confirmedSaleListener) {
+    try {
+      confirmedSaleListener(tenantId, operationId);
+    } catch { /* non-blocking trigger */ }
   }
 }
 

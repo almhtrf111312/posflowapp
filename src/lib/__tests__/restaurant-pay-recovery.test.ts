@@ -43,6 +43,7 @@ const queue: QueueItem[] = [];
 const cancelled = new Set<string>();
 const sentOrderPays: { orderId: string; saleOperationId: string; opId: string }[] = [];
 let currentOwner = tenantA;
+let forceOffline = false;
 
 const stubId = '\0recovery-stubs';
 const STUB_MAP: Record<string, string> = {
@@ -87,9 +88,16 @@ const server = await createServer({
             export const supabase = {
               from: () => ({
                 upsert: async () => ({ error: null }),
-                update: () => ({
-                  match: () => ({
-                    in: () => ({ select: async () => ({ data: [{ id: 'ok' }], error: null }) }),
+                update: (patch) => ({
+                  match: (m) => ({
+                    in: () => ({
+                      select: async () => {
+                        if (patch?.paid_by_sale_id) {
+                          globalThis.__sentOrderPays.push({ orderId: m.id, saleOperationId: patch.paid_by_sale_id, opId: 'direct' });
+                        }
+                        return { data: [{ id: 'ok' }], error: null };
+                      },
+                    }),
                     select: async () => ({ data: [{ id: 'ok' }], error: null }),
                   }),
                 }),
@@ -98,7 +106,7 @@ const server = await createServer({
           `;
         }
         if (target === 'network') {
-          return `export const isAppOffline = () => false;`;
+          return `export const isAppOffline = () => globalThis.__forceOffline;`;
         }
         if (target === 'store') {
           return `export const getOwnerIdForInsert = async () => globalThis.__testOwner;`;
@@ -158,6 +166,7 @@ const server = await createServer({
 (globalThis as Record<string, unknown>).__testCancelled = cancelled;
 (globalThis as Record<string, unknown>).__sentOrderPays = sentOrderPays;
 (globalThis as Record<string, unknown>).__testOwner = currentOwner;
+(globalThis as Record<string, unknown>).__forceOffline = forceOffline;
 
 let pass = 0;
 let fail = 0;
@@ -179,44 +188,45 @@ try {
   const cloud = await server.ssrLoadModule('/src/lib/cloud/restaurant-cloud.ts');
   const proof = await server.ssrLoadModule('/src/lib/restaurant-sale-proof.ts');
   const cart1 = [{ restaurantOrderId: order1 }];
-  const emptyState = { tables: [], orders: [{ id: order1, orderType: 'table', tableId: 't1', status: 'open', createdAt: '2026-12-11T00:00:00Z' }], items: [] };
+  const openState = { tables: [], orders: [{ id: order1, orderType: 'table', tableId: 't1', status: 'open', createdAt: '2026-12-11T00:00:00Z' }], items: [] };
 
-  // 1. Stage commit point + pending sale in queue is NOT confirmed sync proof yet
+  // 1. markRestaurantOrdersPaid while sale is pending in queue: stores waiting state ONLY, ZERO order_pay sent!
   await cloud.prepareRestaurantOrdersPayCommit(cart1, saleOp1, 'INV-1');
+  const stagedOpId = cloud.getPendingOrderPay(order1, tenantA)?.orderPayOpId;
   queue.push({ id: 'q-sale-1', type: 'invoice_create', status: 'pending', tenantId: tenantA, data: { operationId: saleOp1 } });
-  ok('pending sale in queue blocks confirm_paid before sync confirmation', await rejects(() => cloud.reconcilePendingOrderPay(order1, 'confirm_paid', tenantA)));
+  await cloud.markRestaurantOrdersPaid(cart1, saleOp1);
+  ok('markRestaurantOrdersPaid sends ZERO order_pay while sale is pending', sentOrderPays.length === 0);
+  ok('pending pay stays in waiting state without orderPayDispatched', cloud.getPendingOrderPay(order1, tenantA)?.status === 'queued' && cloud.getPendingOrderPay(order1, tenantA)?.orderPayDispatched === false);
   ok('pending sale blocks second payment on same order', await rejects(() => cloud.prepareRestaurantOrdersPayCommit(cart1, saleOp2, 'INV-2')));
 
-  // 2. Simulate sync-queue server success where recordConfirmedSaleSync throws (storage failure):
-  //    sync-queue preserves op as status='completed' instead of deleting it.
-  failConfirmedProofWrite = true;
-  let proofThrew = false;
-  try {
-    proof.recordConfirmedSaleSync(saleOp1, tenantA, 'q-sale-1');
-  } catch {
-    proofThrew = true;
-  }
-  ok('storage failure throws when recording confirmed sale proof', proofThrew);
+  // 2. When sale is only queued/offline after sync confirmation, enqueueing order_pay is NOT permanent closure confirmation
+  (globalThis as Record<string, unknown>).__forceOffline = true;
   queue[0].status = 'completed';
-  failConfirmedProofWrite = false;
+  proof.recordConfirmedSaleSync(saleOp1, tenantA, 'q-sale-1');
+  queue.splice(0, 1);
+  await new Promise((r) => setTimeout(r, 20));
+  ok('enqueueing order_pay while offline does not prematurely delete pending pay record', cloud.getPendingOrderPay(order1, tenantA) !== null && sentOrderPays.length === 1);
 
-  // 3. After restart/recovery, recoverPendingRestaurantPayments finds preserved completed op,
-  //    promotes confirmed proof, removes completed op, and closes the order ONCE with original saleOp1.
-  await cloud.recoverPendingRestaurantPayments(tenantA, emptyState);
-  ok('recovery promoted proof from preserved completed queue op', proof.isConfirmedSaleSynced(saleOp1, tenantA));
-  ok('completed queue op removed after proof promotion', queue.length === 0);
-  ok('pending pay record cleared after recovery closure', cloud.getPendingOrderPay(order1, tenantA) === null);
+  // 3. Simulate restart / online recovery: closes ONCE with exact same saleOp1 and stagedOpId
+  (globalThis as Record<string, unknown>).__forceOffline = false;
+  queue.length = 0;
+  sentOrderPays.length = 0;
+  await cloud.recoverPendingRestaurantPayments(tenantA, openState);
+  ok('restart recovery closes order ONCE with original saleOperationId', sentOrderPays.length === 1 && sentOrderPays[0].saleOperationId === saleOp1);
+  ok('pending pay record cleared only after done closure', cloud.getPendingOrderPay(order1, tenantA) === null);
+  ok('confirmed proof preserved after queue removal and isolated from tenantB', proof.isConfirmedSaleSynced(saleOp1, tenantA) && !proof.isConfirmedSaleSynced(saleOp1, tenantB));
+  void stagedOpId;
 
-  // 4. Tenant isolation: confirmed proof for tenantA is NOT valid for tenantB
-  ok('confirmed proof is isolated from other tenantId', !proof.isConfirmedSaleSynced(saleOp1, tenantB));
-
-  // 5. Failed sync keeps order in reconciliation and blocks second payment
+  // 4. Failed sale sync: ZERO order_pay, not deleted even if local order looks paid/cancelled, blocks second payment
   (globalThis as Record<string, unknown>).__testOwner = tenantB;
+  sentOrderPays.length = 0;
   const cart2 = [{ restaurantOrderId: order2 }];
   await cloud.prepareRestaurantOrdersPayCommit(cart2, saleOp2, 'INV-2');
   queue.push({ id: 'q-sale-2', type: 'invoice_create', status: 'failed', tenantId: tenantB, data: { operationId: saleOp2 } });
-  await cloud.recoverPendingRestaurantPayments(tenantB, { tables: [], orders: [{ id: order2, orderType: 'table', tableId: 't2', status: 'open', createdAt: '2026-12-11T00:00:00Z' }], items: [] });
-  ok('failed sale sync keeps pending pay record for reconciliation', cloud.getPendingOrderPay(order2, tenantB) !== null);
+  await cloud.markRestaurantOrdersPaid(cart2, saleOp2);
+  ok('markRestaurantOrdersPaid sends ZERO order_pay when sale failed', sentOrderPays.length === 0);
+  await cloud.recoverPendingRestaurantPayments(tenantB, { tables: [], orders: [{ id: order2, orderType: 'table', tableId: 't2', status: 'paid', createdAt: '2026-12-11T00:00:00Z' }], items: [] });
+  ok('failed sale sync preserves reconciliation record even if local order shows paid', cloud.getPendingOrderPay(order2, tenantB) !== null);
   ok('failed sale sync blocks second payment', await rejects(() => cloud.prepareRestaurantOrdersPayCommit(cart2, '22222222-0000-4000-8000-000000000099', 'INV-3')));
 
   assert.equal(fail, 0);

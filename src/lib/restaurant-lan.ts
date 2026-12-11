@@ -247,12 +247,16 @@ export const lanStatus = () => ({
   incomingCount: readTickets(owner).length,
 });
 
+let nativeBridgeVersion = 0;
+
 export async function lanAvailable(): Promise<boolean> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return false;
   try {
     const v = (await native.available()).version;
+    nativeBridgeVersion = Number(v) || 0;
     return v === 1 || v === 2;
   } catch {
+    nativeBridgeVersion = 0;
     return false;
   }
 }
@@ -459,6 +463,11 @@ export async function submitLanOp(op: RestaurantOp): Promise<'done' | 'queued' |
   return serial(async () => {
     if (mode === 'off') return null;
     if (mode === 'host' && hub) {
+      // Never intercept cloud/offline delivery or takeaway orders that do not exist in LAN hub.
+      const targetOrderId = op.kind === 'item_add' || op.kind === 'item_cancel' ? op.orderId : op.id;
+      if (op.kind === 'order_pay' && !hub.snapshot.orders.some((o) => o.id === targetOrderId)) {
+        return null;
+      }
       const nextHub = acceptLanEvent(hub, op, null);
       await saveHub(nextHub);
       syncIncomingTicketsOnOp(owner, nextHub.snapshot, op, null);
@@ -662,6 +671,11 @@ export async function tickLan(): Promise<void> {
         status = connectedPeersCount > 0 ? `رئيسي نشط (${connectedPeersCount} كاشير)` : 'رئيسي نشط على الواي فاي';
       } else if (mode === 'waiter' && client) {
         if (!client.connection) {
+          if (nativeBridgeVersion > 0 && nativeBridgeVersion < 2) {
+            status = 'يلزم تحديث APK للربط التلقائي؛ استخدم الاقتران اليدوي من جهاز المالك';
+            notify();
+            return;
+          }
           if (Date.now() - lastDiscoverAt < 4000) return;
           lastDiscoverAt = Date.now();
           const secret = cachedSecret || (await ensureLanSecret(owner, true));

@@ -212,12 +212,31 @@ try {
   queue.length = 0;
   sentOrderPays.length = 0;
   await cloud.recoverPendingRestaurantPayments(tenantA, openState);
-  ok('restart recovery closes order ONCE with original saleOperationId', sentOrderPays.length === 1 && sentOrderPays[0].saleOperationId === saleOp1);
-  ok('pending pay record cleared only after done closure', cloud.getPendingOrderPay(order1, tenantA) === null);
+  ok('restart recovery closes order ONCE with original saleOperationId and stagedOpId', sentOrderPays.length === 1 && sentOrderPays[0].saleOperationId === saleOp1 && sentOrderPays[0].opId === stagedOpId);
+  ok('pending pay record cleared only after cloud done closure', cloud.getPendingOrderPay(order1, tenantA) === null);
   ok('confirmed proof preserved after queue removal and isolated from tenantB', proof.isConfirmedSaleSynced(saleOp1, tenantA) && !proof.isConfirmedSaleSynced(saleOp1, tenantB));
-  void stagedOpId;
 
-  // 4. Failed sale sync: ZERO order_pay, not deleted even if local order looks paid/cancelled, blocks second payment
+  // 4. Reconcile & requestRestaurantPay with queued/offline result must NOT delete pending pay record
+  const order3 = '33333333-0000-4000-8000-000000000003';
+  const saleOp3 = '11111111-0000-4000-8000-000000000003';
+  await cloud.prepareRestaurantOrdersPayCommit([{ restaurantOrderId: order3 }], saleOp3, 'INV-3');
+  proof.recordConfirmedSaleSync(saleOp3, tenantA, 'q-sale-3');
+  (globalThis as Record<string, unknown>).__forceOffline = true;
+  await cloud.reconcilePendingOrderPay(order3, 'confirm_paid', tenantA);
+  ok('reconcilePendingOrderPay(confirm_paid) keeps pending record when result is queued', cloud.getPendingOrderPay(order3, tenantA) !== null);
+  let reqThrew = false;
+  try {
+    cloud.requestRestaurantPay({ orderId: order3, label: 'T3', lines: [], missing: [] }, tenantA);
+  } catch {
+    reqThrew = true;
+  }
+  ok('requestRestaurantPay blocks second charge and keeps pending record while queued', reqThrew && cloud.getPendingOrderPay(order3, tenantA) !== null);
+  (globalThis as Record<string, unknown>).__forceOffline = false;
+  queue.length = 0;
+  await cloud.recoverPendingRestaurantPayments(tenantA, openState);
+  ok('queued reconcile closes once online and clears pending record', cloud.getPendingOrderPay(order3, tenantA) === null);
+
+  // 5. Failed sale sync: ZERO order_pay, not deleted even if local order looks paid/cancelled, blocks second payment
   (globalThis as Record<string, unknown>).__testOwner = tenantB;
   sentOrderPays.length = 0;
   const cart2 = [{ restaurantOrderId: order2 }];
@@ -228,6 +247,9 @@ try {
   await cloud.recoverPendingRestaurantPayments(tenantB, { tables: [], orders: [{ id: order2, orderType: 'table', tableId: 't2', status: 'paid', createdAt: '2026-12-11T00:00:00Z' }], items: [] });
   ok('failed sale sync preserves reconciliation record even if local order shows paid', cloud.getPendingOrderPay(order2, tenantB) !== null);
   ok('failed sale sync blocks second payment', await rejects(() => cloud.prepareRestaurantOrdersPayCommit(cart2, '22222222-0000-4000-8000-000000000099', 'INV-3')));
+
+  // 6. Cross-session guard: recovery for tenantA does NOT run when active session is tenantB
+  ok('reconcilePendingOrderPay rejects non-session tenant', await rejects(() => cloud.reconcilePendingOrderPay(order1, 'confirm_paid', tenantA)));
 
   assert.equal(fail, 0);
 } catch (err) {

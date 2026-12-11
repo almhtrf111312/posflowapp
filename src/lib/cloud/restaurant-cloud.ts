@@ -128,12 +128,16 @@ export async function runRestaurantOp(input: OpInput, fixedOpId?: string): Promi
   try {
     const lan = await submitLanOp({ ...op, ownerId });
     if (lan !== null) return lan;
-    return await submitRestaurantOp(op, ownerId, {
+    const res = await submitRestaurantOp(op, ownerId, {
       offline: () => isAppOffline() || hasQueueBacklog(),
       send: sendRequest,
       enqueue: (o) => { addUniqueOperation(RESTAURANT_QUEUE_TYPE, { ...o }, `restaurant:${o.opId}`); if (!isAppOffline()) requestQueueSync(); },
       isNetworkFailure,
     });
+    if (res === 'done' && op.kind === 'order_pay') {
+      confirmOrderPayCloudClosed(op.id, op.saleOperationId, ownerId);
+    }
+    return res;
   } finally {
     emitEvent(RESTAURANT_UPDATED);
   }
@@ -151,7 +155,13 @@ export async function replayRestaurantOp(data: Record<string, unknown>): Promise
   const req = restaurantOpRequest(op, ownerId);
   const { error } = await sendRequest(req);
   emitEvent(RESTAURANT_UPDATED);
-  if (!error) { lanCloudOutcome(op.opId); return true; }
+  if (!error) {
+    lanCloudOutcome(op.opId);
+    if (op.kind === 'order_pay') {
+      confirmOrderPayCloudClosed(op.id, op.saleOperationId, ownerId);
+    }
+    return true;
+  }
   if (isRestaurantRefusal(error)) {
     if (req.mode === 'insert') {
       const { data: existing } = await db.from(req.table).select('id').eq('id', req.row.id).maybeSingle();
@@ -395,6 +405,30 @@ export async function releaseConfirmedPreSalePay(cart: PayCartLine[], saleOperat
   });
 }
 
+function confirmOrderPayCloudClosed(orderId: string, saleOperationId: string, ownerId: string): void {
+  if (!orderId || !saleOperationId || !ownerId) return;
+  if (!isConfirmedSaleSynced(saleOperationId, ownerId)) return;
+  try {
+    const map = readPendingPays(ownerId);
+    if (map[orderId]?.saleOperationId === saleOperationId) {
+      delete map[orderId];
+      writePendingPays(ownerId, map);
+    }
+  } catch (e) {
+    console.error('[Restaurant] failed to clear pending pay after cloud confirmation:', e);
+  }
+}
+
+function isOrderPayInFlight(entry: PendingOrderPayRecord): boolean {
+  if (!entry.orderPayDispatched) return false;
+  return loadQueue().some(
+    (q) =>
+      q.type === RESTAURANT_QUEUE_TYPE &&
+      q.data?.opId === entry.orderPayOpId &&
+      (q.status === 'pending' || q.status === 'processing')
+  );
+}
+
 /** Explicit owner reconciliation when a staged pay record could not be proven recorded or aborted. */
 export async function reconcilePendingOrderPay(
   orderId: string,
@@ -403,6 +437,10 @@ export async function reconcilePendingOrderPay(
 ): Promise<void> {
   return withPayCommitLock(async () => {
     if (!ownerId) throw new Error('لا يوجد معرّف متجر');
+    const activeOwner = await getOwnerIdForInsert().catch(() => null);
+    if (activeOwner && activeOwner !== ownerId) {
+      throw new Error('لا يمكن تسوية طلب لمتجر غير الجلسة الحالية');
+    }
     const map = readPendingPays(ownerId);
     const entry = map[orderId];
     if (!entry) return;
@@ -410,17 +448,14 @@ export async function reconcilePendingOrderPay(
       if (!isSaleRecordedInStore(entry, ownerId)) {
         throw new Error('لا يوجد تأكيد مزامنة نهائي للبيع لنفس المتجر ومعرّف العملية؛ لم تُغيّر حالة الطلب أو الصندوق');
       }
+      if (isOrderPayInFlight(entry)) return;
       map[orderId] = { ...entry, status: 'committed', orderPayDispatched: true };
       writePendingPays(ownerId, map);
       await runRestaurantOp(
         { kind: 'order_pay', id: entry.orderId, saleOperationId: entry.saleOperationId },
         entry.orderPayOpId
       );
-      const latest = readPendingPays(ownerId);
-      if (latest[orderId]?.saleOperationId === entry.saleOperationId) {
-        delete latest[orderId];
-        writePendingPays(ownerId, latest);
-      }
+      // Do NOT delete on queued/LAN-done; confirmOrderPayCloudClosed clears it only when cloud closure is confirmed.
       return;
     }
     if (isSaleRecordedInStore(entry, ownerId) || isSalePendingInQueue(entry.saleOperationId, ownerId)) {
@@ -435,15 +470,18 @@ export async function reconcilePendingOrderPay(
   });
 }
 
-export async function recoverPendingRestaurantPayments(ownerId: string, state: RestaurantState): Promise<void> {
+export async function recoverPendingRestaurantPayments(ownerId: string, _state: RestaurantState): Promise<void> {
   if (!ownerId) return;
+  const activeOwner = await getOwnerIdForInsert().catch(() => null);
+  if (activeOwner && activeOwner !== ownerId) return;
   return withPayCommitLock(async () => {
+    const latestOwner = await getOwnerIdForInsert().catch(() => null);
+    if (latestOwner && latestOwner !== ownerId) return;
     const map = readPendingPays(ownerId);
     const entries = Object.values(map);
     if (entries.length === 0) return;
-    let changed = false;
     for (const entry of entries) {
-      // Check sync failure/cancellation FIRST so reconciliation trace is never lost even if local order looks paid/cancelled.
+      // Check sync failure/cancellation FIRST so reconciliation trace is never lost.
       if (isSaleFailedOrCancelled(entry.saleOperationId, ownerId)) {
         continue;
       }
@@ -451,45 +489,33 @@ export async function recoverPendingRestaurantPayments(ownerId: string, state: R
       if (!isSaleRecordedInStore(entry, ownerId)) {
         continue;
       }
-      const ord = state.orders.find((o) => o.id === entry.orderId);
-      if (ord && ord.status === 'paid') {
-        delete map[entry.orderId];
-        changed = true;
+      // Never delete based on local ord.status === 'paid' alone; keep until cloud closure is confirmed.
+      if (isOrderPayInFlight(entry)) {
         continue;
-      }
-      // If already dispatched once in-flight (e.g. queued), do not send a second time unless not yet dispatched.
-      if (entry.orderPayDispatched) {
-        const queuedPay = loadQueue().some(
-          (q) => q.type === 'restaurant_op' && q.data?.opId === entry.orderPayOpId && q.status !== 'failed'
-        );
-        if (queuedPay) continue;
       }
       try {
         map[entry.orderId] = { ...entry, status: 'committed', orderPayDispatched: true };
         writePendingPays(ownerId, map);
-        const res = await runRestaurantOp(
+        await runRestaurantOp(
           { kind: 'order_pay', id: entry.orderId, saleOperationId: entry.saleOperationId },
           entry.orderPayOpId
         );
-        // Enqueueing ('queued') is NOT permanent closure confirmation; only remove when 'done'.
-        if (res === 'done') {
-          delete map[entry.orderId];
-          changed = true;
-        }
       } catch (e) {
         console.error('[Restaurant] pending order_pay recovery failed:', entry.orderId, e);
       }
     }
-    if (changed) {
-      try { writePendingPays(ownerId, map); } catch (e) { console.error('[Restaurant] writePendingPays failed during recovery:', e); }
-    }
   });
 }
 
-// Auto-trigger recovery when sync-queue confirms a sale on the server for this tenant.
+// Auto-trigger recovery ONLY for the current active session's store when sync-queue confirms a sale.
 registerConfirmedSaleListener((tenantId) => {
-  const cached = readCache(tenantId);
-  void recoverPendingRestaurantPayments(tenantId, cached);
+  void getOwnerIdForInsert()
+    .then((activeOwner) => {
+      if (!activeOwner || activeOwner !== tenantId) return;
+      const cached = readCache(tenantId);
+      return recoverPendingRestaurantPayments(tenantId, cached);
+    })
+    .catch(() => {});
 });
 
 /**
@@ -557,16 +583,9 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
         } as never)).catch(() => {});
       }
       const rec = resolved[id];
+      if (isOrderPayInFlight(rec)) continue;
       try {
-        const res = await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId);
-        // Only remove when 'done' (confirmed closed); 'queued' is NOT permanent closure confirmation.
-        if (res === 'done' && isConfirmedSaleSynced(rec.saleOperationId, ownerId)) {
-          const latest = readPendingPays(ownerId);
-          if (latest[id]?.saleOperationId === rec.saleOperationId) {
-            delete latest[id];
-            writePendingPays(ownerId, latest);
-          }
-        }
+        await runRestaurantOp({ kind: 'order_pay', id, saleOperationId: rec.saleOperationId }, rec.orderPayOpId);
       } catch (e) {
         console.error('[Restaurant] could not record the order as paid:', id, e);
       }
@@ -585,17 +604,12 @@ export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>, owne
   const existingPay = ownerId ? readPendingPays(ownerId)[req.orderId] : undefined;
   if (existingPay) {
     if (ownerId && isSaleRecordedInStore(existingPay, ownerId)) {
-      void runRestaurantOp(
-        { kind: 'order_pay', id: req.orderId, saleOperationId: existingPay.saleOperationId },
-        existingPay.orderPayOpId
-      ).then(() => withPayCommitLock(async () => {
-        if (!ownerId) return;
-        const latest = readPendingPays(ownerId);
-        if (latest[req.orderId]?.saleOperationId === existingPay.saleOperationId) {
-          delete latest[req.orderId];
-          writePendingPays(ownerId, latest);
-        }
-      })).catch((e) => console.error('[Restaurant] recovery order_pay failed:', req.orderId, e));
+      if (!isOrderPayInFlight(existingPay)) {
+        void runRestaurantOp(
+          { kind: 'order_pay', id: req.orderId, saleOperationId: existingPay.saleOperationId },
+          existingPay.orderPayOpId
+        ).catch((e) => console.error('[Restaurant] recovery order_pay failed:', req.orderId, e));
+      }
       throw new Error('هذا الطلب مدفوع وموثق في المزامنة؛ تمت استعادة إغلاقه بنفس معرّف البيع');
     }
     if (ownerId && isSaleFailedOrCancelled(existingPay.saleOperationId, ownerId)) {

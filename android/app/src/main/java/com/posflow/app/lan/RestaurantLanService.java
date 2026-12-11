@@ -504,8 +504,8 @@ public class RestaurantLanService extends Service {
    Set<String> waiting = new HashSet<>();
    JSONArray requested = r.optJSONArray("awaitingCloud");
    if (requested != null) for (int ix = 0; ix < Math.min(32, requested.length()); ix++) {
-    String id = requested.optString(ix);
-    if (LanCredential.uuid(id)) waiting.add(id);
+    String receiptId = requested.optString(ix);
+    if (LanCredential.uuid(receiptId)) waiting.add(receiptId);
    }
    for (Iterator<String> it = allReceipts.keys(); it.hasNext(); ) {
     String k = it.next();

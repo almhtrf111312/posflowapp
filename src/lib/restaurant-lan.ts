@@ -15,6 +15,7 @@ import { isAppOffline } from '@/hooks/use-network-status';
 import { supabase } from '@/integrations/supabase/client';
 
 interface LanClient {
+  directHost?: string;
   ownerId?: string;
   epoch?: string;
   connection?: { host: string; port: number; pin: string; ownerId: string; epoch: string };
@@ -44,9 +45,10 @@ interface NativeLan {
   start(a: { ownerId: string; lanSecret?: string }): Promise<void>;
   stop(): Promise<void>;
   heartbeat(a: { ownerId: string }): Promise<void>;
+  hostAddress(): Promise<{ host: string }>;
   invitation(a: { ownerId: string }): Promise<Record<string, unknown>>;
   connect(a: { ownerId: string; invitation: string; name: string }): Promise<Reply>;
-  autoConnect(a: { ownerId: string; lanSecret: string; epoch: string; name: string }): Promise<Reply>;
+  autoConnect(a: { ownerId: string; lanSecret: string; epoch: string; name: string; directHost?: string }): Promise<Reply>;
   exchange(a: { ownerId: string; message: { action: string; op?: RestaurantOp } }): Promise<Reply>;
   peers(a: { ownerId: string }): Promise<{ peers: { id: string; name: string; approved: boolean }[] }>;
   approve(a: { ownerId: string; id: string; approve: boolean }): Promise<void>;
@@ -80,6 +82,7 @@ let epoch = '';
 let cachedSecret = '';
 let currentUserName = 'كاشير';
 let isRestaurantActive = false;
+let ownerRole = false;
 let hub: LanHub | null = null;
 let client: LanClient | null = null;
 let status = '';
@@ -87,6 +90,8 @@ let connectedAt = 0;
 let lastDiscoverAt = 0;
 let consecutiveFailures = 0;
 let connectedPeersCount = 0;
+let peerList: { id: string; name: string; approved: boolean }[] = [];
+let waitingForApproval = false;
 let tail: Promise<unknown> = Promise.resolve();
 
 function serial<T>(job: () => Promise<T>): Promise<T> {
@@ -95,9 +100,9 @@ function serial<T>(job: () => Promise<T>): Promise<T> {
   return r;
 }
 
-const notify = () => {
+const notify = (reloadOrders = true) => {
   emitEvent(LAN_CHANGED);
-  emitEvent(EVENTS.RESTAURANT_UPDATED);
+  if (reloadOrders) emitEvent(EVENTS.RESTAURANT_UPDATED);
 };
 
 function readTickets(o: string): IncomingTableTicket[] {
@@ -234,8 +239,12 @@ export async function ensureLanSecret(ownerId: string, forceRefresh = false): Pr
 export const lanStatus = () => ({
   mode,
   status,
-  connected: Date.now() - connectedAt < 10000,
+  connected: connectedAt > 0 && Date.now() - connectedAt < 10000,
+  ready: !!owner && nativeBridgeVersion > 0 && isRestaurantActive,
+  directHost: client?.directHost || '',
   peersCount: connectedPeersCount,
+  peers: mode === 'host' ? peerList : [],
+  waitingForApproval: mode === 'waiter' && waitingForApproval,
   pending: client?.pending?.length || 0,
   rejected: client?.rejected || [],
   cloudRefused: Object.values(hub?.receipts || {}).filter((r) => r.cloud === 'refused').length,
@@ -254,7 +263,7 @@ export async function lanAvailable(): Promise<boolean> {
   try {
     const v = (await native.available()).version;
     nativeBridgeVersion = Number(v) || 0;
-    return v === 1 || v === 2;
+    return v === 1 || v === 2 || v === 3;
   } catch {
     nativeBridgeVersion = 0;
     return false;
@@ -272,6 +281,7 @@ export async function initializeLan(
   return serial(async () => {
     currentUserName = (userName || '').trim() || (isOwner ? 'المالك' : 'كاشير');
     isRestaurantActive = restaurantMode;
+    ownerRole = isOwner;
     if (!restaurantMode) {
       if (mode === 'host') await native.stop().catch(() => {});
       mode = 'off';
@@ -279,15 +289,19 @@ export async function initializeLan(
       notify();
       return;
     }
-    if (nextOwner === owner && mode !== 'off' && !(mode === 'host' && !isOwner)) return;
+    if (nextOwner === owner && mode !== 'off' && (mode === 'host') === isOwner) return;
     if (mode === 'host') await native.stop().catch(() => {});
     owner = nextOwner;
+    cachedSecret = '';
+    lastDiscoverAt = 0;
     mode = 'off';
     hub = null;
     client = null;
     connectedAt = 0;
     consecutiveFailures = 0;
     connectedPeersCount = 0;
+    peerList = [];
+    waitingForApproval = false;
 
     if (!owner || !(await lanAvailable())) {
       notify();
@@ -315,7 +329,7 @@ export async function initializeLan(
         return;
       }
       if (stored && stored.ownerId === owner && stored.epoch === epoch) {
-        hub = { ...stored, menu: menu.length ? menu : stored.menu };
+        hub = { ...stored, snapshot: applyTableSeats(stored.snapshot), menu: menu.length ? menu : stored.menu };
         await saveHub(hub);
       } else if (savedMode === 'host') {
         hub = {
@@ -323,7 +337,7 @@ export async function initializeLan(
           epoch,
           hubId: crypto.randomUUID(),
           sequence: 0,
-          snapshot: snap,
+          snapshot: applyTableSeats(snap),
           menu,
           receipts: {},
           outbox: [],
@@ -352,10 +366,10 @@ export async function initializeLan(
       if (stored && stored.clientId && storedOwner === owner && storedEpoch === epoch) {
         client = { ...stored, ownerId: owner, epoch, name: currentUserName };
       }
-      if (savedMode === 'waiter' && client && (client.connection || (client.pending?.length || 0) > 0)) {
+      if (savedMode === 'waiter' && client) {
         mode = 'waiter';
         localStorage.removeItem('posflow_restaurant_main_device');
-        status = client.connection ? 'متصل بالرئيسي' : 'بانتظار إعادة الاتصال بجهاز المالك…';
+        status = 'بانتظار الاتصال بجهاز المالك…';
       } else {
         mode = 'off';
         localStorage.removeItem('posflow_restaurant_main_device');
@@ -387,18 +401,19 @@ export async function refreshLanHostMenu(_snapshot: RestaurantState, menu: LanMe
 
 export async function startLanHost(snapshot: RestaurantState, menu: LanMenuItem[]): Promise<void> {
   return serial(async () => {
-    if (!owner || !(await lanAvailable())) throw new Error('يلزم تثبيت APK الجديد على أندرويد');
+    if (!owner || !ownerRole || !(await lanAvailable())) throw new Error('تشغيل الجهاز الرئيسي يحتاج حساب المالك ونسخة أندرويد');
     const secret = await ensureLanSecret(owner, true);
-    const stored = await native.read<LanHub>({ ownerId: owner, kind: 'hub' }).catch(() => null);
+    // A read failure is not an empty journal.
+    const stored = await native.read<LanHub>({ ownerId: owner, kind: 'hub' });
     if (stored && stored.ownerId === owner && stored.epoch === epoch) {
-      await saveHub({ ...stored, menu });
+      await saveHub({ ...stored, snapshot: applyTableSeats(stored.snapshot), menu });
     } else {
       await saveHub({
         ownerId: owner,
         epoch,
         hubId: crypto.randomUUID(),
         sequence: 0,
-        snapshot,
+        snapshot: applyTableSeats(snapshot),
         menu,
         receipts: {},
         outbox: [],
@@ -410,6 +425,32 @@ export async function startLanHost(snapshot: RestaurantState, menu: LanMenuItem[
     localStorage.setItem(modeKey(owner), 'host');
     localStorage.setItem('posflow_restaurant_main_device', '1');
     status = 'الجهاز الرئيسي نشط تلقائياً على الواي فاي';
+    notify();
+  });
+}
+
+export async function startLanWaiter(directHost = ''): Promise<void> {
+  return serial(async () => {
+    if (!owner || ownerRole || mode === 'host' || !(await lanAvailable())) throw new Error('الربط متاح لجهاز الكاشير على أندرويد');
+    if (directHost && (!/^\d{1,3}(\.\d{1,3}){3}$/.test(directHost) || directHost.split('.').some((n) => Number(n) > 255))) {
+      throw new Error('أدخل عنوان الشبكة المحلي الظاهر على الجهاز الرئيسي');
+    }
+    if (directHost && nativeBridgeVersion < 3) throw new Error('حدّث تطبيق أندرويد لاستخدام الربط بالعنوان المباشر');
+    const prior = client || await native.read<LanClient>({ ownerId: owner, kind: 'client' });
+    const sameStore = (prior?.ownerId ?? prior?.connection?.ownerId) === owner && (prior?.epoch ?? prior?.connection?.epoch) === epoch;
+    if (!sameStore && prior?.pending?.length) throw new Error('لا يمكن استبدال الطلبات المعلقة لنسخة متجر مختلفة');
+    const next: LanClient = sameStore && prior?.clientId ? prior : {
+      ownerId: owner, epoch, name: currentUserName, clientId: crypto.randomUUID(),
+      clientToken: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join(''),
+      pending: [], rejected: [],
+    };
+    await saveClient({ ...next, directHost, connection: undefined });
+    mode = 'waiter';
+    localStorage.setItem(modeKey(owner), mode);
+    lastDiscoverAt = 0;
+    connectedAt = 0;
+    waitingForApproval = false;
+    status = 'يبحث عن الجهاز الرئيسي…';
     notify();
   });
 }
@@ -441,13 +482,17 @@ export async function stopLan(): Promise<void> {
     ) {
       throw new Error('سدّد أو ألغِ الطلبات المفتوحة ورحّل الطابور قبل إيقاف الرئيسي');
     }
-    if (mode === 'host') await native.stop().catch(() => {});
+    if (mode === 'host') await native.stop();
     mode = 'off';
+    connectedAt = 0;
+    status = '';
+    localStorage.removeItem('posflow_restaurant_main_device');
     localStorage.removeItem(modeKey(owner));
     notify();
   });
 }
 
+export const lanHostAddress = () => native.hostAddress();
 export const lanInvitation = () => native.invitation({ ownerId: owner });
 export const lanPeers = () => native.peers({ ownerId: owner });
 export const lanApprove = (id: string, approve: boolean) => native.approve({ ownerId: owner, id, approve });
@@ -488,7 +533,8 @@ export async function submitLanOp(op: RestaurantOp): Promise<'done' | 'queued' |
       if (!['order_open', 'order_move', 'order_cancel', 'item_add', 'item_cancel'].includes(op.kind)) {
         throw new Error('القبض وإدارة الطاولات من جهاز المالك فقط');
       }
-      if (!client.connection && !client.snapshot && !isAppOffline()) {
+      if (!client.connection && !client.snapshot) {
+        if (isAppOffline()) throw new Error('اربط جهاز الكاشير بالرئيسي مرة واحدة قبل فتح طلب طاولة بلا إنترنت');
         return null; // Never paired yet and online: let Supabase handle it directly
       }
       if (client.pending.length >= 500) throw new Error('طابور الجهاز ممتلئ؛ وصّله بشبكة المالك');
@@ -576,7 +622,7 @@ export async function tickLan(): Promise<void> {
       if (mode === 'host') await native.stop().catch(() => {});
       mode = 'off';
       status = 'تغيّرت بيانات المتجر؛ أعد فتح التطبيق';
-      notify();
+      notify(false);
       return;
     }
 
@@ -599,6 +645,7 @@ export async function tickLan(): Promise<void> {
         }
 
         const { peers } = await native.peers({ ownerId: owner });
+        peerList = peers;
         connectedPeersCount = peers.filter((p) => p.approved).length;
         const mail = await native.read<Record<string, { op: RestaurantOp; clientId: string }>>({
           ownerId: owner,
@@ -673,7 +720,7 @@ export async function tickLan(): Promise<void> {
         if (!client.connection) {
           if (nativeBridgeVersion > 0 && nativeBridgeVersion < 2) {
             status = 'يلزم تحديث APK للربط التلقائي؛ استخدم الاقتران اليدوي من جهاز المالك';
-            notify();
+            notify(false);
             return;
           }
           if (Date.now() - lastDiscoverAt < 4000) return;
@@ -681,14 +728,15 @@ export async function tickLan(): Promise<void> {
           const secret = cachedSecret || (await ensureLanSecret(owner, true));
           if (!secret) {
             status = 'سجّل الدخول بالإنترنت مرة واحدة لتفعيل الربط التلقائي';
-            notify();
+            notify(false);
             return;
           }
-          const r = await native.autoConnect({ ownerId: owner, lanSecret: secret, epoch, name: currentUserName });
+          const r = await native.autoConnect({ ownerId: owner, lanSecret: secret, epoch, name: currentUserName, directHost: client.directHost });
           if (r.error) throw new Error(r.error);
           const loaded = await native.read<LanClient>({ ownerId: owner, kind: 'client' });
           await saveClient({
             ...loaded,
+            directHost: client.directHost,
             ownerId: owner,
             epoch,
             snapshot: r.snapshot ?? loaded.snapshot,
@@ -696,9 +744,10 @@ export async function tickLan(): Promise<void> {
             receipts: r.receipts ?? loaded.receipts,
           });
           consecutiveFailures = 0;
-          connectedAt = Date.now();
-          status = 'متصل تلقائياً بجهاز المالك';
-          notify();
+          waitingForApproval = !!r.pendingApproval;
+          connectedAt = waitingForApproval ? 0 : Date.now();
+          status = waitingForApproval ? 'بانتظار موافقة صاحب الجهاز الرئيسي' : 'متصل تلقائياً بجهاز المالك';
+          notify(false);
           return;
         }
 
@@ -709,6 +758,14 @@ export async function tickLan(): Promise<void> {
             message: { action: 'poll', ...(first ? { op: first } : {}) },
           });
           if (r.error) throw new Error(r.error);
+          if (r.pendingApproval) {
+            waitingForApproval = true;
+            connectedAt = 0;
+            status = 'بانتظار موافقة صاحب الجهاز الرئيسي';
+            notify(false);
+            return;
+          }
+          waitingForApproval = false;
           const receipt = first ? r.receipts?.[first.opId] : null;
           const rejected = [...client.rejected];
           for (const [id, result] of Object.entries(r.receipts || {})) {
@@ -732,6 +789,7 @@ export async function tickLan(): Promise<void> {
               ? `إرسال ${client.pending.length} طلب للمالك…`
               : 'متصل تلقائياً بجهاز المالك';
         } catch (ex) {
+          connectedAt = 0;
           consecutiveFailures++;
           if (consecutiveFailures >= 3) {
             client = { ...client, connection: undefined };
@@ -741,8 +799,34 @@ export async function tickLan(): Promise<void> {
         }
       }
     } catch (e) {
+      connectedAt = 0;
       status = (e as Error).message || 'بانتظار الواي فاي';
     }
+    notify(false);
+  });
+}
+
+const seatKey = (id: string) => 'posflow_restaurant_table_seats_' + id;
+
+export function readRestaurantTableSeats(id: string): number | undefined {
+  try {
+    const n = Number(localStorage.getItem(seatKey(id)));
+    return Number.isInteger(n) && n >= 1 && n <= 12 ? n : undefined;
+  } catch { return undefined; }
+}
+
+function applyTableSeats(state: RestaurantState): RestaurantState {
+  return { ...state, tables: state.tables.map((t) => ({ ...t, seats: readRestaurantTableSeats(t.id) ?? t.seats })) };
+}
+
+export async function saveRestaurantTableSeats(id: string, seats: number): Promise<void> {
+  return serial(async () => {
+    if (!Number.isInteger(seats) || seats < 1 || seats > 12) throw new Error('عدد الكراسي يجب أن يكون بين 1 و12');
+    if (mode === 'host' && hub && hub.snapshot.tables.some((t) => t.id === id)) {
+      const next = { ...hub.snapshot, tables: hub.snapshot.tables.map((t) => t.id === id ? { ...t, seats } : t) };
+      await saveHub({ ...hub, snapshot: next });
+    }
+    localStorage.setItem(seatKey(id), String(seats));
     notify();
   });
 }
@@ -766,7 +850,7 @@ export async function mergeServerStateIntoLanHost(server: RestaurantState): Prom
     for (const op of [...queuedOps, ...hub.outbox]) {
       unsyncedById.set(op.opId, op);
     }
-    const nextSnapshot = withPendingOps(server, [...unsyncedById.values()]);
+    const nextSnapshot = applyTableSeats(withPendingOps(server, [...unsyncedById.values()]));
     await saveHub({ ...hub, snapshot: nextSnapshot });
     return nextSnapshot;
   });

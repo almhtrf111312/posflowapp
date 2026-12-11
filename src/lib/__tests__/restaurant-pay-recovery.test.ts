@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const storage = new Map<string, string>();
-let failConfirmedProofWrite = false;
+const failConfirmedProofWrite = false;
 
 Object.defineProperty(globalThis, 'localStorage', {
   value: {
@@ -42,8 +42,8 @@ type QueueItem = {
 const queue: QueueItem[] = [];
 const cancelled = new Set<string>();
 const sentOrderPays: { orderId: string; saleOperationId: string; opId: string }[] = [];
-let currentOwner = tenantA;
-let forceOffline = false;
+const currentOwner = tenantA;
+const forceOffline = false;
 
 const stubId = '\0recovery-stubs';
 const STUB_MAP: Record<string, string> = {

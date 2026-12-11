@@ -22,6 +22,11 @@ try{
  await m.startLanHost(snapshot,[{id:product,name:'طعام',salePrice:2,fractional:false}]);
  ok('host opt-in is persisted',storage.get('posflow_restaurant_lan_mode_'+owner)==='host');
  ok('normal restaurant cloud sees native authoritative snapshot',bridge.lanRestaurantState().tables.length===1);
+ await m.saveRestaurantTableSeats(table,6);
+ ok('table seat count is written to native hub snapshot without a cloud operation',m.lanStatus().hub.snapshot.tables[0].seats===6&&st.queue.length===0);
+ const cloudReload=await m.mergeServerStateIntoLanHost(snapshot);
+ ok('cloud reload without a seats column does not discard configured seats',cloudReload.tables[0].seats===6);
+ ok('invalid seat configuration is rejected',await rejects(()=>m.saveRestaurantTableSeats(table,0)));
  const op={opId:id(10),at:'2026-12-11T00:00:00Z',kind:'order_open',id:order,orderType:'table',tableId:table};
  await m.submitLanOp(op);ok('ack only after durable native journal',!!(st.files.get(owner+'hub') as {receipts: Record<string, unknown>}).receipts[op.opId]);
  ok('native outbox exists before cloud queue',m.lanStatus().hub.outbox.length===1&&st.queue.length===0);
@@ -63,10 +68,18 @@ try{
  const queueCount=st.queue.length;st.setConnectionFailure(true);await m.tickLan();ok('main unavailable retains original event id',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending[0].opId===pending.opId);
  ok('cashier never writes cloud queue for LAN table ops',st.queue.length===queueCount);
  ok('cashier cannot disconnect with undelivered event',await rejects(()=>m.stopLan()));
- st.setConnectionFailure(false);await m.tickLan();ok('transport response without receipt is not an acknowledgement',m.lanStatus().pending===1);
+ st.setConnectionFailure(false);st.setReply({pendingApproval:true});await m.tickLan();
+ ok('pending owner approval is not reported as connected and preserves order outbox',m.lanStatus().waitingForApproval&&!m.lanStatus().connected&&m.lanStatus().pending===1);
+ st.setReply({snapshot,menu:[],receipts:{}});await m.tickLan();ok('transport response without receipt is not an acknowledgement',m.lanStatus().pending===1);
  st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'waiting'}}});await m.tickLan();ok('durable main receipt removes cashier pending event',m.lanStatus().pending===0);
  st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'refused',error:'رفض الخادم'}}});await m.tickLan();ok('later cloud refusal is visible after LAN acknowledgement',m.lanStatus().rejected.some((r:{opId: string})=>r.opId===pending.opId));
  await m.submitLanOp({...op,id:id(40),opId:id(41)});await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier pending event survives app restart',m.lanStatus().pending===1);
+ await m.startLanWaiter('192.168.1.2');
+ ok('switching to explicit address preserves cashier outbox and persists discovery target',m.lanStatus().pending===1&&m.lanStatus().directHost==='192.168.1.2');
+ await m.initializeLan('',true);await m.initializeLan(owner,false);
+ ok('cashier discovery opt-in survives restart before connection',m.lanStatus().mode==='waiter'&&m.lanStatus().pending===1);
+ await m.tickLan();
+ ok('explicit address travels to authenticated native discovery',st.calls.some((c:{method:string;data?:{directHost?:string}})=>c.method==='autoConnect'&&c.data?.directHost==='192.168.1.2'));
  storage.set('hp_data_epoch_'+owner,'8');await m.tickLan();ok('store reset stops stale LAN replay without deleting journal',m.lanStatus().mode==='off'&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);
 }catch(e){console.error(e);fail++;}finally{await server.close();}
 console.log(`Passed Cases: ${pass}\nFailed Cases: ${fail}`);if(fail)process.exit(1);

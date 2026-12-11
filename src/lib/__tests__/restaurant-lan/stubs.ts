@@ -19,7 +19,7 @@ const native={
   const conn={ownerId,epoch,host:'192.168.1.2',port:45971,pin:'a'.repeat(64)};
   const existing=(files.get(ownerId+'client')||{}) as Record<string,unknown>;
   files.set(ownerId+'client',{...existing,ownerId,epoch,connection:conn,clientId:'peer',clientToken:'secret',name,pending:Array.isArray(existing.pending)?existing.pending:[],rejected:Array.isArray(existing.rejected)?existing.rejected:[]});
-  return {connected:true,host:conn.host,port:conn.port};
+  return clone(reply);
  },
  connect:async({ownerId,invitation,name}:{ownerId:string;invitation:string;name:string})=>{
   const conn=JSON.parse(invitation);

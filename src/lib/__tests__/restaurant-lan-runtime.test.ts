@@ -17,10 +17,11 @@ try{
  const m=await server.ssrLoadModule('/src/lib/restaurant-lan.ts');const st=await server.ssrLoadModule('/src/lib/__tests__/restaurant-lan/stubs.ts');const bridge=await server.ssrLoadModule('/src/lib/restaurant-lan-bridge.ts');
  storage.set('hp_data_epoch_'+owner,'7');
  storage.set('posflow_restaurant_lan_secret_'+owner,'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
- await m.initializeLan(owner,true);ok('native available and default mode is off',m.lanStatus().mode==='off');
  const snapshot={tables:[{id:table,name:'1',sortOrder:0,archived:false}],orders:[],items:[]};
- await m.startLanHost(snapshot,[{id:product,name:'طعام',salePrice:2,fractional:false}]);
- ok('host opt-in is persisted',storage.get('posflow_restaurant_lan_mode_'+owner)==='host');
+ await m.initializeLan(owner,true,'المالك',true,snapshot,[{id:product,name:'طعام',salePrice:2,fractional:false}]);
+ ok('owner enables main hub without saved mode or explicit activation',m.lanStatus().mode==='host'&&st.calls.some((c:{method:string})=>c.method==='start')&&!storage.has('posflow_restaurant_lan_mode_'+owner));
+ ok('host UI does not claim readiness before heartbeat',!m.lanStatus().connected);
+ await m.tickLan();ok('first verified heartbeat shows local network on owner',m.lanStatus().connected);
  ok('normal restaurant cloud sees native authoritative snapshot',bridge.lanRestaurantState().tables.length===1);
  await m.saveRestaurantTableSeats(table,6);
  ok('table seat count is written to native hub snapshot without a cloud operation',m.lanStatus().hub.snapshot.tables[0].seats===6&&st.queue.length===0);
@@ -46,7 +47,11 @@ try{
  await m.lockLanOrder(order,true,m.lanStatus().hub.snapshot);ok('cashier checkout locks persisted before handoff',m.lanStatus().hub.lockedOrders.includes(order));
  ok('main also cannot change a locked line',await rejects(()=>m.submitLanOp({...one,opId:id(15),id:id(23)})));
  bridge.lanCloudOutcome(one.opId);await m.tickLan();ok('actual cloud callback updates receipt to synced',m.lanStatus().hub.receipts[one.opId].cloud==='synced');
- await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier role cannot restore owner host',m.lanStatus().mode==='off');
+ await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier starts discovery instead of hosting without any saved mode',m.lanStatus().mode==='waiter'&&!m.lanStatus().connected);
+ st.setReply({pendingApproval:true});await m.tickLan();
+ ok('new device discovery is automatic without manually entering an address',st.calls.some((c:{method:string;data?:{directHost?:string}})=>c.method==='autoConnect'&&!c.data?.directHost));
+ ok('pending approval does not mark a new device connected',m.lanStatus().waitingForApproval&&!m.lanStatus().connected);
+ await m.initializeLan('',false,null,false);ok('leaving restaurant or signing out clears LAN status',m.lanStatus().mode==='off'&&!m.lanStatus().connected);
  // Defensive check: unapproved/revoked peer mail is rejected until owner approves via lanApprove.
  await m.initializeLan(owner,true);
  const rogueOp={opId:id(16),at:op.at,kind:'item_add',id:id(24),orderId:order,productId:product,productName:'طعام',unitPrice:2,quantity:1};
@@ -59,10 +64,13 @@ try{
  await m.lanApprove('peer',true);
  // Explicit owner-approved pairing puts cashier into waiter mode; payment remains strictly on main/host.
  const invitation=JSON.stringify({ownerId:owner,epoch:'7',host:'192.168.1.2',port:45971,pin:'a'.repeat(64)});
+ ok('owning device cannot run client pairing',await rejects(()=>m.pairLan(invitation,'نادر')));
+ await m.initializeLan(owner,false,'نادر');
  await m.pairLan(invitation,'نادر');
  ok('pairing puts device into waiter mode without host payment rights',m.lanStatus().mode==='waiter'&&m.isLanWaiter()&&bridge.isLanWaiter());
  ok('waiter cannot lock order for checkout',await rejects(()=>m.lockLanOrder(order,true)));
  st.setReply({snapshot,menu:[],receipts:{},sequence:0});
+ await m.tickLan();
  const pending={...op,id:id(30),opId:id(31)};await m.submitLanOp(pending);ok('cashier keeps its own durable pending outbox',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);
  ok('cashier cannot submit order_pay over LAN',await rejects(()=>m.submitLanOp({...op,kind:'order_pay',saleOperationId:id(88)})));
  const queueCount=st.queue.length;st.setConnectionFailure(true);await m.tickLan();ok('main unavailable retains original event id',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending[0].opId===pending.opId);
@@ -77,7 +85,7 @@ try{
  await m.startLanWaiter('192.168.1.2');
  ok('switching to explicit address preserves cashier outbox and persists discovery target',m.lanStatus().pending===1&&m.lanStatus().directHost==='192.168.1.2');
  await m.initializeLan('',true);await m.initializeLan(owner,false);
- ok('cashier discovery opt-in survives restart before connection',m.lanStatus().mode==='waiter'&&m.lanStatus().pending===1);
+ ok('cashier automatic discovery survives restart before connection',m.lanStatus().mode==='waiter'&&m.lanStatus().pending===1);
  await m.tickLan();
  ok('explicit address travels to authenticated native discovery',st.calls.some((c:{method:string;data?:{directHost?:string}})=>c.method==='autoConnect'&&c.data?.directHost==='192.168.1.2'));
  storage.set('hp_data_epoch_'+owner,'8');await m.tickLan();ok('store reset stops stale LAN replay without deleting journal',m.lanStatus().mode==='off'&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);

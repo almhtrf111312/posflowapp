@@ -24,12 +24,21 @@ import javax.net.ssl.*;
  */
 public class RestaurantLanService extends Service {
  static final int TCP_PORT = 45971;
+ static final String NSD_TYPE = "_posflow._tcp.";
+ static String nsdProof(String secret, String owner, int port, String pin, String epoch) throws Exception {
+  return hmacSha256Hex(secret, "v3-mdns:" + owner + ":" + port + ":" + pin + ":" + epoch);
+ }
+ boolean isListening() {
+  SSLServerSocket live = socket;
+  return !stopped && live != null && !live.isClosed() && live.isBound();
+ }
  static final int UDP_DISCOVERY_PORT = 45972;
  static volatile RestaurantLanService instance;
  volatile String owner = "";
  volatile String lanSecret = "";
  volatile long heartbeat;
  private volatile boolean stopped = false;
+ private boolean starting = false; // only read/written by Android's service main thread
  private volatile SSLServerSocket socket;
  private volatile DatagramSocket udpSocket;
  private volatile WifiManager.MulticastLock multicastLock;
@@ -93,7 +102,7 @@ public class RestaurantLanService extends Service {
   String next = i == null ? "" : i.getStringExtra("ownerId");
   String nextSecret = i == null ? "" : i.getStringExtra("lanSecret");
   if (next == null || !next.matches("[a-fA-F0-9-]{36}")) { stopSelf(); return START_NOT_STICKY; }
-  if (socket != null) {
+  if (socket != null || starting) {
    if (!owner.equals(next)) { stopSelf(); return START_NOT_STICKY; }
    if (nextSecret != null && nextSecret.length() >= 32) lanSecret = nextSecret;
    heartbeat = SystemClock.elapsedRealtime();
@@ -102,6 +111,7 @@ public class RestaurantLanService extends Service {
   owner = next;
   if (nextSecret != null && nextSecret.length() >= 32) lanSecret = nextSecret;
   heartbeat = SystemClock.elapsedRealtime();
+  starting = true;
 
   // Acquire MulticastLock so Android OEMs (Xiaomi/Samsung) do not drop UDP broadcast probes
   try {
@@ -128,8 +138,17 @@ public class RestaurantLanService extends Service {
      nsd = (NsdManager) getSystemService(NSD_SERVICE);
      NsdServiceInfo info = new NsdServiceInfo();
      info.setServiceName("PosFlow-" + owner.substring(0, 8));
-     info.setServiceType("_posflow._tcp.");
+     info.setServiceType(NSD_TYPE);
      info.setPort(srv.getLocalPort());
+     String storeSecret = lanSecret;
+     if (storeSecret.length() >= 32) {
+      String hubEpoch = LanFiles.read(this, owner, "hub").optString("epoch");
+      String pin = LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded());
+      info.setAttribute("owner", sha256Hex(owner));
+      info.setAttribute("pin", pin);
+      info.setAttribute("epoch", hubEpoch);
+      info.setAttribute("proof", nsdProof(storeSecret, owner, srv.getLocalPort(), pin, hubEpoch));
+     }
      registration = new NsdManager.RegistrationListener() {
       public void onServiceRegistered(NsdServiceInfo s) {}
       public void onRegistrationFailed(NsdServiceInfo s, int e) {}
@@ -394,7 +413,7 @@ public class RestaurantLanService extends Service {
    if (!equal(expectedSig, r.optString("authSig"))) throw new SecurityException("مصادقة المتجر غير صالحة");
    if (peer == null && peers.length() >= 32) throw new SecurityException("حد الأجهزة 32");
    String name = r.optString("name", "كاشير");
-   // Preserve owner approval: new or previously revoked devices remain pendingApproval until owner approves.
+   // Store-wide discovery authentication alone never grants device approval.
    boolean keepApproved = peer != null && peer.optBoolean("approved") && equal(peer.optString("token"), secret);
    peer = new JSONObject()
     .put("token", secret)

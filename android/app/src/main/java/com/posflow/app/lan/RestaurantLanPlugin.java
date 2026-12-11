@@ -2,6 +2,10 @@ package com.posflow.app.lan;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.SystemClock;
+import android.content.Context;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
 import android.view.WindowManager;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
@@ -94,7 +98,8 @@ public class RestaurantLanPlugin extends Plugin {
  @PluginMethod public void heartbeat(PluginCall c) {
   work(io, c, () -> {
    RestaurantLanService s = RestaurantLanService.instance;
-   if (s == null || !s.owner.equals(owner(c))) throw new IllegalStateException("الرئيسي غير متصل");
+   if (s == null || !s.owner.equals(owner(c)) || !s.isListening()) throw new IllegalStateException("الرئيسي غير متصل");
+   RestaurantLanService.address(getContext()); // A stale service is not a live local link.
    s.heartbeat = SystemClock.elapsedRealtime();
    return new JSONObject();
   });
@@ -169,11 +174,25 @@ public class RestaurantLanPlugin extends Plugin {
    String name = c.getString("name", "كاشير");
    if (lanSecret.length() < 32) throw new SecurityException("مفتاح الشبكة غير محفوظ؛ سجّل الدخول بالإنترنت مرة واحدة");
 
-   JSONObject found = discoverOwnerUdp(o, lanSecret, c.getString("directHost", ""));
-   if (found == null) throw new IllegalStateException("لم يُعثر على جهاز المالك على شبكة الواي فاي");
-   if (!epoch.equals(found.optString("epoch"))) throw new SecurityException("بيانات المتجر مختلفة؛ حدّث الجهازين بالإنترنت");
-
+   String directHost = c.getString("directHost", "");
+   if (!directHost.isEmpty() && !directHost.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new SecurityException("Local IPv4 only");
    JSONObject prior = LanFiles.read(getContext(), o, "client");
+   // Retry authenticated discovery over a second protocol rather than depending solely on UDP broadcast.
+   JSONObject found = null;
+   try {
+    found = discoverOwnerUdp(o, lanSecret, directHost);
+   } catch (IOException ignored) { /* use signed NSD or a previously pinned address */ }
+   if (found == null) found = discoverOwnerNsd(o, lanSecret, epoch, directHost);
+   // With discovery filtered, a previously authenticated owner can still be reached by pinned TLS.
+   JSONObject trusted = prior.optJSONObject("connection");
+   if (trusted == null) trusted = prior.optJSONObject("trustedConnection");
+   if (found == null && !directHost.isEmpty() && trusted != null && o.equals(trusted.optString("ownerId"))
+     && epoch.equals(trusted.optString("epoch")) && trusted.optString("pin").matches("[a-f0-9]{64}")) {
+    found = new JSONObject().put("host", directHost).put("port", trusted.optInt("port"))
+     .put("pin", trusted.getString("pin")).put("epoch", epoch);
+   }
+   if (found == null) throw new IllegalStateException("لم يُعثر على جهاز المالك على الشبكة الداخلية");
+   if (!epoch.equals(found.optString("epoch"))) throw new SecurityException("بيانات المتجر مختلفة؛ حدّث الجهازين بالإنترنت");
    String clientId = prior.optString("clientId", "");
    String clientToken = prior.optString("clientToken", "");
    if (!clientId.matches("[a-fA-F0-9-]{36}") || clientToken.length() < 40) {
@@ -198,6 +217,7 @@ public class RestaurantLanPlugin extends Plugin {
     .put("connection", connection)
     .put("pending", prior.optJSONArray("pending") != null ? prior.getJSONArray("pending") : new JSONArray())
     .put("rejected", prior.optJSONArray("rejected") != null ? prior.getJSONArray("rejected") : new JSONArray());
+   if (trusted != null) config.put("trustedConnection", trusted);
    if (prior.has("snapshot")) config.put("snapshot", prior.get("snapshot"));
    if (prior.has("menu")) config.put("menu", prior.get("menu"));
    if (prior.has("receipts")) config.put("receipts", prior.get("receipts"));
@@ -211,6 +231,72 @@ public class RestaurantLanPlugin extends Plugin {
    LanFiles.write(getContext(), o, "client", config);
    return reply;
   });
+ }
+
+ private JSONObject discoverOwnerNsd(String ownerId, String secret, String epoch, String directHost) throws Exception {
+  Context context = getContext();
+  NsdManager nsd = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
+  if (nsd == null) return null;
+  String store = RestaurantLanService.sha256Hex(ownerId);
+  String expectedName = "PosFlow-" + ownerId.substring(0, 8);
+  CompletableFuture<JSONObject> resolved = new CompletableFuture<>();
+  ArrayBlockingQueue<NsdServiceInfo> candidates = new ArrayBlockingQueue<>(4);
+  NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+   public void onStartDiscoveryFailed(String t, int err) { resolved.complete(null); }
+   public void onStopDiscoveryFailed(String t, int err) {}
+   public void onDiscoveryStarted(String t) {}
+   public void onDiscoveryStopped(String t) {}
+   public void onServiceLost(NsdServiceInfo info) {}
+   public void onServiceFound(NsdServiceInfo info) {
+    String name = info.getServiceName();
+    if (name != null && (name.equals(expectedName) || name.startsWith(expectedName + " ("))) candidates.offer(info);
+   }
+  };
+  WifiManager.MulticastLock lock = null;
+  boolean started = false;
+  try {
+   WifiManager manager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+   if (manager != null) {
+    try { lock = manager.createMulticastLock("posflow-lan-client"); lock.acquire(); }
+    catch (Exception ignored) {}
+   }
+   nsd.discoverServices(RestaurantLanService.NSD_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
+   started = true;
+   long deadline = SystemClock.elapsedRealtime() + 2500;
+   while (!resolved.isDone() && SystemClock.elapsedRealtime() < deadline) {
+    NsdServiceInfo candidate = candidates.poll(200, TimeUnit.MILLISECONDS);
+    if (candidate == null) continue;
+    CompletableFuture<NsdServiceInfo> one = new CompletableFuture<>();
+    try {
+     nsd.resolveService(candidate, new NsdManager.ResolveListener() {
+      public void onResolveFailed(NsdServiceInfo ignored, int err) { one.complete(null); }
+      public void onServiceResolved(NsdServiceInfo info) { one.complete(info); }
+     });
+     long left = deadline - SystemClock.elapsedRealtime();
+     if (left <= 0) break;
+     NsdServiceInfo info = one.get(left, TimeUnit.MILLISECONDS);
+     if (info == null || !RestaurantLanService.localPeer(context, info.getHost())) continue;
+     String host = info.getHost().getHostAddress();
+     if (!directHost.isEmpty() && !directHost.equals(host)) continue;
+     // An mDNS record is only a candidate. Trust the same-store proof and then verify the exact TLS pin.
+     if (!RestaurantLanService.equal(store, txt(info, "owner")) || !epoch.equals(txt(info, "epoch"))) continue;
+     String pin = txt(info, "pin");
+     int port = info.getPort();
+     if (port != RestaurantLanService.TCP_PORT || !pin.matches("[a-f0-9]{64}")) continue;
+     if (!RestaurantLanService.equal(RestaurantLanService.nsdProof(secret, ownerId, port, pin, epoch), txt(info, "proof"))) continue;
+     return new JSONObject().put("host", host).put("port", port).put("pin", pin).put("epoch", epoch);
+    } catch (TimeoutException ignored) { break; }
+   }
+  } catch (RuntimeException ignored) { /* no NSD on this network */ }
+  finally {
+   if (started) try { nsd.stopServiceDiscovery(listener); } catch (Exception ignored) {}
+   if (lock != null && lock.isHeld()) try { lock.release(); } catch (Exception ignored) {}
+  }
+  return null;
+ }
+ private static String txt(NsdServiceInfo info, String name) {
+  byte[] raw = info.getAttributes().get(name);
+  return raw == null ? "" : new String(raw, StandardCharsets.UTF_8);
  }
 
  private JSONObject discoverOwnerUdp(String ownerId, String lanSecret, String directHost) throws Exception {

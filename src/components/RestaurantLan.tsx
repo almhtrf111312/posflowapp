@@ -6,7 +6,6 @@ import { useAuth } from '@/hooks/auth-context';
 import { useUserRole } from '@/hooks/user-role-context';
 import { useLanguage } from '@/hooks/language-context';
 import { subscribeToEvent, EVENTS } from '@/lib/events';
-import { getOwnerIdForInsert } from '@/lib/supabase-store';
 import { loadProductsCloud } from '@/lib/cloud/products-cloud';
 import { loadRestaurantState, restaurantView } from '@/lib/cloud/restaurant-cloud';
 import { isItemSellable } from '@/lib/restaurant-items';
@@ -16,9 +15,7 @@ import {
   lanStatus,
   lanHostAddress,
   lanApprove,
-  startLanHost,
   startLanWaiter,
-  stopLan,
   refreshLanHostMenu,
   tickLan,
 } from '@/lib/restaurant-lan';
@@ -29,24 +26,30 @@ import { cn } from '@/lib/utils';
 
 export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
   const { user, profile } = useAuth();
-  const { isOwner, isLoading } = useUserRole();
+  const { isOwner, isCashier, ownerId, isLoading } = useUserRole();
   const { storeType } = useLanguage();
   const isRestaurant = storeType === 'restaurant';
   const userId = user?.id;
   const userName = profile?.full_name || null;
+  // Never infer ownership from a failed network lookup: the resolved role must also own this tenant.
+  const isHub = !!userId && isOwner && userId === ownerId;
+  const lanEnabled = isRestaurant && (isHub || (!!userId && isCashier && userId !== ownerId && !!ownerId));
 
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
-    if (isLoading) return;
+    if (isLoading) {
+      void initializeLan('', false, null, false).catch(() => {});
+      return;
+    }
 
     const run = async () => {
-      const owner = userId ? await getOwnerIdForInsert() : '';
+      const owner = lanEnabled ? ownerId : null;
       if (!alive) return;
 
       let snapshot;
       let menu;
-      if (isRestaurant && isOwner && owner) {
+      if (lanEnabled && isHub && owner) {
         try {
           const [r, products] = await Promise.all([loadRestaurantState(), loadProductsCloud()]);
           snapshot = restaurantView(r.state);
@@ -65,15 +68,15 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
 
       if (!alive) return;
       try {
-        await initializeLan(owner || '', isOwner, userName, isRestaurant, snapshot, menu);
+        await initializeLan(owner || '', isHub, userName, lanEnabled, snapshot, menu);
       } catch (e) {
         console.error('[RestaurantLAN] auto-init failed', e);
       }
-      if (!alive || !isRestaurant) return;
+      if (!alive || !lanEnabled) return;
 
       const loop = async () => {
         if (!alive) return;
-        if (isOwner && lanStatus().mode === 'host' && (lanStatus().hub?.menu?.length ?? 0) === 0) {
+        if (isHub && lanStatus().mode === 'host' && (lanStatus().hub?.menu?.length ?? 0) === 0) {
           try {
             const [r, prods] = await Promise.all([loadRestaurantState(), loadProductsCloud()]);
             if (prods.length > 0) {
@@ -102,7 +105,7 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
     void run();
 
     const offProducts = subscribeToEvent(EVENTS.PRODUCTS_UPDATED, () => {
-      if (!isOwner || !isRestaurant) return;
+      if (!isHub || !lanEnabled) return;
       void Promise.all([loadRestaurantState(), loadProductsCloud()])
         .then(([r, products]) =>
           refreshLanHostMenu(
@@ -125,12 +128,12 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       offProducts();
     };
-  }, [userId, isOwner, isLoading, isRestaurant, userName]);
+  }, [userId, ownerId, isHub, isLoading, lanEnabled, userName]);
 
   return <>{children}</>;
 }
 
-/** Dedicated hub opt-in, same-store waiter discovery, and authenticated direct-address fallback. */
+/** Normal operation is automatic; the network panel is for diagnostics and legacy approvals. */
 export function RestaurantLanBadge({ className }: { className?: string }) {
   const { language } = useLanguage();
   const { isOwner } = useUserRole();
@@ -161,18 +164,11 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
     finally { setBusy(false); }
   };
 
-  const activate = async () => {
-    if (!isOwner) { await startLanWaiter(direct.trim()); return; }
-    const [r, products] = await Promise.all([loadRestaurantState(), loadProductsCloud()]);
-    const menu = products
-      .filter((p) => isItemSellable(p, 'restaurant') && !p.barcode?.startsWith('POSFLOW-RESTAURANT-'))
-      .map((p) => ({ id: p.id, name: p.name, salePrice: Number(p.salePrice) || 0, fractional: p.trackByUnit === 'bulk' }));
-    await startLanHost(restaurantView(r.state), menu);
-  };
-
-  const label = st.mode === 'off' ? tx('ربط الأجهزة', 'Connect devices')
-    : st.mode === 'host' ? tx(`رئيسي (${st.peersCount})`, `Main (${st.peersCount})`)
-    : st.waitingForApproval ? tx('بانتظار الموافقة', 'Awaiting approval') : st.connected ? tx('متصل بالرئيسي', 'Linked to main') : tx('بانتظار الرئيسي', 'Waiting for main');
+  const label = st.mode === 'off' ? tx('حالة الشبكة الداخلية', 'Local network status')
+    : st.mode === 'host'
+      ? st.connected ? tx(`الشبكة الداخلية • الرئيسي (${st.peersCount})`, `Local network • Main (${st.peersCount})`) : tx('الرئيسي بانتظار الشبكة', 'Main waiting for local network')
+      : st.waitingForApproval ? tx('بانتظار موافقة أول اتصال', 'Awaiting first approval')
+      : st.connected ? tx('الشبكة الداخلية • متصل بالرئيسي', 'Local network • Linked to main') : tx('بانتظار الرئيسي', 'Waiting for main');
 
   return (
     <Dialog open={open} onOpenChange={(next) => {
@@ -193,8 +189,8 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
         <DialogHeader><DialogTitle>{tx('ربط أجهزة المطعم', 'Restaurant device connection')}</DialogTitle></DialogHeader>
         <DialogBody className="space-y-3">
           <p className="text-sm text-muted-foreground">{isOwner
-            ? tx('شغّل الجهاز الرئيسي على جهاز واحد فقط. وصّل الكاشير بنفس الواي فاي أو نقطة الاتصال.', 'Start the main device on only one device. Connect the cashier to the same Wi-Fi or hotspot.')
-            : tx('شغّل الجهاز الرئيسي من حساب المالك أولاً. لازم الجهازان يكونوا على نفس الشبكة وبحسابات المتجر نفسه.', 'Start the main device from the owner account first. Both devices must be on the same network and in the same store.')}</p>
+            ? tx('حساب المالك يشغّل الرئيسي تلقائياً. افتح حساب المالك على جهاز واحد، والكاشير على نفس الشبكة.', 'The owner account starts the main device automatically. Use the owner account on one device and cashiers on the same network.')
+            : tx('يبحث التطبيق تلقائياً عن حساب المالك على نفس الشبكة الداخلية. لا يلزم إدخال عنوان في الاتصال العادي.', 'The app looks for the owner device automatically. No address is needed during normal operation.')}</p>
           {address && st.mode === 'host' && <p className="text-sm">{tx('عنوان الرئيسي للربط المباشر:', 'Main device address for direct connection:')} <bdi className="font-mono">{address}</bdi></p>}
           {!isOwner && (
             <label className="block space-y-1.5 text-sm">
@@ -220,15 +216,12 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
           {st.pending > 0 && <p className="text-sm">{tx(`${st.pending} تعديلات محفوظة على هذا الجهاز بانتظار الرئيسي`, `${st.pending} changes saved on this device, waiting for the main device`)}</p>}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         </DialogBody>
-        <DialogFooter className="gap-2">
-          {!isOwner && st.mode === 'waiter' && <Button variant="outline" disabled={busy} onClick={() => void run(stopLan)}>{tx('فصل الربط', 'Disconnect')}</Button>}
-          {isOwner && st.mode === 'host'
-            ? <Button variant="outline" disabled={busy} onClick={() => void run(stopLan)}>{tx('إيقاف الرئيسي', 'Stop main device')}</Button>
-            : <Button disabled={busy} onClick={() => void run(activate)}>
-                {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
-                {isOwner ? tx('تشغيل هذا الجهاز كرئيسي', 'Start this device as main') : tx('البحث والاتصال', 'Find and connect')}
-              </Button>}
-        </DialogFooter>
+        {!isOwner && <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => void run(() => startLanWaiter(direct.trim()))}>
+            {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+            {direct.trim() ? tx('استخدام العنوان للتشخيص', 'Try address for diagnostics') : tx('إعادة البحث التلقائي', 'Retry automatic search')}
+          </Button>
+        </DialogFooter>}
       </DialogContent>
     </Dialog>
   );

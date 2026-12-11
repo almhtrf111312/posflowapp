@@ -19,7 +19,7 @@ const native={
   const conn={ownerId,epoch,host:'192.168.1.2',port:45971,pin:'a'.repeat(64)};
   const existing=(files.get(ownerId+'client')||{}) as Record<string,unknown>;
   files.set(ownerId+'client',{...existing,ownerId,epoch,connection:conn,clientId:'peer',clientToken:'secret',name,pending:Array.isArray(existing.pending)?existing.pending:[],rejected:Array.isArray(existing.rejected)?existing.rejected:[]});
-  return {connected:true,host:conn.host,port:conn.port};
+  return clone(reply);
  },
  connect:async({ownerId,invitation,name}:{ownerId:string;invitation:string;name:string})=>{
   const conn=JSON.parse(invitation);
@@ -34,5 +34,5 @@ export const addUniqueOperation=(type:string,data:Record<string,unknown>,key:str
 export const requestQueueSync=()=>{calls.push({method:'sync'});};
 export const getOwnerIdForInsert=async()=> 'aaaaaaaa-0000-4000-8000-000000000001';
 export const supabase={rpc:async()=>({data:'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',error:null})};
-export const EVENTS={RESTAURANT_UPDATED:'restaurant'};export const emitEvent=()=>{};export const isAppOffline=()=>true;
+export const EVENTS={RESTAURANT_UPDATED:'restaurant'};export const emitEvent=()=>{};export let offline=true;export const isAppOffline=()=>offline;export const setOffline=(value:boolean)=>{offline=value;};
 export const setReply=(v:unknown)=>{reply=v;};export const setDiskFailure=(v:boolean)=>{failWrite=v;};export const setConnectionFailure=(v:boolean)=>{failExchange=v;};

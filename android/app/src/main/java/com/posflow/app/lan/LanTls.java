@@ -24,6 +24,14 @@ final class LanTls {
  static String fingerprint(byte[] cert)throws Exception{
   StringBuilder s=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(cert))s.append(String.format("%02x",b&255));return s.toString();
  }
+ static byte[] certificate() throws Exception { return keys().getCertificate(ALIAS).getEncoded(); }
+ static String pin() throws Exception { return fingerprint(certificate()); }
+ static byte[] signDeviceProof(String body) throws Exception {
+  Signature signer = Signature.getInstance("SHA256withECDSA");
+  signer.initSign((PrivateKey)keys().getKey(ALIAS, null));
+  signer.update(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  return signer.sign();
+ }
  static SSLContext server()throws Exception{
   KeyStore ks=keys();
   X509ExtendedKeyManager km=new X509ExtendedKeyManager(){

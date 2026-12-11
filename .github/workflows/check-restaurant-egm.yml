@@ -25,6 +25,7 @@ jobs:
       - run: npm run maps:check
       - run: npx tsx src/lib/__tests__/restaurant-pay-recovery.test.ts
       - run: npx tsx src/lib/__tests__/restaurant-lan-runtime.test.ts
+      - run: npx tsx src/lib/__tests__/restaurant-pos-draft.test.ts
       - run: npx tsx src/lib/__tests__/restaurant-lan.test.ts
   compile-android:
     runs-on: ubuntu-24.04
@@ -51,3 +52,6 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:compileReleaseJavaWithJavac --warning-mode=none
+      - name: Verify Android LAN role credentials on JVM
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --tests com.posflow.app.lan.LanCredentialChecks --warning-mode=none

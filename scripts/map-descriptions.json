@@ -44,7 +44,7 @@
   "src/components/NotificationPermissionPrompt.tsx": "Notification permission prompt.",
   "src/components/PrivacyPolicyScreen.tsx": "First-launch privacy policy screen.",
   "src/components/RestaurantDrivers.tsx": "Driver identities, order wage terms and locked same-currency settlement using the existing payout ledger.",
-  "src/components/RestaurantLan.tsx": "Android main-device setup and authenticated waiter discovery with direct-address fallback.",
+  "src/components/RestaurantLan.tsx": "Automatically starts the Android owner hub and links signed same-store cashier devices; includes diagnostics.",
   "src/components/auth/AppLockOverlay.tsx": "App PIN lock overlay.",
   "src/components/auth/DeviceBanGate.tsx": "Gate showing only the ban screen for banned devices.",
   "src/components/auth/DeviceBlockedScreen.tsx": "Device blocked screen.",
@@ -112,7 +112,8 @@
   "src/components/pos/ProductDetailsDialog.tsx": "Product details dialog.",
   "src/components/pos/ProductGrid.tsx": "POS product grid (incrementally rendered).",
   "src/components/pos/RestaurantDeliveryDrawer.tsx": "POS takeaway and delivery order drawer with wholesale unit unpacking",
-  "src/components/pos/RestaurantTablesPanel.tsx": "Compact restaurant table board, table-order saving, incoming tickets, and POS payment handoff",
+  "src/components/pos/RestaurantTablesPanel.tsx": "Compact restaurant table board, order management, incoming tickets, and POS payment handoff",
+  "src/components/pos/TableOrderCart.tsx": "Table-labeled cart for confirming restaurant orders without checkout.",
   "src/components/pos/ScannedProductDialog.tsx": "Dialog for a scanned product.",
   "src/components/pos/SerialPickerDialog.tsx": "Serial-number picker for a sale line.",
   "src/components/pos/VariantPickerDialog.tsx": "Product variant picker.",
@@ -387,6 +388,7 @@
   "src/lib/restaurant-lan-protocol.ts": "Authoritative LAN order rules: event receipts, fixed main-menu prices, waiter permissions and checkout locks.",
   "src/lib/restaurant-lan.ts": "Android LAN lifecycle, native durable hub/client journals, same-id retry and host-only cloud queue.",
   "src/lib/restaurant-orders.ts": "Restaurant tables/orders rules (pure, R-4..R-9): op→server request (online + replay), optimistic apply, busy tables, order totals, submit with offline queue; 1.4 pay: order→POS cart lines, orders paid by a cart, items not covered by the cart; 1.5 delivery out with the driver (order_send). Phase 2 (D-59): payExtras (service %, delivery fee, tip) and payExtraCartLines on the system items. 2.1b: tipsByWaiter.",
+  "src/lib/restaurant-pos-draft.ts": "Confirm a POS table draft using idempotent order and item operations only.",
   "src/lib/restaurant-sale-proof.ts": "Durable tenant-scoped confirmed sale sync proof surviving queue removal",
   "src/lib/restaurant-ticket-print.ts": "Thermal ESC/POS and HTML kitchen/order ticket printing helper",
   "src/lib/safe-area.ts": "Safe-area inset initialization.",
@@ -483,5 +485,7 @@
   "supabase/migrations/20261206170000_atomic_down_payment_and_purchase_replay.sql": "D-37: credit-sale down payment posted to the drawer with the sale; purchase replay items+finalize in one RPC; finalized purchase items read-only for the app.",
   "supabase/migrations/20261206190000_audit_returns_wac_period_and_drawer_links.sql": "D-38: customer returns recompute WAC at the sale cost; partial refund of a closed-period invoice posts on the refund day; drawer purchase without supplier posts its cash-out; down-payment row links its shift.",
   "supabase/migrations/20261207010000_audit_partner_capital_rate_and_general_zero.sql": "Gemini audit: foreign capital withdrawal rate from same-currency capital deposits only; general-drawer zeroing clears an opening balance without USD movements (D-39).",
-  "supabase/tests/golden/driver-atomic-settlement.mjs": "Driver identity, currency balance, partial atomic payment, drawer and replay acceptance."
+  "supabase/tests/golden/driver-atomic-settlement.mjs": "Driver identity, currency balance, partial atomic payment, drawer and replay acceptance.",
+  "android/app/src/main/java/com/posflow/app/lan/LanCredential.java": "Verifies scoped, expiring Ed25519 LAN assertions and native key possession.",
+  "supabase/functions/issue-restaurant-lan-credential/": "Issues expiring device-bound LAN assertions after verifying authenticated store membership."
 }

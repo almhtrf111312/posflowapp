@@ -1,6 +1,6 @@
 ## Android LAN implementation — 2026-12-11
 
-Owner explicitly requested completion and publishing to main/stable (not beta). Android-only implementation is on ai/restaurant-lan, pending native compilation and release verification. See docs/RESTAURANT_LAN.md for pairing, acceptance and limits. Native APK required on both devices. Waiters have a separate order-only screen and never upload their LAN outbox to Supabase. Main native journals precede acknowledgements and feed the existing restaurant queue. No SQL/migration or financial formula changed. Windows hosting, ingredient-expense accounting and physical-device acceptance remain open.
+Owner explicitly requested completion and publishing to main/stable (not beta). Android implementation merged into main at c70d6c14; native compilation passed (48748781093). APK 1.5.318 / Build 706 published from 55a08cdd (48749215220), sent to Telegram message 54 (48749649965). Live 1.5.318-w82 is active on stable (48749513439; verified by SELECT on production app_bundles). See docs/RESTAURANT_LAN.md for pairing, acceptance and limits. Native APK required on both devices. Waiters have a separate order-only screen and never upload their LAN outbox to Supabase. Main native journals precede acknowledgements and feed the existing restaurant queue. No SQL/migration or financial formula changed. Windows hosting, ingredient-expense accounting and physical-device acceptance remain open.
 
 # HANDOFF — Restaurant mode (وضع المطعم)
 
@@ -128,7 +128,7 @@ Remaining scope is substantial: ingredient purchase expenses and reversals, Andr
 - [~] 2.3 Delivery (R-11a): [x] 2.3a fee typed per delivery order, line of the sale (D-59); [~] 2.3b driver pay: SQL applied live 2026-12-11 (`20261211000000`); client (pay dialog + driver account close) not done.
 - [ ] 2.4 Ingredient purchase = expense (R-3) without a second drawer movement; purchases of dishes refused.
 ### Phase 3 — local network without internet (R-12)
-- [ ] 3.1 Protocol + pairing (QR, signed messages). 3.2 Electron hub. 3.3 Android hub/client plugin. 3.4 Real-device test by the owner.
+- [~] 3.1 Pairing QR + pinned authenticated TLS and durable same-id events DONE for Android; 3.3 Android hub/client DONE (main c70d6c14, APK 1.5.318 / stable w82). 3.2 Electron hub remains OPEN. 3.4 Physical two-device acceptance remains OPEN; keep main app visible. See docs/RESTAURANT_LAN.md.
 
 ## 5. Log (newest first)
 - 2026-12-11 — Owner approved («جدول دفعات السائقين تمام طبقه»); `20261211000000` applied live. Before: reset md5 `8bf8e26c…`, no table/columns.

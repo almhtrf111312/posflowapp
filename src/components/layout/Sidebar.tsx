@@ -29,7 +29,6 @@ import {
   Shirt,
   UtensilsCrossed,
   BookOpen,
-  Armchair,
   CookingPot,
   Store,
   MessageCircle
@@ -61,7 +60,6 @@ export interface NavItem {
   hideInNoInventory?: boolean;
   requiresBakeryMode?: boolean;
   requiresBookstore?: boolean;
-  requiresRestaurant?: boolean;
   requiresContactSidebar?: boolean;
   tourId?: string;
   tooltipKey?: TranslationKey;
@@ -76,7 +74,6 @@ export const navItems: NavItem[] = [
   { icon: Truck, translationKey: 'nav.purchases' as TranslationKey, path: '/purchases', adminOnly: true, requiresPurchases: true, tourId: 'purchases', tooltipKey: 'tooltip.purchases' as TranslationKey },
   { icon: Users, translationKey: 'nav.customersAndDebts' as TranslationKey, path: '/customers', tourId: 'customers', tooltipKey: 'tooltip.customers' as TranslationKey },
   { icon: BookOpen, translationKey: 'nav.library' as TranslationKey, path: '/library', requiresBookstore: true, tourId: 'library', tooltipKey: 'tooltip.library' as TranslationKey },
-  { icon: Armchair, translationKey: 'nav.restaurantTables' as TranslationKey, path: '/tables', requiresRestaurant: true, tourId: 'restaurant-tables' },
   { icon: Wrench, translationKey: 'nav.services', path: '/services', requiresMaintenance: true, tourId: 'services', tooltipKey: 'tooltip.services' as TranslationKey },
   { icon: Receipt, translationKey: 'nav.expenses', path: '/expenses', tourId: 'expenses', tooltipKey: 'tooltip.expenses' as TranslationKey },
   { icon: Wallet, translationKey: 'nav.cashShifts', path: '/cash-shifts', tourId: 'cash-shifts', tooltipKey: 'tooltip.cashShifts' as TranslationKey },
@@ -175,7 +172,6 @@ export function useVisibleNavItems() {
     if (item.hideInNoInventory && noInventory) return false;
     if (item.requiresBakeryMode && !noInventory) return false;
     if (item.requiresBookstore && storeType !== 'bookstore') return false;
-    if (item.requiresRestaurant && storeType !== 'restaurant') return false;
     // التواصل مع المطور متاح دائماً بدون حجب
     // Cashiers never see developer support (owner decision 2026-11-27).
     if (item.path === '/contact') return !isCashier;

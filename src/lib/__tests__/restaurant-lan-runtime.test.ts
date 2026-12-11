@@ -8,6 +8,7 @@ const server=await createServer({root,configFile:false,logLevel:'error',server:{
  {find:'@capacitor/core',replacement:stub},
  {find:/^\.\/(sync-queue|supabase-store|events)$/,replacement:stub},
  {find:'@/hooks/use-network-status',replacement:stub},
+ {find:'@/integrations/supabase/client',replacement:stub},
  {find:'@',replacement:path.join(root,'src')},
 ]}});
 let pass=0,fail=0;const ok=(n:string,v:boolean)=>{console.log(`${v?'PASS':'FAIL'} ${n}`);if(v)pass++;else fail++;};const rejects=async(f:()=>Promise<unknown>)=>{try{await f();return false;}catch{return true;}};
@@ -15,6 +16,7 @@ const id=(n:number)=>`aaaaaaaa-0000-4000-8000-${String(n).padStart(12,'0')}`;con
 try{
  const m=await server.ssrLoadModule('/src/lib/restaurant-lan.ts');const st=await server.ssrLoadModule('/src/lib/__tests__/restaurant-lan/stubs.ts');const bridge=await server.ssrLoadModule('/src/lib/restaurant-lan-bridge.ts');
  storage.set('hp_data_epoch_'+owner,'7');
+ storage.set('posflow_restaurant_lan_secret_'+owner,'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
  await m.initializeLan(owner,true);ok('native available and default mode is off',m.lanStatus().mode==='off');
  const snapshot={tables:[{id:table,name:'1',sortOrder:0,archived:false}],orders:[],items:[]};
  await m.startLanHost(snapshot,[{id:product,name:'طعام',salePrice:2,fractional:false}]);
@@ -29,7 +31,8 @@ try{
  ok('queue event id is unchanged',st.queue[0].data.opId===op.opId);
  await m.submitLanOp(op);await m.tickLan();ok('duplicate retry creates no second cloud queue item',st.queue.length===1);
  const one={opId:id(12),at:op.at,kind:'item_add',id:id(20),orderId:order,productId:product,productName:'fake',unitPrice:0,quantity:1};
- st.files.set(owner+'mail',{[one.opId]:{op:one,clientId:'peer'}});await m.tickLan();ok('native waiter inbox processed by real authoritative reducer',m.lanStatus().hub.snapshot.items[0].unitPrice===2);
+ st.files.set(owner+'mail',{[one.opId]:{op:one,clientId:'peer'}});await m.tickLan();ok('native cashier inbox processed by real authoritative reducer',m.lanStatus().hub.snapshot.items[0].unitPrice===2);
+ ok('cashier item creates incoming ticket for owner',m.getIncomingTableTickets().length===1);
  await Promise.all([m.submitLanOp({...one,opId:id(13),id:id(21)}),m.submitLanOp({...one,opId:id(14),id:id(22)})]);ok('simultaneous actions serialize without losing one',m.lanStatus().hub.snapshot.items.length===3);
  await m.initializeLan('',true);await m.initializeLan(owner,true);ok('main restart restores accepted events',m.lanStatus().hub.snapshot.items.length===3);
  await m.tickLan();ok('restart replays durable outbox once',st.queue.length===4);
@@ -39,19 +42,31 @@ try{
  ok('main also cannot change a locked line',await rejects(()=>m.submitLanOp({...one,opId:id(15),id:id(23)})));
  bridge.lanCloudOutcome(one.opId);await m.tickLan();ok('actual cloud callback updates receipt to synced',m.lanStatus().hub.receipts[one.opId].cloud==='synced');
  await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier role cannot restore owner host',m.lanStatus().mode==='off');
- // The transport reply below is a stub: this verifies client WAL lifecycle, not sockets or Android Wi-Fi.
+ // Defensive check: unapproved/revoked peer mail is rejected until owner approves via lanApprove.
+ await m.initializeLan(owner,true);
+ const rogueOp={opId:id(16),at:op.at,kind:'item_add',id:id(24),orderId:order,productId:product,productName:'طعام',unitPrice:2,quantity:1};
+ st.files.set(owner+'mail',{[rogueOp.opId]:{op:rogueOp,clientId:'rogue-peer'}});await m.tickLan();
+ ok('unapproved device op is refused on host',m.lanStatus().hub.receipts[rogueOp.opId]?.cloud==='refused');
+ await m.lanApprove('peer',false);
+ const revokedOp={opId:id(17),at:op.at,kind:'item_add',id:id(25),orderId:order,productId:product,productName:'طعام',unitPrice:2,quantity:1};
+ st.files.set(owner+'mail',{[revokedOp.opId]:{op:revokedOp,clientId:'peer'}});await m.tickLan();
+ ok('revoked device op is refused on host',m.lanStatus().hub.receipts[revokedOp.opId]?.cloud==='refused');
+ await m.lanApprove('peer',true);
+ // Explicit owner-approved pairing puts cashier into waiter mode; payment remains strictly on main/host.
  const invitation=JSON.stringify({ownerId:owner,epoch:'7',host:'192.168.1.2',port:45971,pin:'a'.repeat(64)});
- await m.pairLan(invitation,'نادر');ok('pairing puts whole app into waiter mode',m.isLanWaiter()&&bridge.isLanWaiter());
+ await m.pairLan(invitation,'نادر');
+ ok('pairing puts device into waiter mode without host payment rights',m.lanStatus().mode==='waiter'&&m.isLanWaiter()&&bridge.isLanWaiter());
+ ok('waiter cannot lock order for checkout',await rejects(()=>m.lockLanOrder(order,true)));
  st.setReply({snapshot,menu:[],receipts:{},sequence:0});
- const pending={...op,id:id(30),opId:id(31)};await m.submitLanOp(pending);ok('waiter keeps its own durable pending outbox',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);
- ok('waiter cannot submit order_pay',await rejects(()=>m.submitLanOp({...op,kind:'order_pay',saleOperationId:id(88)})));
+ const pending={...op,id:id(30),opId:id(31)};await m.submitLanOp(pending);ok('cashier keeps its own durable pending outbox',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);
+ ok('cashier cannot submit order_pay over LAN',await rejects(()=>m.submitLanOp({...op,kind:'order_pay',saleOperationId:id(88)})));
  const queueCount=st.queue.length;st.setConnectionFailure(true);await m.tickLan();ok('main unavailable retains original event id',m.lanStatus().pending===1&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending[0].opId===pending.opId);
- ok('waiter never writes cloud queue',st.queue.length===queueCount);
- ok('waiter cannot disconnect with undelivered event',await rejects(()=>m.stopLan()));
+ ok('cashier never writes cloud queue for LAN table ops',st.queue.length===queueCount);
+ ok('cashier cannot disconnect with undelivered event',await rejects(()=>m.stopLan()));
  st.setConnectionFailure(false);await m.tickLan();ok('transport response without receipt is not an acknowledgement',m.lanStatus().pending===1);
- st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'waiting'}}});await m.tickLan();ok('durable main receipt removes waiter pending event',m.lanStatus().pending===0);
+ st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'waiting'}}});await m.tickLan();ok('durable main receipt removes cashier pending event',m.lanStatus().pending===0);
  st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'refused',error:'رفض الخادم'}}});await m.tickLan();ok('later cloud refusal is visible after LAN acknowledgement',m.lanStatus().rejected.some((r:{opId: string})=>r.opId===pending.opId));
- await m.submitLanOp({...op,id:id(40),opId:id(41)});await m.initializeLan('',true);await m.initializeLan(owner,false);ok('waiter pending event survives app restart',m.lanStatus().pending===1);
+ await m.submitLanOp({...op,id:id(40),opId:id(41)});await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier pending event survives app restart',m.lanStatus().pending===1);
  storage.set('hp_data_epoch_'+owner,'8');await m.tickLan();ok('store reset stops stale LAN replay without deleting journal',m.lanStatus().mode==='off'&&(st.files.get(owner+'client') as {pending: {opId: string}[]}).pending.length===1);
 }catch(e){console.error(e);fail++;}finally{await server.close();}
 console.log(`Passed Cases: ${pass}\nFailed Cases: ${fail}`);if(fail)process.exit(1);

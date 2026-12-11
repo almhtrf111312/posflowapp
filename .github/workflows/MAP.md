@@ -7,6 +7,7 @@ CI workflows. Role per file.
 |---|---|
 | `build-apk.yml` | Builds the signed release APK; publishes artifact, rolling latest release and metadata. |
 | `build-windows.yml` | Builds the Windows installer/portable app. |
+| `check-restaurant-egm.yml` | CI checks for restaurant EGM, LAN runtime, and pay recovery tests |
 | `check-restaurant-lan.yml` | Compiles Android LAN native release sources on the work branch/main without signing or publishing an APK. |
 | `cleanup-artifacts.yml` | Prunes old build artifacts. |
 | `maps-check.yml` | Fails if any MAP.md is stale or a file lacks a description (npm run maps:check). |

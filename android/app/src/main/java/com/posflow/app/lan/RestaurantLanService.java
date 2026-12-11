@@ -1,8 +1,10 @@
 package com.posflow.app.lan;
 import android.app.*;
 import android.content.*;
+import android.content.pm.ServiceInfo;
 import android.net.*;
 import android.net.nsd.*;
+import android.net.wifi.WifiManager;
 import android.os.*;
 import org.json.*;
 import java.io.*;
@@ -11,101 +13,430 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.*;
-/** Owner-started private-LAN TLS hub. No cloud credentials or money endpoints. */
-public class RestaurantLanService extends Service{
+
+/**
+ * Owner-started private-LAN TLS hub with authenticated Zero-Config Auto-Discovery (HMAC-signed UDP + NSD/mDNS)
+ * and TLS-pin-bound HMAC-SHA256 auto-auth for cashiers of the same store (ownerId).
+ * No cloud credentials or money endpoints; table orders only from cashiers.
+ */
+public class RestaurantLanService extends Service {
+ static final int TCP_PORT = 45971;
+ static final int UDP_DISCOVERY_PORT = 45972;
  static volatile RestaurantLanService instance;
- volatile String owner="";volatile long heartbeat;
- private SSLServerSocket socket;
- private final ExecutorService workers=new ThreadPoolExecutor(2,4,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(16),new ThreadPoolExecutor.AbortPolicy());
- private NsdManager nsd;private NsdManager.RegistrationListener registration;
- private String invitation="";private long expires;
- static String token(){byte[] b=new byte[32];new SecureRandom().nextBytes(b);return android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);}
- static boolean equal(String a,String b){return !a.isEmpty()&&MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8),b.getBytes(StandardCharsets.UTF_8));}
- public void onCreate(){
-  super.onCreate();instance=this;
-  NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-  nm.createNotificationChannel(new NotificationChannel("restaurant_lan","شبكة طلبات المطعم",NotificationManager.IMPORTANCE_LOW));
-  PendingIntent open=PendingIntent.getActivity(this,0,getPackageManager().getLaunchIntentForPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-  startForeground(7261,new Notification.Builder(this,"restaurant_lan").setSmallIcon(android.R.drawable.stat_notify_sync)
-   .setContentTitle("PosFlow: الجهاز الرئيسي للطلبات").setContentText("أبقِ التطبيق مفتوحاً لاستقبال طلبات النادل").setContentIntent(open).setOngoing(true).build());
+ volatile String owner = "";
+ volatile String lanSecret = "";
+ volatile long heartbeat;
+ private volatile boolean stopped = false;
+ private volatile SSLServerSocket socket;
+ private volatile DatagramSocket udpSocket;
+ private volatile WifiManager.MulticastLock multicastLock;
+ private final Object inviteLock = new Object();
+ private final ExecutorService workers = new ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.AbortPolicy());
+ private NsdManager nsd;
+ private NsdManager.RegistrationListener registration;
+ private String invitation = "";
+ private long expires;
+
+ static String token() {
+  byte[] b = new byte[32];
+  new SecureRandom().nextBytes(b);
+  return android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
  }
- public int onStartCommand(Intent i,int flags,int id){
-  String next=i==null?"":i.getStringExtra("ownerId");
-  if(next==null||!next.matches("[a-fA-F0-9-]{36}")){stopSelf();return START_NOT_STICKY;}
-  if(socket!=null){if(!owner.equals(next))stopSelf();return START_NOT_STICKY;}
-  owner=next;heartbeat=SystemClock.elapsedRealtime();
-  try{
-   socket=(SSLServerSocket)LanTls.server().getServerSocketFactory().createServerSocket(45971,16);socket.setEnabledProtocols(new String[]{"TLSv1.2"});
-   nsd=(NsdManager)getSystemService(NSD_SERVICE);
-   NsdServiceInfo info=new NsdServiceInfo();info.setServiceName("PosFlow-"+owner.substring(0,8));info.setServiceType("_posflow._tcp.");info.setPort(socket.getLocalPort());
-   registration=new NsdManager.RegistrationListener(){public void onServiceRegistered(NsdServiceInfo s){}public void onRegistrationFailed(NsdServiceInfo s,int e){}public void onServiceUnregistered(NsdServiceInfo s){}public void onUnregistrationFailed(NsdServiceInfo s,int e){}};
-   nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,registration);
-   new Thread(()->{while(socket!=null&&!socket.isClosed()){
-    SSLSocket client=null;try{client=(SSLSocket)socket.accept();final SSLSocket accepted=client;workers.execute(()->handle(accepted));}
-    catch(Exception e){if(client!=null)try{client.close();}catch(Exception ignored){}}
-   }},"PosFlow-LAN").start();
-  }catch(Exception e){android.util.Log.e("PosFlowLAN","Cannot start local hub",e);stopSelf();}return START_NOT_STICKY;
+
+ static boolean equal(String a, String b) {
+  return a != null && b != null && !a.isEmpty() && MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
  }
- public IBinder onBind(Intent i){return null;}
- public void onDestroy(){instance=null;if(socket!=null)try{socket.close();}catch(Exception ignored){}workers.shutdownNow();if(nsd!=null&&registration!=null)try{nsd.unregisterService(registration);}catch(Exception ignored){}super.onDestroy();}
- static Network wifi(Context c){
-  ConnectivityManager cm=(ConnectivityManager)c.getSystemService(CONNECTIVITY_SERVICE);
-  for(Network n:cm.getAllNetworks()){NetworkCapabilities cp=cm.getNetworkCapabilities(n);if(cp!=null&&cp.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))return n;}
+
+ static String sha256Hex(String input) throws Exception {
+  byte[] d = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+  StringBuilder s = new StringBuilder();
+  for (byte b : d) s.append(String.format("%02x", b & 255));
+  return s.toString();
+ }
+
+ static String hmacSha256Hex(String secret, String data) throws Exception {
+  Mac mac = Mac.getInstance("HmacSHA256");
+  mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+  byte[] d = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+  StringBuilder s = new StringBuilder();
+  for (byte b : d) s.append(String.format("%02x", b & 255));
+  return s.toString();
+ }
+
+ public void onCreate() {
+  super.onCreate();
+  stopped = false;
+  instance = this;
+  NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+  nm.createNotificationChannel(new NotificationChannel("restaurant_lan", "شبكة طلبات المطعم", NotificationManager.IMPORTANCE_LOW));
+  Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+  Notification.Builder nb = new Notification.Builder(this, "restaurant_lan")
+   .setSmallIcon(android.R.drawable.stat_notify_sync)
+   .setContentTitle("PosFlow: الجهاز الرئيسي للطلبات")
+   .setContentText("جاهز لاستقبال طلبات الطاولات تلقائياً عبر الواي فاي")
+   .setOngoing(true);
+  if (launch != null) {
+   PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+   nb.setContentIntent(open);
+  }
+  if (Build.VERSION.SDK_INT >= 34) {
+   startForeground(7261, nb.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+  } else {
+   startForeground(7261, nb.build());
+  }
+ }
+
+ public int onStartCommand(Intent i, int flags, int id) {
+  String next = i == null ? "" : i.getStringExtra("ownerId");
+  String nextSecret = i == null ? "" : i.getStringExtra("lanSecret");
+  if (next == null || !next.matches("[a-fA-F0-9-]{36}")) { stopSelf(); return START_NOT_STICKY; }
+  if (socket != null) {
+   if (!owner.equals(next)) { stopSelf(); return START_NOT_STICKY; }
+   if (nextSecret != null && nextSecret.length() >= 32) lanSecret = nextSecret;
+   heartbeat = SystemClock.elapsedRealtime();
+   return START_NOT_STICKY;
+  }
+  owner = next;
+  if (nextSecret != null && nextSecret.length() >= 32) lanSecret = nextSecret;
+  heartbeat = SystemClock.elapsedRealtime();
+
+  // Acquire MulticastLock so Android OEMs (Xiaomi/Samsung) do not drop UDP broadcast probes
+  try {
+   WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+   if (wm != null && multicastLock == null) {
+    multicastLock = wm.createMulticastLock("posflow-lan-discovery");
+    multicastLock.setReferenceCounted(false);
+    multicastLock.acquire();
+   }
+  } catch (Exception ignored) {}
+
+  // Bind TLS server socket and start UDP responder on background thread (never Main Thread)
+  new Thread(() -> {
+   try {
+    if (stopped) return;
+    SSLServerSocket srv = (SSLServerSocket) LanTls.server().getServerSocketFactory().createServerSocket();
+    srv.setReuseAddress(true);
+    srv.bind(new InetSocketAddress(TCP_PORT), 16);
+    srv.setEnabledProtocols(new String[]{"TLSv1.2"});
+    if (stopped) { try { srv.close(); } catch (Exception ignored) {} return; }
+    socket = srv;
+
+    try {
+     nsd = (NsdManager) getSystemService(NSD_SERVICE);
+     NsdServiceInfo info = new NsdServiceInfo();
+     info.setServiceName("PosFlow-" + owner.substring(0, 8));
+     info.setServiceType("_posflow._tcp.");
+     info.setPort(srv.getLocalPort());
+     registration = new NsdManager.RegistrationListener() {
+      public void onServiceRegistered(NsdServiceInfo s) {}
+      public void onRegistrationFailed(NsdServiceInfo s, int e) {}
+      public void onServiceUnregistered(NsdServiceInfo s) {}
+      public void onUnregistrationFailed(NsdServiceInfo s, int e) {}
+     };
+     nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration);
+    } catch (Exception ignored) {}
+
+    startUdpDiscoveryResponder();
+
+    while (!stopped && socket != null && !socket.isClosed()) {
+     SSLSocket client = null;
+     try {
+      client = (SSLSocket) socket.accept();
+      final SSLSocket accepted = client;
+      workers.execute(() -> handle(accepted));
+     } catch (Exception e) {
+      if (client != null) try { client.close(); } catch (Exception ignored) {}
+      if (stopped || socket == null || socket.isClosed()) break;
+      try { Thread.sleep(100); } catch (InterruptedException ie) { break; }
+     }
+    }
+   } catch (Exception e) {
+    android.util.Log.e("PosFlowLAN", "Cannot start local hub", e);
+    stopSelf();
+   }
+  }, "PosFlow-LAN").start();
+
+  return START_NOT_STICKY;
+ }
+
+ private void startUdpDiscoveryResponder() {
+  new Thread(() -> {
+   try {
+    if (stopped) return;
+    DatagramSocket ds = new DatagramSocket(null);
+    ds.setReuseAddress(true);
+    ds.bind(new InetSocketAddress(UDP_DISCOVERY_PORT));
+    if (stopped) { try { ds.close(); } catch (Exception ignored) {} return; }
+    udpSocket = ds;
+
+    byte[] buf = new byte[1024];
+    String expectedHash = sha256Hex(owner);
+    while (!stopped && udpSocket != null && !udpSocket.isClosed() && socket != null && !socket.isClosed()) {
+     DatagramPacket packet = new DatagramPacket(buf, buf.length);
+     ds.receive(packet);
+     if (!localPeer(this, packet.getAddress())) continue;
+     try {
+      String secret = lanSecret;
+      if (secret == null || secret.length() < 32) continue;
+      String text = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+      JSONObject req = new JSONObject(text);
+      if (!"posflow-lan-v2".equals(req.optString("probe"))) continue;
+      if (!equal(expectedHash, req.optString("ownerHash"))) continue;
+      String nonce = req.optString("nonce", "");
+      if (nonce.length() < 16 || nonce.length() > 80) continue;
+
+      String hostIp = address(this);
+      int port = socket.getLocalPort();
+      String pin = LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded());
+      String hubEpoch = LanFiles.read(this, owner, "hub").optString("epoch");
+      String sig = hmacSha256Hex(secret, "v2-resp:" + owner + ":" + hostIp + ":" + port + ":" + pin + ":" + hubEpoch + ":" + nonce);
+
+      JSONObject reply = new JSONObject()
+       .put("v", 2)
+       .put("host", hostIp)
+       .put("port", port)
+       .put("pin", pin)
+       .put("ownerHash", expectedHash)
+       .put("epoch", hubEpoch)
+       .put("nonce", nonce)
+       .put("sig", sig);
+      byte[] out = reply.toString().getBytes(StandardCharsets.UTF_8);
+      ds.send(new DatagramPacket(out, out.length, packet.getAddress(), packet.getPort()));
+     } catch (Exception ignored) {}
+    }
+   } catch (Exception e) {
+    android.util.Log.w("PosFlowLAN", "UDP discovery stopped: " + e.getMessage());
+   }
+  }, "PosFlow-LAN-UDP").start();
+ }
+
+ public IBinder onBind(Intent i) { return null; }
+
+ public void onDestroy() {
+  stopped = true;
+  instance = null;
+  if (udpSocket != null) try { udpSocket.close(); } catch (Exception ignored) {}
+  if (socket != null) try { socket.close(); } catch (Exception ignored) {}
+  if (multicastLock != null) try { if (multicastLock.isHeld()) multicastLock.release(); } catch (Exception ignored) {}
+  multicastLock = null;
+  workers.shutdownNow();
+  if (nsd != null && registration != null) try { nsd.unregisterService(registration); } catch (Exception ignored) {}
+  super.onDestroy();
+ }
+
+ static Network wifi(Context c) {
+  ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
+  for (Network n : cm.getAllNetworks()) {
+   NetworkCapabilities cp = cm.getNetworkCapabilities(n);
+   if (cp != null && cp.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return n;
+  }
   throw new IllegalStateException("اتصل بشبكة واي فاي خاصة، حتى لو بلا إنترنت");
  }
- static String address(Context c){
-  ConnectivityManager cm=(ConnectivityManager)c.getSystemService(CONNECTIVITY_SERVICE);LinkProperties p=cm.getLinkProperties(wifi(c));
-  if(p!=null)for(LinkAddress a:p.getLinkAddresses())if(a.getAddress() instanceof Inet4Address&&a.getAddress().isSiteLocalAddress())return a.getAddress().getHostAddress();
+
+ static String address(Context c) {
+  ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
+  LinkProperties p = cm.getLinkProperties(wifi(c));
+  if (p != null) {
+   for (LinkAddress a : p.getLinkAddresses()) {
+    if (a.getAddress() instanceof Inet4Address && a.getAddress().isSiteLocalAddress()) return a.getAddress().getHostAddress();
+   }
+  }
   throw new IllegalStateException("لا يوجد عنوان واي فاي محلي");
  }
- static boolean localPeer(Context c,InetAddress a){
-  if(!(a instanceof Inet4Address)||!a.isSiteLocalAddress())return false;
-  ConnectivityManager cm=(ConnectivityManager)c.getSystemService(CONNECTIVITY_SERVICE);
-  try{LinkProperties p=cm.getLinkProperties(wifi(c));if(p!=null)for(LinkAddress l:p.getLinkAddresses()){
-   if(!(l.getAddress() instanceof Inet4Address))continue;byte[] x=l.getAddress().getAddress(),y=a.getAddress();int bits=l.getPrefixLength();boolean same=true;
-   for(int j=0;j<4;j++){int mask=bits>=8?255:bits<=0?0:(255<<(8-bits))&255;if((x[j]&mask)!=(y[j]&mask))same=false;bits-=8;}if(same)return true;
-  }}catch(Exception ignored){}return false;
- }
- synchronized JSONObject invite()throws Exception{
-  if(socket==null||socket.isClosed())throw new IOException("الجهاز الرئيسي لم يبدأ بعد");
-  invitation=token();expires=System.currentTimeMillis()+300000;
-  return new JSONObject().put("v",1).put("host",address(this)).put("port",socket.getLocalPort())
-   .put("pin",LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded())).put("ownerId",owner).put("invite",invitation).put("expires",expires)
-   .put("epoch",LanFiles.read(this,owner,"hub").optString("epoch"));
- }
- static JSONObject readFrame(InputStream in)throws Exception{DataInputStream d=new DataInputStream(in);int size=d.readInt();if(size<2||size>2*1024*1024)throw new IOException("LAN frame too large");byte[] b=new byte[size];d.readFully(b);return new JSONObject(new String(b,StandardCharsets.UTF_8));}
- static void writeFrame(OutputStream out,JSONObject v)throws Exception{byte[] b=v.toString().getBytes(StandardCharsets.UTF_8);if(b.length>2*1024*1024)throw new IOException("LAN snapshot too large");DataOutputStream d=new DataOutputStream(out);d.writeInt(b.length);d.write(b);d.flush();}
- private void handle(SSLSocket c){
-  try(SSLSocket ignored=c){c.setSoTimeout(5000);if(!localPeer(this,c.getInetAddress())||SystemClock.elapsedRealtime()-heartbeat>12000)return;
-   c.startHandshake();JSONObject r=readFrame(c.getInputStream()),answer;
-   try{synchronized(LanFiles.class){answer=exchange(r);}}catch(Exception e){answer=new JSONObject().put("error",e.getMessage()==null?"رفض الاتصال":e.getMessage());}writeFrame(c.getOutputStream(),answer);
-  }catch(Exception e){/* Loss of reply: the waiter retries the same saved event. */}
- }
- private synchronized JSONObject exchange(JSONObject r)throws Exception{
-  if(!owner.equals(r.optString("ownerId")))throw new SecurityException("متجر مختلف");JSONObject hub=LanFiles.read(this,owner,"hub");
-  if(!hub.optString("epoch").equals(r.optString("epoch")))throw new SecurityException("تغيّرت بيانات المتجر؛ أعد الاقتران");
-  String id=r.optString("clientId"),secret=r.optString("clientToken");
-  if(!id.matches("[a-fA-F0-9-]{36}")||secret.length()<40||secret.length()>100)throw new SecurityException("هوية غير صالحة");
-  JSONObject peers=LanFiles.read(this,owner,"peers"),peer=peers.optJSONObject(id);
-  if(r.optString("action").equals("pair")&&(peer==null||!peer.optBoolean("approved"))){
-   if(!equal(invitation,r.optString("invite"))||System.currentTimeMillis()>expires)throw new SecurityException("انتهى رمز الربط؛ أنشئ رمزاً جديداً");
-   if(peer==null&&peers.length()>=32)throw new SecurityException("حد الأجهزة 32");
-   if(peer==null||!equal(peer.optString("token"),secret)){
-    String name=r.optString("name");peer=new JSONObject().put("token",secret).put("name",name.substring(0,Math.min(60,name.length()))).put("approved",false);
-    peers.put(id,peer);LanFiles.write(this,owner,"peers",peers);
+
+ static InetAddress broadcastAddress(Context c) throws Exception {
+  ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
+  LinkProperties p = cm.getLinkProperties(wifi(c));
+  if (p != null) {
+   for (LinkAddress a : p.getLinkAddresses()) {
+    if (a.getAddress() instanceof Inet4Address && a.getAddress().isSiteLocalAddress()) {
+     byte[] ip = a.getAddress().getAddress();
+     int prefix = a.getPrefixLength();
+     int mask = prefix == 0 ? 0 : (0xffffffff << (32 - prefix));
+     int ipInt = ((ip[0] & 0xff) << 24) | ((ip[1] & 0xff) << 16) | ((ip[2] & 0xff) << 8) | (ip[3] & 0xff);
+     int bcast = (ipInt & mask) | (~mask);
+     byte[] out = new byte[]{
+      (byte) ((bcast >> 24) & 0xff),
+      (byte) ((bcast >> 16) & 0xff),
+      (byte) ((bcast >> 8) & 0xff),
+      (byte) (bcast & 0xff)
+     };
+     return InetAddress.getByAddress(out);
+    }
    }
   }
-  if(peer==null||!equal(peer.optString("token"),secret))throw new SecurityException("الجهاز غير مقترن");
-  if(!peer.optBoolean("approved"))return new JSONObject().put("pendingApproval",true);
-  JSONObject op=r.optJSONObject("op");if(op!=null){String kind=op.optString("kind"),opId=op.optString("opId");
-   if(!Arrays.asList("order_open","order_move","order_cancel","item_add","item_cancel").contains(kind))throw new SecurityException("النادل يرسل طلبات فقط ولا يقبض");
-   if(!opId.matches("[a-fA-F0-9-]{36}")||op.toString().length()>12000)throw new SecurityException("حدث غير صالح");
-   JSONObject receipts=hub.optJSONObject("receipts");if(receipts==null||!receipts.has(opId)){
-    JSONObject mail=LanFiles.read(this,owner,"mail");if(!mail.has(opId)){if(mail.length()>=500)throw new IOException("الرئيسي مشغول؛ الطلب باقٍ على جهازك");mail.put(opId,new JSONObject().put("op",op).put("clientId",id));LanFiles.write(this,owner,"mail",mail);}
+  return InetAddress.getByName("255.255.255.255");
+ }
+
+ static boolean localPeer(Context c, InetAddress a) {
+  if (!(a instanceof Inet4Address) || !a.isSiteLocalAddress()) return false;
+  ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
+  try {
+   LinkProperties p = cm.getLinkProperties(wifi(c));
+   if (p != null) {
+    for (LinkAddress l : p.getLinkAddresses()) {
+     if (!(l.getAddress() instanceof Inet4Address)) continue;
+     byte[] x = l.getAddress().getAddress(), y = a.getAddress();
+     int bits = l.getPrefixLength();
+     boolean same = true;
+     for (int j = 0; j < 4; j++) {
+      int mask = bits >= 8 ? 255 : bits <= 0 ? 0 : (255 << (8 - bits)) & 255;
+      if ((x[j] & mask) != (y[j] & mask)) same = false;
+      bits -= 8;
+     }
+     if (same) return true;
+    }
+   }
+  } catch (Exception ignored) {}
+  return false;
+ }
+
+ JSONObject invite() throws Exception {
+  SSLServerSocket srv = socket;
+  if (srv == null || srv.isClosed()) throw new IOException("الجهاز الرئيسي لم يبدأ بعد");
+  String inv;
+  long exp;
+  synchronized (inviteLock) {
+   inv = token();
+   exp = System.currentTimeMillis() + 300000;
+   invitation = inv;
+   expires = exp;
+  }
+  String hubEpoch = LanFiles.read(this, owner, "hub").optString("epoch");
+  return new JSONObject()
+   .put("v", 1)
+   .put("host", address(this))
+   .put("port", srv.getLocalPort())
+   .put("pin", LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded()))
+   .put("ownerId", owner)
+   .put("invite", inv)
+   .put("expires", exp)
+   .put("epoch", hubEpoch);
+ }
+
+ static JSONObject readFrame(InputStream in) throws Exception {
+  DataInputStream d = new DataInputStream(in);
+  int size = d.readInt();
+  if (size < 2 || size > 2 * 1024 * 1024) throw new IOException("LAN frame too large");
+  byte[] b = new byte[size];
+  d.readFully(b);
+  return new JSONObject(new String(b, StandardCharsets.UTF_8));
+ }
+
+ static void writeFrame(OutputStream out, JSONObject v) throws Exception {
+  byte[] b = v.toString().getBytes(StandardCharsets.UTF_8);
+  if (b.length > 2 * 1024 * 1024) throw new IOException("LAN snapshot too large");
+  DataOutputStream d = new DataOutputStream(out);
+  d.writeInt(b.length);
+  d.write(b);
+  d.flush();
+ }
+
+ private void handle(SSLSocket c) {
+  try (SSLSocket ignored = c) {
+   c.setSoTimeout(5000);
+   if (!localPeer(this, c.getInetAddress()) || SystemClock.elapsedRealtime() - heartbeat > 20000) return;
+   c.startHandshake();
+   JSONObject r = readFrame(c.getInputStream()), answer;
+   try {
+    synchronized (LanFiles.class) { answer = exchange(r); }
+   } catch (Exception e) {
+    answer = new JSONObject().put("error", e.getMessage() == null ? "رفض الاتصال" : e.getMessage());
+   }
+   writeFrame(c.getOutputStream(), answer);
+  } catch (Exception e) { /* Loss of reply: the waiter retries the same saved event. */ }
+ }
+
+ // Always invoked inside synchronized (LanFiles.class) — never synchronized on `this` to avoid AB-BA deadlock.
+ private JSONObject exchange(JSONObject r) throws Exception {
+  if (!owner.equals(r.optString("ownerId"))) throw new SecurityException("متجر مختلف");
+  JSONObject hub = LanFiles.read(this, owner, "hub");
+  String hubEpoch = hub.optString("epoch");
+  if (!hubEpoch.equals(r.optString("epoch"))) throw new SecurityException("تغيّرت بيانات المتجر؛ حدّث الجهازين بالإنترنت أولاً");
+  String id = r.optString("clientId"), secret = r.optString("clientToken");
+  if (!id.matches("[a-fA-F0-9-]{36}") || secret.length() < 40 || secret.length() > 100) throw new SecurityException("هوية غير صالحة");
+
+  JSONObject peers = LanFiles.read(this, owner, "peers");
+  JSONObject peer = peers.optJSONObject(id);
+  String action = r.optString("action");
+
+  if ("auto_pair".equals(action)) {
+   String storeSecret = lanSecret;
+   if (storeSecret == null || storeSecret.length() < 32) throw new SecurityException("مفتاح الشبكة غير جاهز على الرئيسي؛ افتح التطبيق بالإنترنت مرة واحدة");
+   String serverPin = LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded());
+   String expectedSig = hmacSha256Hex(storeSecret, owner + ":" + id + ":" + hubEpoch + ":" + serverPin);
+   if (!equal(expectedSig, r.optString("authSig"))) throw new SecurityException("مصادقة المتجر غير صالحة");
+   if (peer == null && peers.length() >= 32) throw new SecurityException("حد الأجهزة 32");
+   String name = r.optString("name", "كاشير");
+   // Preserve owner approval: new or previously revoked devices remain pendingApproval until owner approves.
+   boolean keepApproved = peer != null && peer.optBoolean("approved") && equal(peer.optString("token"), secret);
+   peer = new JSONObject()
+    .put("token", secret)
+    .put("name", name.substring(0, Math.min(60, name.length())))
+    .put("approved", keepApproved);
+   peers.put(id, peer);
+   LanFiles.write(this, owner, "peers", peers);
+  } else if ("pair".equals(action) && (peer == null || !peer.optBoolean("approved"))) {
+   String inv;
+   long exp;
+   synchronized (inviteLock) { inv = invitation; exp = expires; }
+   if (!equal(inv, r.optString("invite")) || System.currentTimeMillis() > exp) throw new SecurityException("انتهى رمز الربط؛ أنشئ رمزاً جديداً");
+   if (peer == null && peers.length() >= 32) throw new SecurityException("حد الأجهزة 32");
+   if (peer == null || !equal(peer.optString("token"), secret)) {
+    String name = r.optString("name", "كاشير");
+    peer = new JSONObject().put("token", secret).put("name", name.substring(0, Math.min(60, name.length()))).put("approved", false);
+    peers.put(id, peer);
+    LanFiles.write(this, owner, "peers", peers);
    }
   }
-  return new JSONObject().put("snapshot",hub.optJSONObject("snapshot")).put("menu",hub.optJSONArray("menu"))
-   .put("receipts",hub.optJSONObject("receipts")).put("sequence",hub.optLong("sequence"));
+
+  if (peer == null || !equal(peer.optString("token"), secret)) throw new SecurityException("الجهاز غير مقترن");
+  if (!peer.optBoolean("approved")) return new JSONObject().put("pendingApproval", true);
+
+  JSONObject op = r.optJSONObject("op");
+  if (op != null) {
+   String kind = op.optString("kind"), opId = op.optString("opId");
+   if (!Arrays.asList("order_open", "order_move", "order_cancel", "item_add", "item_cancel").contains(kind)) {
+    throw new SecurityException("الكاشير يرسل طلبات الطاولات فقط ولا يقبض");
+   }
+   if ("order_open".equals(kind) && !"table".equals(op.optString("orderType"))) {
+    throw new SecurityException("الكاشير يرسل طلبات الطاولات فقط عبر الشبكة المحلية");
+   }
+   if (!opId.matches("[a-fA-F0-9-]{36}") || op.toString().length() > 12000) throw new SecurityException("حدث غير صالح");
+   JSONObject receipts = hub.optJSONObject("receipts");
+   if (receipts == null || !receipts.has(opId)) {
+    JSONObject mail = LanFiles.read(this, owner, "mail");
+    if (!mail.has(opId)) {
+     if (mail.length() >= 500) throw new IOException("الرئيسي مشغول؛ الطلب باقٍ على جهازك");
+     mail.put(opId, new JSONObject().put("op", op).put("clientId", id));
+     LanFiles.write(this, owner, "mail", mail);
+    }
+   }
+  }
+
+  // Compact receipts returned to client (last 200 entries + any requested opId) to stay well under 2 MB frame cap
+  JSONObject allReceipts = hub.optJSONObject("receipts");
+  JSONObject compactReceipts = new JSONObject();
+  if (allReceipts != null) {
+   long maxSeq = hub.optLong("sequence", 0);
+   long minSeq = Math.max(0, maxSeq - 200);
+   String curOpId = op != null ? op.optString("opId", "") : "";
+   for (Iterator<String> it = allReceipts.keys(); it.hasNext(); ) {
+    String k = it.next();
+    JSONObject v = allReceipts.optJSONObject(k);
+    if (v != null && (v.optLong("sequence", 0) >= minSeq || k.equals(curOpId))) {
+     compactReceipts.put(k, v);
+    }
+   }
+  }
+
+  return new JSONObject()
+   .put("snapshot", hub.optJSONObject("snapshot"))
+   .put("menu", hub.optJSONArray("menu"))
+   .put("receipts", compactReceipts)
+   .put("sequence", hub.optLong("sequence"));
  }
 }

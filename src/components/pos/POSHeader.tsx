@@ -1,4 +1,4 @@
-import { ShoppingCart, Wrench, Store, Menu, MessageCircle, Settings } from 'lucide-react';
+import { ShoppingCart, Wrench, Store, Menu, MessageCircle, Settings, Armchair } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { KeyboardShortcutsHelp } from './KeyboardShortcutsHelp';
@@ -16,6 +16,10 @@ interface POSHeaderProps {
   onModeChange?: (mode: 'products' | 'maintenance') => void;
   hideMaintenance?: boolean;
   onMenuClick?: () => void; // إضافة زر المنيو المدمج
+  showRestaurantToggle?: boolean;
+  restaurantTab?: 'sale' | 'tables';
+  onRestaurantTabChange?: (tab: 'sale' | 'tables') => void;
+  restaurantIncomingCount?: number;
 }
 
 export function POSHeader({ 
@@ -25,7 +29,11 @@ export function POSHeader({
   activeMode = 'products',
   onModeChange,
   hideMaintenance = false,
-  onMenuClick
+  onMenuClick,
+  showRestaurantToggle = false,
+  restaurantTab = 'sale',
+  onRestaurantTabChange,
+  restaurantIncomingCount = 0
 }: POSHeaderProps) {
   const isMobile = useIsMobile();
   const { t, tDynamic, language } = useLanguage();
@@ -55,10 +63,46 @@ export function POSHeader({
           <div className="w-6 h-6 md:w-7 md:h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
             <Store className="w-3.5 h-3.5 md:w-4 md:h-4" />
           </div>
-          <h1 className="text-sm md:text-base font-bold text-foreground whitespace-nowrap truncate tracking-tight" title={t('pos.title')}>
+          <h1 className={cn("text-sm md:text-base font-bold text-foreground whitespace-nowrap truncate tracking-tight", showRestaurantToggle && "hidden sm:block")} title={t('pos.title')}>
             {t('pos.title')}
           </h1>
         </div>
+
+        {showRestaurantToggle && onRestaurantTabChange && (
+          <div className="inline-flex items-center p-1 rounded-xl bg-muted/70 border border-border/50 shrink-0">
+            <button
+              type="button"
+              onClick={() => onRestaurantTabChange('sale')}
+              className={cn(
+                "min-h-10 sm:min-h-9 px-3 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all cursor-pointer inline-flex items-center gap-1.5",
+                restaurantTab === 'sale'
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Sale' : 'بيع'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRestaurantTabChange('tables')}
+              className={cn(
+                "relative min-h-10 sm:min-h-9 px-3 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all cursor-pointer inline-flex items-center gap-1.5",
+                restaurantTab === 'tables'
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Armchair className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Tables' : 'طاولات'}</span>
+              {restaurantIncomingCount > 0 && (
+                <span dir="ltr" className="min-w-[1.15rem] h-[1.15rem] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold tabular-nums flex items-center justify-center animate-pulse">
+                  {restaurantIncomingCount > 9 ? '9+' : restaurantIncomingCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
 
       </div>

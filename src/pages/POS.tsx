@@ -38,13 +38,16 @@ import { getCategoryNamesCloud, getCategoryNamesLocalFirst } from '@/lib/cloud/c
 
 import { showToast } from '@/lib/toast-config';
 
-import { EVENTS } from '@/lib/events';
+import { EVENTS , subscribeToEvent } from '@/lib/events';
 
 import { usePOSShortcuts } from '@/hooks/use-keyboard-shortcuts';
 
 import { getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
 import { takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
+import { RestaurantTablesPanel } from '@/components/pos/RestaurantTablesPanel';
+import { LAN_CHANGED, lanStatus, lockLanOrder } from '@/lib/restaurant-lan';
+import { useUserRole } from '@/hooks/user-role-context';
 
 import { playAddToCart } from '@/lib/sound-utils';
 
@@ -336,7 +339,11 @@ export default function POS() {
 
   const isTablet = useIsTablet();
 
-  const { t, tDynamic, language, isRTL } = useLanguage();
+  const { t, tDynamic, language, isRTL, storeType } = useLanguage();
+  const { isOwner } = useUserRole();
+  const isRestaurantStore = storeType === 'restaurant';
+  const [restaurantTab, setRestaurantTab] = useState<'sale' | 'tables'>('sale');
+  const [restaurantIncomingCount, setRestaurantIncomingCount] = useState<number>(() => (isOwner ? lanStatus().incomingCount : 0));
 
   const { profile } = useAuth();
 
@@ -2011,6 +2018,10 @@ export default function POS() {
 
 
   const clearCart = () => {
+    const lockedIds = new Set(cart.map((i) => i.restaurantOrderId).filter((id): id is string => !!id));
+    lockedIds.forEach((oid) => {
+      void lockLanOrder(oid, false).catch(() => {});
+    });
     clearSelectedSerials(cart.map(i => i.id));
     setCart([]);
 
@@ -2148,19 +2159,47 @@ export default function POS() {
 
   // Restaurant 1.4: a table order sent from the tables screen opens in a cart named after the table. Every line carries the
   // order id, so the checkout marks that order paid (CartPanel → markRestaurantOrdersPaid). Price = what the order showed.
-  const consumeRestaurantPay = useCallback(() => {
-    if (products.length === 0) return;
+  const consumeRestaurantPay = useCallback(async () => {
+    type CatalogEntry = POSProduct | Awaited<ReturnType<typeof loadProductsCloud>>[number];
+    let byId = new Map<string, CatalogEntry>(products.map(p => [p.id, p]));
+    if (byId.size === 0) {
+      if (!sessionStorage.getItem('posflow_restaurant_pay_v1')) return;
+      try {
+        const loaded = await loadProductsCloud();
+        if (loaded.length > 0) {
+          byId = new Map<string, CatalogEntry>(loaded.map(p => [p.id, p]));
+        }
+      } catch {
+        /* wait for products state hydration */
+      }
+      if (byId.size === 0) return;
+    }
     const req = takeRestaurantPayRequest();
     if (!req) return;
     // Never the same order in two carts (it would be charged twice): point to the cart that already holds it.
-    const holder = cart.some(l => l.restaurantOrderId === req.orderId)
+    const inCurrent = cart.some(l => l.restaurantOrderId === req.orderId);
+    const holder = inCurrent
       ? heldCarts.find(c => c.id === activeCartId)
       : heldCarts.find(c => c.id !== activeCartId && c.cart.some(l => l.restaurantOrderId === req.orderId));
-    if (holder || cart.some(l => l.restaurantOrderId === req.orderId)) {
+    if (holder || inCurrent) {
+      if (holder && holder.id !== activeCartId) {
+        handleSwitchCart(holder.id);
+      }
+      setRestaurantTab('sale');
+      if (isMobile) handleSetCartOpen(true);
       showToast.warning(`${t('pos.restaurantOrderAlreadyInCart')}: ${holder?.name || req.label}`);
       return;
     }
-    const byId = new Map(products.map(p => [p.id, p]));
+    if (req.lines.some((l) => !byId.has(l.productId))) {
+      try {
+        const refreshed = await loadProductsCloud();
+        if (refreshed.length > 0) {
+          byId = new Map<string, CatalogEntry>(refreshed.map(p => [p.id, p]));
+        }
+      } catch {
+        /* use existing catalog */
+      }
+    }
     const missing = [...req.missing];
     const lines: CartItem[] = [];
     for (const l of req.lines) {
@@ -2194,8 +2233,10 @@ export default function POS() {
       setHeldCarts(prev => prev.map(c => c.id === activeCartId ? { ...c, name: req.label } : c));
     }
     setCart(lines);
+    setRestaurantTab('sale');
+    if (isMobile) handleSetCartOpen(true);
     showToast.success(`${t('pos.restaurantOrderLoaded')}: ${req.label}`);
-  }, [products, cart, heldCarts, activeCartId, customerName, discount, cartCurrency, currencies, t]);
+  }, [products, cart, heldCarts, activeCartId, customerName, discount, cartCurrency, currencies, t, isMobile, handleSetCartOpen, handleSwitchCart]);
 
   useEffect(() => {
     consumeRestaurantPay();
@@ -2215,6 +2256,12 @@ export default function POS() {
     
 
     setHeldCarts(prev => {
+      const removed = prev.find(c => c.id === cartId);
+      const removedLines = activeCartId === cartId ? cart : (removed?.cart ?? []);
+      const lockedIds = new Set(removedLines.map((i) => i.restaurantOrderId).filter((id): id is string => !!id));
+      lockedIds.forEach((oid) => {
+        void lockLanOrder(oid, false).catch(() => {});
+      });
 
       const remaining = prev.filter(c => c.id !== cartId);
 
@@ -2342,6 +2389,16 @@ export default function POS() {
 
 
 
+  useEffect(() => {
+    if (!isRestaurantStore || !isOwner) {
+      setRestaurantIncomingCount(0);
+      return;
+    }
+    const syncCount = () => setRestaurantIncomingCount(lanStatus().incomingCount);
+    syncCount();
+    return subscribeToEvent(LAN_CHANGED, syncCount);
+  }, [isRestaurantStore, isOwner]);
+
   const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
 
@@ -2393,6 +2450,10 @@ export default function POS() {
           hideMaintenance={hideMaintenanceSection}
 
           onMenuClick={usesBottomNav ? undefined : () => setSidebarOpen(true)}
+          showRestaurantToggle={isRestaurantStore}
+          restaurantTab={restaurantTab}
+          onRestaurantTabChange={setRestaurantTab}
+          restaurantIncomingCount={restaurantIncomingCount}
 
         />
 
@@ -2400,6 +2461,9 @@ export default function POS() {
 
         {/* Content Area */}
 
+        {isRestaurantStore && restaurantTab === 'tables' ? (
+          <RestaurantTablesPanel onPayInPos={() => setRestaurantTab('sale')} />
+        ) : (
         <div className="flex-1 flex overflow-hidden">
 
           {/* Products/Maintenance Area */}
@@ -2511,6 +2575,7 @@ export default function POS() {
           )}
 
         </div>
+        )}
 
       </div>
 
@@ -2680,7 +2745,7 @@ export default function POS() {
           (-translate-x-1/2), so the button jumped half its width to the side under the finger and the release landed on
           the product. It is now centred without a transform (inset-x-0 mx-auto), and ::before adds a 12px touch margin. */}
 
-      {(isMobile || isTablet) && cartItemsCount > 0 && (
+      {(isMobile || isTablet) && !(isRestaurantStore && restaurantTab === 'tables') && cartItemsCount > 0 && (
 
         <Button
 

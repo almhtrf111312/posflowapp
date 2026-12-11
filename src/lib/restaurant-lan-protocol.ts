@@ -6,14 +6,20 @@ export interface LanReceipt { sequence: number; error?: string; cloud: 'waiting'
 export interface LanHub {
   ownerId: string; epoch: string; hubId: string; sequence: number; snapshot: RestaurantState; menu: LanMenuItem[];
   receipts: Record<string, LanReceipt>; outbox: RestaurantOp[]; lockedOrders: string[];
+  reservedPay?: Record<string, { orderId: string; at: string }>;
 }
 export const LAN_WAITER_KINDS = ['order_open', 'order_move', 'order_cancel', 'item_add', 'item_cancel'];
 const uuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 export function acceptLanEvent(hub: LanHub, input: RestaurantOp, waiter: string | null): LanHub {
   if (!uuid(input.opId)) throw new Error('معرّف الحدث غير صالح');
   if (hub.receipts[input.opId]) return hub; // retry after a lost acknowledgement
+  const orderIdForCap = input.kind === 'item_add' || input.kind === 'item_cancel' ? input.orderId : input.id;
+  const hasPayReservation = input.kind === 'order_pay' && !!hub.reservedPay?.[orderIdForCap];
+  const reservedCount = Object.keys(hub.reservedPay || {}).length;
   // Receipts are never silently pruned: refuse new events at capacity, preserving dedup across restarts.
-  if (Object.keys(hub.receipts).length >= 10000) throw new Error('امتلأ سجل الشبكة. أوقف العمل وصدّر نسخة للمراجعة');
+  if (!hasPayReservation && Object.keys(hub.receipts).length + reservedCount >= 10000) {
+    throw new Error('امتلأ سجل الشبكة. أوقف العمل وصدّر نسخة للمراجعة');
+  }
   if (input.ownerId && input.ownerId !== hub.ownerId) throw new Error('متجر مختلف');
   if (waiter !== null && !LAN_WAITER_KINDS.includes(input.kind)) throw new Error('النادل لا يقبض ولا يعدّل إعدادات المتجر');
   let op: RestaurantOp = { ...input, ownerId: hub.ownerId };
@@ -26,7 +32,9 @@ export function acceptLanEvent(hub: LanHub, input: RestaurantOp, waiter: string 
     if (!product) throw new Error('الصنف غير موجود في قائمة الجهاز الرئيسي');
     if (!product.fractional && !Number.isInteger(op.quantity)) throw new Error('هذا الصنف يباع بالقطعة، أدخل عدداً صحيحاً');
     if (!Number.isFinite(op.quantity) || op.quantity <= 0 || op.quantity > 100000 || round8(op.quantity) === 0) throw new Error('كمية غير صالحة');
-    op = { ...op, productName: product.name, unitPrice: product.salePrice, addedByName: waiter ?? op.addedByName };
+    // Waiters always use authoritative host menu price; owner may keep custom/wholesale/manual prices
+    const resolvedPrice = waiter !== null ? product.salePrice : (Number.isFinite(op.unitPrice) && op.unitPrice >= 0 ? op.unitPrice : product.salePrice);
+    op = { ...op, productName: product.name, unitPrice: resolvedPrice, addedByName: waiter ?? op.addedByName };
     if (hub.snapshot.items.some(i => i.id === op.id)) throw new Error('معرّف الصنف مستخدم سابقاً');
   }
   if (op.kind === 'order_open') {
@@ -45,5 +53,14 @@ export function acceptLanEvent(hub: LanHub, input: RestaurantOp, waiter: string 
   const snapshot = applyRestaurantOp(hub.snapshot, op);
   if (op.kind === 'order_open' && !snapshot.orders.some(o => o.id === op.id)) throw new Error('الطاولة غير متاحة');
   const seq = hub.sequence + 1;
-  return { ...hub, sequence: seq, snapshot, outbox: [...hub.outbox, op], receipts: { ...hub.receipts, [op.opId]: { sequence: seq, cloud: 'waiting' } } };
+  const lockedOrders = (op.kind === 'order_pay' || op.kind === 'order_cancel')
+    ? hub.lockedOrders.filter(id => id !== orderId)
+    : hub.lockedOrders;
+  let reservedPay = hub.reservedPay;
+  if (reservedPay && (op.kind === 'order_pay' || op.kind === 'order_cancel') && reservedPay[orderId]) {
+    const nextReserved = { ...reservedPay };
+    delete nextReserved[orderId];
+    reservedPay = nextReserved;
+  }
+  return { ...hub, sequence: seq, snapshot, lockedOrders, reservedPay, outbox: [...hub.outbox, op], receipts: { ...hub.receipts, [op.opId]: { sequence: seq, cloud: 'waiting' } } };
 }

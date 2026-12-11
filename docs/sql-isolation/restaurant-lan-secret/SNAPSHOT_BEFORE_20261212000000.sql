@@ -1,0 +1,10 @@
+-- Safe SQL Snapshot BEFORE 20261212000000_restaurant_lan_secret.sql
+-- Reference main SHA: 014a481d4f52b5413b8cb66af546af25fb1cb6a9
+-- Verified read-only against production schema (no production data or secrets included):
+--
+-- 1. public.restaurant_lan_keys: NOT PRESENT in production.
+-- 2. public.get_or_create_restaurant_lan_secret(): NOT PRESENT in production.
+-- 3. public.rotate_restaurant_lan_secret(): NOT PRESENT in production.
+-- 4. extensions.pgcrypto: PRESENT in production.
+-- 5. public.get_owner_id(uuid): PRESENT in production (unchanged read-only dependency).
+-- 6. Existing restaurant tables/orders migrations (20261210110000_restaurant_tables_orders.sql): unchanged.

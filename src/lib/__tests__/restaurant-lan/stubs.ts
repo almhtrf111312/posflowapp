@@ -6,7 +6,7 @@ const clone=<T>(v:T):T=>JSON.parse(JSON.stringify(v));
 export const Capacitor={isNativePlatform:()=>true,getPlatform:()=> 'android'};
 const peersMap=new Map<string,{id:string;name:string;approved:boolean}>([['peer',{id:'peer',name:'سامي',approved:true}]]);
 const native={
- available:async()=>({version:2}),
+ available:async()=>({version:3}),
  read:async({ownerId,kind}:{ownerId:string;kind:string})=>clone(files.get(ownerId+kind)||{}),
  write:async({ownerId,kind,value}:{ownerId:string;kind:string;value:unknown})=>{if(failWrite)throw new Error('disk full');files.set(ownerId+kind,clone(value));},
  start:async(a:unknown)=>{calls.push({method:'start',data:a});},stop:async()=>{calls.push({method:'stop'});},heartbeat:async()=>{},
@@ -14,7 +14,8 @@ const native={
  pruneMail:async()=>{},
  approve:async({id,approve}:{id:string;approve:boolean})=>{if(approve){const p=peersMap.get(id)||{id,name:'كاشير',approved:false};peersMap.set(id,{...p,approved:true});}else{peersMap.delete(id);}},
  invitation:async()=>({}),
- autoConnect:async({ownerId,epoch,name}:{ownerId:string;epoch:string;name:string})=>{
+ autoConnect:async({ownerId,epoch,name,directHost}:{ownerId:string;epoch:string;name:string;directHost?:string})=>{
+  calls.push({method:'autoConnect',data:{directHost}});
   const conn={ownerId,epoch,host:'192.168.1.2',port:45971,pin:'a'.repeat(64)};
   const existing=(files.get(ownerId+'client')||{}) as Record<string,unknown>;
   files.set(ownerId+'client',{...existing,ownerId,epoch,connection:conn,clientId:'peer',clientToken:'secret',name,pending:Array.isArray(existing.pending)?existing.pending:[],rejected:Array.isArray(existing.rejected)?existing.rejected:[]});

@@ -11,7 +11,7 @@ export type OrderType = 'table' | 'takeaway' | 'delivery';
 export type OrderStatus = 'open' | 'sent' | 'paid' | 'cancelled';
 export type ItemStatus = 'active' | 'cancelled';
 
-export interface RestaurantTable { id: string; name: string; sortOrder: number; archived: boolean }
+export interface RestaurantTable { id: string; name: string; sortOrder: number; archived: boolean; seats?: number }
 export interface RestaurantOrder {
   id: string; orderType: OrderType; tableId: string | null; status: OrderStatus;
   customerName?: string | null; customerPhone?: string | null; deliveryAddress?: string | null; driverName?: string | null;

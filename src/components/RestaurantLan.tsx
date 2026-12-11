@@ -1,7 +1,7 @@
-// Zero-Config Restaurant LAN Boundary & Compact Status Badge.
+// Restaurant LAN lifecycle plus owner/waiter connection controls.
 // Reactive to storeType and profile changes; never locks cashiers out of POS; skips polling when inactive.
 import { type ReactNode, useEffect, useState } from 'react';
-import { Wifi, WifiOff } from 'lucide-react';
+import { Loader2, Wifi, WifiOff } from 'lucide-react';
 import { useAuth } from '@/hooks/auth-context';
 import { useUserRole } from '@/hooks/user-role-context';
 import { useLanguage } from '@/hooks/language-context';
@@ -14,9 +14,17 @@ import {
   initializeLan,
   LAN_CHANGED,
   lanStatus,
+  lanHostAddress,
+  lanApprove,
+  startLanHost,
+  startLanWaiter,
+  stopLan,
   refreshLanHostMenu,
   tickLan,
 } from '@/lib/restaurant-lan';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
@@ -24,6 +32,7 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
   const { isOwner, isLoading } = useUserRole();
   const { storeType } = useLanguage();
   const isRestaurant = storeType === 'restaurant';
+  const userId = user?.id;
   const userName = profile?.full_name || null;
 
   useEffect(() => {
@@ -32,7 +41,7 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
     if (isLoading) return;
 
     const run = async () => {
-      const owner = user ? await getOwnerIdForInsert() : '';
+      const owner = userId ? await getOwnerIdForInsert() : '';
       if (!alive) return;
 
       let snapshot;
@@ -60,7 +69,7 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
       } catch (e) {
         console.error('[RestaurantLAN] auto-init failed', e);
       }
-      if (!alive || !isRestaurant || lanStatus().mode === 'off') return;
+      if (!alive || !isRestaurant) return;
 
       const loop = async () => {
         if (!alive) return;
@@ -84,10 +93,8 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
             /* retry next cycle */
           }
         }
-        await tickLan();
-        if (alive && lanStatus().mode !== 'off') {
-          timer = setTimeout(() => void loop(), 1200);
-        }
+        if (lanStatus().mode !== 'off') await tickLan();
+        if (alive) timer = setTimeout(() => void loop(), 1200);
       };
       void loop();
     };
@@ -118,51 +125,111 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       offProducts();
     };
-  }, [user?.id, isOwner, isLoading, isRestaurant, userName]);
+  }, [userId, isOwner, isLoading, isRestaurant, userName]);
 
   return <>{children}</>;
 }
 
-/** Compact live indicator shown inside POS header / Tables panel (zero manual setup required). */
+/** Dedicated hub opt-in, same-store waiter discovery, and authenticated direct-address fallback. */
 export function RestaurantLanBadge({ className }: { className?: string }) {
   const { language } = useLanguage();
-  const isEn = language === 'en';
+  const { isOwner } = useUserRole();
+  const tx = (ar: string, en: string) => language === 'en' ? en : ar;
   const [, render] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [direct, setDirect] = useState('');
+  const [address, setAddress] = useState('');
+  const [error, setError] = useState('');
+  const st = lanStatus();
 
   useEffect(() => subscribeToEvent(LAN_CHANGED, () => render((n) => n + 1)), []);
+  useEffect(() => {
+    if (!open || st.mode !== 'host') return;
+    let alive = true;
+    lanHostAddress().then((r) => { if (alive) setAddress(r.host); }).catch(() => {});
+    return () => { alive = false; };
+  }, [open, st.mode, st.connected]);
 
-  const st = lanStatus();
-  if (st.mode === 'off') return null;
+  if (!st.ready) return null;
 
-  const isHost = st.mode === 'host';
-  const ok = st.connected;
-  const label = isHost
-    ? isEn
-      ? `Main (${st.peersCount})`
-      : st.peersCount > 0
-        ? `رئيسي (${st.peersCount})`
-        : 'رئيسي'
-    : ok
-      ? isEn
-        ? 'Linked'
-        : 'متصل بالمالك'
-      : isEn
-        ? 'Searching…'
-        : 'يبحث عن المالك…';
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try { await action(); }
+    catch (e) { setError(String((e as Error)?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const activate = async () => {
+    if (!isOwner) { await startLanWaiter(direct.trim()); return; }
+    const [r, products] = await Promise.all([loadRestaurantState(), loadProductsCloud()]);
+    const menu = products
+      .filter((p) => isItemSellable(p, 'restaurant') && !p.barcode?.startsWith('POSFLOW-RESTAURANT-'))
+      .map((p) => ({ id: p.id, name: p.name, salePrice: Number(p.salePrice) || 0, fractional: p.trackByUnit === 'bulk' }));
+    await startLanHost(restaurantView(r.state), menu);
+  };
+
+  const label = st.mode === 'off' ? tx('ربط الأجهزة', 'Connect devices')
+    : st.mode === 'host' ? tx(`رئيسي (${st.peersCount})`, `Main (${st.peersCount})`)
+    : st.waitingForApproval ? tx('بانتظار الموافقة', 'Awaiting approval') : st.connected ? tx('متصل بالرئيسي', 'Linked to main') : tx('بانتظار الرئيسي', 'Waiting for main');
 
   return (
-    <span
-      title={st.status}
-      className={cn(
-        'inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap select-none',
-        ok
-          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
-          : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30',
-        className
-      )}
-    >
-      {ok ? <Wifi className="w-3 h-3 shrink-0" /> : <WifiOff className="w-3 h-3 shrink-0 animate-pulse" />}
-      <span>{label}</span>
-    </span>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (busy) return;
+      if (next) { setDirect(st.directHost); setError(''); setAddress(''); }
+      setOpen(next);
+    }}>
+      <Button type="button" variant="outline" size="sm" className={cn('min-h-11 gap-1.5', className)} onClick={() => {
+        setDirect(st.directHost);
+        setError('');
+        setAddress('');
+        setOpen(true);
+      }}>
+        {st.connected ? <Wifi aria-hidden className="size-4 text-emerald-600" /> : <WifiOff aria-hidden className="size-4" />}
+        {label}
+      </Button>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>{tx('ربط أجهزة المطعم', 'Restaurant device connection')}</DialogTitle></DialogHeader>
+        <DialogBody className="space-y-3">
+          <p className="text-sm text-muted-foreground">{isOwner
+            ? tx('شغّل الجهاز الرئيسي على جهاز واحد فقط. وصّل الكاشير بنفس الواي فاي أو نقطة الاتصال.', 'Start the main device on only one device. Connect the cashier to the same Wi-Fi or hotspot.')
+            : tx('شغّل الجهاز الرئيسي من حساب المالك أولاً. لازم الجهازان يكونوا على نفس الشبكة وبحسابات المتجر نفسه.', 'Start the main device from the owner account first. Both devices must be on the same network and in the same store.')}</p>
+          {address && st.mode === 'host' && <p className="text-sm">{tx('عنوان الرئيسي للربط المباشر:', 'Main device address for direct connection:')} <bdi className="font-mono">{address}</bdi></p>}
+          {!isOwner && (
+            <label className="block space-y-1.5 text-sm">
+              <span>{tx('عنوان الرئيسي (اختياري إذا لم يظهر تلقائياً)', 'Main device address (optional if discovery fails)')}</span>
+              <Input dir="ltr" inputMode="decimal" placeholder="192.168.1.10" value={direct} onChange={(e) => setDirect(e.target.value)} disabled={busy} />
+            </label>
+          )}
+          {st.mode === 'host' && st.peers.some((peer) => !peer.approved) && (
+            <div className="space-y-2">
+              <p className="text-sm font-semibold">{tx('أجهزة تطلب الربط', 'Devices requesting access')}</p>
+              {st.peers.filter((peer) => !peer.approved).map((peer) => (
+                <div key={peer.id} className="flex items-center justify-between gap-2 rounded-md border px-2">
+                  <span className="min-w-0 break-words text-sm">{peer.name}</span>
+                  <Button size="sm" className="min-h-11 shrink-0" disabled={busy}
+                    onClick={() => void run(async () => { await lanApprove(peer.id, true); await tickLan(); })}>
+                    {tx('موافقة', 'Approve')}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {st.status && <p className="text-sm" role="status">{st.status}</p>}
+          {st.pending > 0 && <p className="text-sm">{tx(`${st.pending} تعديلات محفوظة على هذا الجهاز بانتظار الرئيسي`, `${st.pending} changes saved on this device, waiting for the main device`)}</p>}
+          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        </DialogBody>
+        <DialogFooter className="gap-2">
+          {!isOwner && st.mode === 'waiter' && <Button variant="outline" disabled={busy} onClick={() => void run(stopLan)}>{tx('فصل الربط', 'Disconnect')}</Button>}
+          {isOwner && st.mode === 'host'
+            ? <Button variant="outline" disabled={busy} onClick={() => void run(stopLan)}>{tx('إيقاف الرئيسي', 'Stop main device')}</Button>
+            : <Button disabled={busy} onClick={() => void run(activate)}>
+                {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                {isOwner ? tx('تشغيل هذا الجهاز كرئيسي', 'Start this device as main') : tx('البحث والاتصال', 'Find and connect')}
+              </Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

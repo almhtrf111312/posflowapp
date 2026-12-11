@@ -6,6 +6,7 @@ import android.view.WindowManager;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.*;
+import java.io.IOException;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -50,7 +51,7 @@ public class RestaurantLanPlugin extends Plugin {
  }
 
  @PluginMethod public void available(PluginCall c) {
-  c.resolve(new JSObject().put("version", 2));
+  c.resolve(new JSObject().put("version", 3));
  }
 
  @PluginMethod public void read(PluginCall c) {
@@ -68,7 +69,7 @@ public class RestaurantLanPlugin extends Plugin {
   work(io, c, () -> {
    String o = owner(c);
    String lanSecret = c.getString("lanSecret", "");
-   RestaurantLanService.wifi(getContext());
+   RestaurantLanService.address(getContext());
    Intent i = new Intent(getContext(), RestaurantLanService.class)
     .putExtra("ownerId", o)
     .putExtra("lanSecret", lanSecret);
@@ -76,6 +77,10 @@ public class RestaurantLanPlugin extends Plugin {
    setKeepScreenOn(true);
    return new JSONObject();
   });
+ }
+
+ @PluginMethod public void hostAddress(PluginCall c) {
+  work(io, c, () -> new JSONObject().put("host", RestaurantLanService.address(getContext())));
  }
 
  @PluginMethod public void stop(PluginCall c) {
@@ -164,7 +169,7 @@ public class RestaurantLanPlugin extends Plugin {
    String name = c.getString("name", "كاشير");
    if (lanSecret.length() < 32) throw new SecurityException("مفتاح الشبكة غير محفوظ؛ سجّل الدخول بالإنترنت مرة واحدة");
 
-   JSONObject found = discoverOwnerUdp(o, lanSecret);
+   JSONObject found = discoverOwnerUdp(o, lanSecret, c.getString("directHost", ""));
    if (found == null) throw new IllegalStateException("لم يُعثر على جهاز المالك على شبكة الواي فاي");
    if (!epoch.equals(found.optString("epoch"))) throw new SecurityException("بيانات المتجر مختلفة؛ حدّث الجهازين بالإنترنت");
 
@@ -208,7 +213,7 @@ public class RestaurantLanPlugin extends Plugin {
   });
  }
 
- private JSONObject discoverOwnerUdp(String ownerId, String lanSecret) throws Exception {
+ private JSONObject discoverOwnerUdp(String ownerId, String lanSecret, String directHost) throws Exception {
   android.net.Network wifi = RestaurantLanService.wifi(getContext());
   String expectedHash = RestaurantLanService.sha256Hex(ownerId);
   String nonce = RestaurantLanService.token();
@@ -222,12 +227,31 @@ public class RestaurantLanPlugin extends Plugin {
    wifi.bindSocket(ds);
    ds.setBroadcast(true);
    ds.setSoTimeout(2200);
-   InetAddress subnetBcast = RestaurantLanService.broadcastAddress(getContext());
-   ds.send(new DatagramPacket(payload, payload.length, subnetBcast, RestaurantLanService.UDP_DISCOVERY_PORT));
-   InetAddress globalBcast = InetAddress.getByName("255.255.255.255");
-   if (!globalBcast.equals(subnetBcast)) {
-    ds.send(new DatagramPacket(payload, payload.length, globalBcast, RestaurantLanService.UDP_DISCOVERY_PORT));
+   java.util.Set<InetAddress> destinations = new java.util.LinkedHashSet<>();
+   if (!directHost.isEmpty()) {
+    if (!directHost.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new SecurityException("Local IPv4 only");
+    InetAddress direct = InetAddress.getByName(directHost);
+    if (!RestaurantLanService.localPeer(getContext(), direct)) throw new SecurityException("العنوان خارج شبكة الواي فاي المحلية");
+    destinations.add(direct);
+   } else {
+    // A hotspot may drop broadcasts but still accept unicast to its gateway/host.
+    android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+    android.net.LinkProperties link = cm.getLinkProperties(wifi);
+    if (link != null) for (android.net.RouteInfo route : link.getRoutes()) {
+     InetAddress gw = route.getGateway();
+     if (route.isDefaultRoute() && RestaurantLanService.localPeer(getContext(), gw)) destinations.add(gw);
+    }
+    destinations.add(RestaurantLanService.broadcastAddress(getContext()));
+    destinations.add(InetAddress.getByName("255.255.255.255"));
    }
+   boolean sent = false;
+   for (InetAddress destination : destinations) {
+    try {
+     ds.send(new DatagramPacket(payload, payload.length, destination, RestaurantLanService.UDP_DISCOVERY_PORT));
+     sent = true;
+    } catch (IOException ignored) { /* another destination may work */ }
+   }
+   if (!sent) throw new IOException("تعذّر البحث على شبكة الواي فاي");
 
    byte[] buf = new byte[2048];
    long deadline = SystemClock.elapsedRealtime() + 2400;
@@ -240,6 +264,7 @@ public class RestaurantLanPlugin extends Plugin {
      if (parsed.optInt("v") != 2) continue;
      if (!RestaurantLanService.equal(expectedHash, parsed.optString("ownerHash"))) continue;
      if (!RestaurantLanService.equal(nonce, parsed.optString("nonce"))) continue;
+     if (!resp.getAddress().getHostAddress().equals(parsed.optString("host"))) continue;
 
      // Verify authenticated HMAC signature before trusting host/port/pin (blocks LAN MitM/TOFU poisoning)
      String expectedSig = RestaurantLanService.hmacSha256Hex(

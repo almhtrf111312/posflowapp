@@ -17,6 +17,8 @@ import {
   LAN_CHANGED,
   lanStatus,
   lockLanOrder,
+  readRestaurantTableSeats,
+  saveRestaurantTableSeats,
   type IncomingTableTicket,
 } from '@/lib/restaurant-lan';
 import { printRestaurantOrderTicket } from '@/lib/restaurant-ticket-print';
@@ -84,6 +86,25 @@ function minutesSince(iso: string | null | undefined): number | null {
   return Number.isFinite(t) ? Math.max(0, Math.floor((deviceNowMs() - t) / 60000)) : null;
 }
 
+/** Physical arrangement, independent of text direction. */
+function TableDrawing({ seats }: { seats?: number }) {
+  const count = seats && Number.isInteger(seats) && seats >= 1 && seats <= 12 ? seats : 0;
+  const top = Math.ceil(count / 2);
+  const bottom = Math.floor(count / 2);
+  const row = (n: number, y: number) => Array.from({ length: n }, (_, i) => ({
+    x: 28 + (i - (n - 1) / 2) * 8, y,
+  }));
+  const chairs = count === 3 ? [{ x: 28, y: 6 }, { x: 10, y: 20 }, { x: 46, y: 20 }]
+    : [...row(top, 6), ...row(bottom, 34)];
+  return (
+    <svg viewBox="0 0 56 40" className="w-12 h-8 shrink-0 text-muted-foreground" fill="none" aria-hidden="true">
+      <rect x="16" y="12" width="24" height="16" rx="5" fill="currentColor" opacity="0.12" />
+      <rect x="16" y="12" width="24" height="16" rx="5" stroke="currentColor" strokeWidth="1.5" />
+      {chairs.map(({ x, y }) => <rect key={`${x},${y}`} x={x - 2.5} y={y - 2.5} width="5" height="5" rx="1.2" fill="currentColor" />)}
+    </svg>
+  );
+}
+
 export interface RestaurantTablesPanelProps {
   /** Called right after loading a table order into the POS cart so POS switches to the Sale tab. */
   onPayInPos: () => void;
@@ -107,6 +128,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
   const [base, setBase] = useState<RestaurantState>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const addingItem = useRef(false);
   const [, setTick] = useState(0);
   const [lanVersion, setLanVersion] = useState(0);
   const [incomingTickets, setIncomingTickets] = useState<IncomingTableTicket[]>(() => getIncomingTableTickets());
@@ -115,7 +137,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [qty, setQty] = useState(1);
-  const [tableDialog, setTableDialog] = useState<{ mode: 'add' | 'rename'; id?: string; name: string } | null>(null);
+  const [tableDialog, setTableDialog] = useState<{ mode: 'add' | 'rename'; id?: string; name: string; seats: string } | null>(null);
   const [confirmArchiveTable, setConfirmArchiveTable] = useState<{ id: string; name: string } | null>(null);
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -146,7 +168,6 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
       subscribeToEvent(LAN_CHANGED, () => {
         setLanVersion((n) => n + 1);
         setIncomingTickets(getIncomingTableTickets());
-        reloadSoon();
       }),
       subscribeToEvent(EVENTS.SYNC_QUEUE_UPDATED, reloadSoon),
       subscribeToEvent(EVENTS.PRODUCTS_UPDATED, () => {
@@ -184,7 +205,10 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
     };
   }, [tipPeriod]);
 
-  const view = useMemo(() => restaurantView(base), [base]);
+  const view = useMemo(() => {
+    void lanVersion;
+    return restaurantView(base);
+  }, [base, lanVersion]);
   const board = useMemo(() => tableBoard(view), [view]);
 
   const sellable = useMemo(() => {
@@ -235,7 +259,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
         } else if (r === 'queued') {
           showSmartToast({
             type: 'info',
-            title: isOwner ? tx('حُفظ على الجهاز', 'Saved locally') : tx('أُرسل إلى جهاز المالك', 'Sent to owner device'),
+            title: isOwner ? tx('حُفظ على الجهاز', 'Saved locally') : tx('حُفظ على الجهاز بانتظار المزامنة', 'Saved on this device, awaiting sync'),
           } as never);
         } else if (done) {
           showSmartToast({ type: 'success', title: done } as never);
@@ -257,49 +281,45 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
   );
 
   const addItem = async (p: Pick<Product, 'id' | 'name' | 'salePrice'>) => {
-    if (!openCard) return;
-    let orderId = activeOrder?.id;
-    let openedHere = false;
-    if (!orderId) {
-      const newId = crypto.randomUUID();
-      const ok = await act(() =>
-        runRestaurantOp({ kind: 'order_open', id: newId, orderType: 'table', tableId: openCard.table.id, openedByName: myName })
-      );
-      if (!ok) return;
-      orderId = newId;
-      openedHere = true;
-      setActiveOrderId(newId);
-    }
+    if (!openCard || addingItem.current || isActiveOrderLocked) return;
+    addingItem.current = true;
+    const tableId = openCard.table.id;
+    const existingOrderId = activeOrder?.id ?? activeOrderId;
+    const oid = existingOrderId ?? crypto.randomUUID();
     const id = crypto.randomUUID();
-    const oid = orderId;
-    const added = await act(() =>
-      runRestaurantOp({
-        kind: 'item_add',
-        id,
-        orderId: oid,
-        productId: p.id,
-        productName: p.name,
-        unitPrice: Number(p.salePrice) || 0,
-        quantity: qty,
-        addedByName: myName,
-      })
-    );
-    if (!added && openedHere) {
-      try {
-        await runRestaurantOp({ kind: 'order_cancel', id: oid, reason: 'rollback-empty' });
-      } catch {
-        /* ignore rollback failure */
-      }
-      setActiveOrderId(null);
-      return;
+    try {
+      const ok = await act(async () => {
+        if (!existingOrderId) {
+          await runRestaurantOp({ kind: 'order_open', id: oid, orderType: 'table', tableId, openedByName: myName });
+          setActiveOrderId(oid);
+        }
+        try {
+          const result = await runRestaurantOp({
+            kind: 'item_add', id, orderId: oid, productId: p.id, productName: p.name,
+            unitPrice: Number(p.salePrice) || 0, quantity: qty, addedByName: myName,
+          });
+          // Refetch while controls remain disabled so Save always reflects the saved lines.
+          await reload().catch((e) => console.error('[Restaurant] reload after save:', e));
+          return result;
+        } catch (e) {
+          if (!existingOrderId) {
+            await runRestaurantOp({ kind: 'order_cancel', id: oid, reason: 'rollback-empty' }).catch(() => {});
+            setActiveOrderId(null);
+          }
+          throw e;
+        }
+      });
+      if (ok) setQty(1);
+    } finally {
+      addingItem.current = false;
     }
-    setQty(1);
   };
 
   const saveTable = async () => {
     if (!tableDialog) return;
     const name = tableDialog.name.trim();
-    if (!name) return;
+    const seats = Number(tableDialog.seats);
+    if (!name || !Number.isInteger(seats) || seats < 1 || seats > 12) return;
     const duplicate = board.some(
       (b) => b.table.id !== tableDialog.id && b.table.name.trim().toLowerCase() === name.toLowerCase()
     );
@@ -310,13 +330,17 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
       } as never);
       return;
     }
-    const ok =
-      tableDialog.mode === 'add'
-        ? await act(
-            () => runRestaurantOp({ kind: 'table_add', id: crypto.randomUUID(), name, sortOrder: (board.at(-1)?.table.sortOrder ?? 0) + 1 }),
-            tx('أضيفت الطاولة', 'Table added')
-          )
-        : await act(() => runRestaurantOp({ kind: 'table_rename', id: tableDialog.id as string, name }), tx('تم تغيير الاسم', 'Renamed'));
+    const id = tableDialog.id ?? crypto.randomUUID();
+    const ok = await act(async () => {
+      let result: RestaurantSubmitResult = 'done';
+      if (tableDialog.mode === 'add') {
+        result = await runRestaurantOp({ kind: 'table_add', id, name, sortOrder: (board.at(-1)?.table.sortOrder ?? 0) + 1 });
+      } else if (name !== board.find((c) => c.table.id === id)?.table.name) {
+        result = await runRestaurantOp({ kind: 'table_rename', id, name });
+      }
+      if (result !== 'unchanged') await saveRestaurantTableSeats(id, seats);
+      return result;
+    }, tableDialog.mode === 'add' ? tx('أضيفت الطاولة', 'Table added') : tx('حُفظت إعدادات الطاولة', 'Table settings saved'));
     if (ok) setTableDialog(null);
   };
 
@@ -547,7 +571,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
               <Percent className="w-4 h-4 me-1" />
               {servicePct > 0 ? `${servicePct}%` : tx('الخدمة', 'Service')}
             </Button>
-            <Button size="sm" onClick={() => setTableDialog({ mode: 'add', name: '' })} disabled={busy}>
+            <Button size="sm" onClick={() => setTableDialog({ mode: 'add', name: '', seats: '4' })} disabled={busy}>
               <Plus className="w-4 h-4 me-1" />
               {tx('إضافة طاولة', 'Add table')}
             </Button>
@@ -610,49 +634,56 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
         <div className="text-center text-muted-foreground py-16 border rounded-2xl space-y-3">
           <p>{isOwner ? tx('لا توجد طاولات بعد. أضف أول طاولة من هنا.', 'No tables yet. Add your first table.') : tx('لا توجد طاولات بعد. يضيفها المالك.', 'No tables yet. The owner adds them.')}</p>
           {isOwner && (
-            <Button onClick={() => setTableDialog({ mode: 'add', name: '' })}>
+            <Button onClick={() => setTableDialog({ mode: 'add', name: '', seats: '4' })}>
               <Plus className="w-4 h-4 me-1" />
               {tx('إضافة أول طاولة', 'Add first table')}
             </Button>
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
           {board.map((card) => {
             const mins = minutesSince(card.since);
             const lines = card.openOrders.reduce(
               (n, o) => n + view.items.filter((i) => i.orderId === o.id && i.status === 'active').length,
               0
             );
+            const seats = card.table.seats ?? readRestaurantTableSeats(card.table.id);
             return (
               <div
                 key={card.table.id}
-                onClick={() => {
-                  setOpenTableId(card.table.id);
-                  setActiveOrderId(card.openOrders[0]?.id ?? null);
-                  setSearch('');
-                  setQty(1);
-                }}
                 className={cn(
-                  'relative rounded-2xl border-2 p-3.5 min-h-[118px] cursor-pointer transition-all hover:shadow-sm active:scale-[0.99]',
+                  'relative rounded-xl border-2 px-2.5 py-1.5 min-h-[5.5rem] transition-colors hover:shadow-sm',
                   card.busy
                     ? 'border-orange-500 bg-orange-50/80 dark:bg-orange-950/30'
                     : 'border-emerald-500/50 bg-emerald-50/50 dark:bg-emerald-950/20'
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-bold text-base md:text-lg break-words">{card.table.name}</span>
+                <button type="button" aria-label={tx(`طلب طاولة ${card.table.name}`, `Order for table ${card.table.name}`)}
+                  className="absolute inset-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  onClick={() => {
+                    setOpenTableId(card.table.id);
+                    setActiveOrderId(card.openOrders[0]?.id ?? null);
+                    setSearch('');
+                    setQty(1);
+                  }}
+                />
+                <div className="flex items-center justify-between gap-1">
+                  <div className="min-w-0">
+                      <div className="font-bold text-sm break-words">{card.table.name}</div>
+                      <div className="text-xs text-muted-foreground">{seats ? tx(`الكراسي: ${seats}`, `Seats: ${seats}`) : tx('عدد الكراسي غير محدد', 'Seats not set')}</div>
+                  </div>
                   {isOwner && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0">
+                        <Button variant="ghost" size="icon" className="relative z-10 size-11 shrink-0" aria-label={tx('خيارات الطاولة', 'Table options')}>
                           <MoreVertical className="w-4 h-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenuItem onClick={() => setTableDialog({ mode: 'rename', id: card.table.id, name: card.table.name })}>
+                        <DropdownMenuItem onClick={() => setTableDialog({ mode: 'rename', id: card.table.id, name: card.table.name, seats: seats?.toString() ?? '' })}>
                           <Pencil className="w-4 h-4 me-2" />
-                          {tx('تغيير الاسم', 'Rename')}
+                          {tx('تعديل الاسم والكراسي', 'Edit name and seats')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           disabled={card.busy}
@@ -666,18 +697,21 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                     </DropdownMenu>
                   )}
                 </div>
-                <Badge variant={card.busy ? 'default' : 'secondary'} className={cn('mt-1.5', card.busy && 'bg-orange-500')}>
-                  {card.busy ? tx('مشغولة', 'Busy') : tx('متاحة', 'Free')}
-                </Badge>
-                {card.busy && (
-                  <div className="mt-2 text-sm space-y-0.5">
-                    <div className="font-bold tabular-nums">{money(card.total)}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {tx(`${lines} صنف`, `${lines} items`)}
-                      {mins !== null ? ` · ${tx(`منذ ${mins} د`, `${mins}m`)}` : ''}
-                    </div>
+                <div className="flex items-end justify-between gap-1">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <Badge variant={card.busy ? 'default' : 'secondary'} className={cn('text-xs', card.busy && 'bg-orange-500 text-black')}>
+                    {card.busy ? tx('مشغولة', 'Busy') : tx('متاحة', 'Free')}
+                  </Badge>
+                  {card.busy && <span className="font-bold text-sm tabular-nums">{money(card.total)}</span>}
+                </div>
+                {card.busy && <div className="text-xs text-muted-foreground">
+                  {tx(`${lines} صنف`, `${lines} items`)}
+                  {mins !== null ? ` · ${tx(`منذ ${mins} د`, `${mins}m`)}` : ''}
+                      </div>}
                   </div>
-                )}
+                  <TableDrawing seats={seats} />
+                </div>
               </div>
             );
           })}
@@ -688,7 +722,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
       <Dialog
         open={!!openCard}
         onOpenChange={(v) => {
-          if (!v) {
+          if (!v && !busy && !addingItem.current) {
             setOpenTableId(null);
             setActiveOrderId(null);
           }
@@ -698,7 +732,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <UtensilsCrossed className="w-5 h-5" />
-              {openCard?.table.name}
+              {tx('طلب الطاولة', 'Table order')}: {openCard?.table.name}
               {activeOrder?.openedByName ? (
                 <span className="text-sm font-normal text-muted-foreground">· {activeOrder.openedByName}</span>
               ) : null}
@@ -766,7 +800,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                 </div>
                 {!isOwner && (
                   <div className="text-xs text-muted-foreground">
-                    {tx('الطلبات تُرسل تلقائياً لجهاز المالك للطباعة والقبض.', 'Orders are sent automatically to the owner device for printing and payment.')}
+                    {tx('تُحفظ الإضافات أولاً على هذا الجهاز، وتصل للرئيسي عند الاتصال. الحفظ لا يطبع الطلب ولا يقبضه.', 'Items are saved on this device first and reach the main device when linked. Saving does not print or take payment.')}
                   </div>
                 )}
               </div>
@@ -796,7 +830,7 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
                   {sellable.map((p) => (
                     <button
                       key={p.id}
-                      disabled={busy}
+                      disabled={busy || isActiveOrderLocked}
                       className="rounded-xl border p-2.5 text-start hover:bg-muted active:scale-[0.98] transition-all disabled:opacity-50"
                       onClick={() => void addItem(p)}
                     >
@@ -812,6 +846,23 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
             </div>
           </DialogBody>
           <DialogFooter className="flex-wrap gap-2">
+            <Button
+              className="min-h-11"
+              disabled={busy || !activeOrder || !activeItems.some((i) => i.status === 'active')}
+              onClick={() => {
+                if (addingItem.current) return;
+                setOpenTableId(null);
+                setActiveOrderId(null);
+                showSmartToast({
+                  type: 'success',
+                  title: tx('حُفظ طلب الطاولة', 'Table order saved'),
+                  description: tx('الطاولة تبقى مشغولة. لم يتم القبض أو الطباعة.', 'The table remains occupied. No payment or printing.'),
+                } as never);
+              }}
+            >
+              <Check className="size-4 me-1" aria-hidden />
+              {tx('حفظ طلب الطاولة', 'Save table order')}
+            </Button>
             {activeOrder && (
               <>
                 {isOwner && (
@@ -874,10 +925,18 @@ export function RestaurantTablesPanel({ onPayInPos }: RestaurantTablesPanelProps
               onChange={(e) => setTableDialog((d) => (d ? { ...d, name: e.target.value } : d))}
               onKeyDown={(e) => { if (e.key === 'Enter') void saveTable(); }}
             />
+            <label className="block space-y-1.5 text-sm">
+              <span>{tx('عدد الكراسي', 'Number of seats')}</span>
+              <select className="w-full min-h-11 rounded-md border bg-background px-3" value={tableDialog?.seats ?? ''}
+                onChange={(e) => setTableDialog((d) => d ? { ...d, seats: e.target.value } : d)}>
+                <option value="" disabled>{tx('اختر العدد', 'Choose a seat count')}</option>
+                {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+              </select>
+            </label>
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTableDialog(null)}>{tx('إلغاء', 'Cancel')}</Button>
-            <Button disabled={busy || !tableDialog?.name.trim()} onClick={() => void saveTable()}>{tx('حفظ', 'Save')}</Button>
+            <Button disabled={busy || !tableDialog?.name.trim() || !tableDialog.seats} onClick={() => void saveTable()}>{tx('حفظ', 'Save')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

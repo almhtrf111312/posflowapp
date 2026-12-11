@@ -188,7 +188,7 @@ public class RestaurantLanService extends Service {
       String nonce = req.optString("nonce", "");
       if (nonce.length() < 16 || nonce.length() > 80) continue;
 
-      String hostIp = address(this);
+      String hostIp = address(this, packet.getAddress());
       int port = socket.getLocalPort();
       String pin = LanTls.fingerprint(LanTls.keys().getCertificate(LanTls.ALIAS).getEncoded());
       String hubEpoch = LanFiles.read(this, owner, "hub").optString("epoch");
@@ -236,15 +236,56 @@ public class RestaurantLanService extends Service {
   throw new IllegalStateException("اتصل بشبكة واي فاي خاصة، حتى لو بلا إنترنت");
  }
 
- static String address(Context c) {
+ private static final class LocalLink {
+  final InetAddress address;
+  final int prefix;
+  LocalLink(InetAddress address, int prefix) { this.address = address; this.prefix = prefix; }
+ }
+
+ private static List<LocalLink> privateLinks(Context c) {
+  List<LocalLink> local = new ArrayList<>();
   ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
-  LinkProperties p = cm.getLinkProperties(wifi(c));
-  if (p != null) {
-   for (LinkAddress a : p.getLinkAddresses()) {
-    if (a.getAddress() instanceof Inet4Address && a.getAddress().isSiteLocalAddress()) return a.getAddress().getHostAddress();
+  try {
+   LinkProperties p = cm.getLinkProperties(wifi(c));
+   if (p != null) for (LinkAddress a : p.getLinkAddresses()) local.add(new LocalLink(a.getAddress(), a.getPrefixLength()));
+  } catch (Exception ignored) {}
+  // Hotspot hosts may not have a client Wi-Fi Network. Never use mobile/VPN interfaces.
+  try {
+   for (NetworkInterface iface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+    if (!iface.isUp() || !iface.getName().matches("(?i)(wlan|ap|softap|swlan)[0-9]+")) continue;
+    for (InterfaceAddress a : iface.getInterfaceAddresses()) {
+     if (a.getAddress() instanceof Inet4Address && a.getAddress().isSiteLocalAddress()
+       && a.getNetworkPrefixLength() > 0) local.add(new LocalLink(a.getAddress(), a.getNetworkPrefixLength()));
+    }
    }
+  } catch (Exception ignored) {}
+  return local;
+ }
+
+ private static boolean privateV4(InetAddress a) {
+  return a instanceof Inet4Address && a.isSiteLocalAddress();
+ }
+
+ private static boolean onSubnet(LocalLink link, InetAddress remote) {
+  if (!privateV4(link.address) || !privateV4(remote) || link.prefix < 1) return false;
+  byte[] x = link.address.getAddress(), y = remote.getAddress();
+  int bits = link.prefix;
+  for (int j = 0; j < 4; j++, bits -= 8) {
+   int mask = bits >= 8 ? 255 : bits <= 0 ? 0 : (255 << (8 - bits)) & 255;
+   if ((x[j] & mask) != (y[j] & mask)) return false;
   }
-  throw new IllegalStateException("لا يوجد عنوان واي فاي محلي");
+  return true;
+ }
+
+ static String address(Context c) {
+  return address(c, null);
+ }
+
+ private static String address(Context c, InetAddress peer) {
+  for (LocalLink a : privateLinks(c)) {
+   if (privateV4(a.address) && (peer == null || onSubnet(a, peer))) return a.address.getHostAddress();
+  }
+  throw new IllegalStateException("لا يوجد عنوان محلي للواي فاي أو نقطة الاتصال");
  }
 
  static InetAddress broadcastAddress(Context c) throws Exception {
@@ -272,25 +313,7 @@ public class RestaurantLanService extends Service {
  }
 
  static boolean localPeer(Context c, InetAddress a) {
-  if (!(a instanceof Inet4Address) || !a.isSiteLocalAddress()) return false;
-  ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
-  try {
-   LinkProperties p = cm.getLinkProperties(wifi(c));
-   if (p != null) {
-    for (LinkAddress l : p.getLinkAddresses()) {
-     if (!(l.getAddress() instanceof Inet4Address)) continue;
-     byte[] x = l.getAddress().getAddress(), y = a.getAddress();
-     int bits = l.getPrefixLength();
-     boolean same = true;
-     for (int j = 0; j < 4; j++) {
-      int mask = bits >= 8 ? 255 : bits <= 0 ? 0 : (255 << (8 - bits)) & 255;
-      if ((x[j] & mask) != (y[j] & mask)) same = false;
-      bits -= 8;
-     }
-     if (same) return true;
-    }
-   }
-  } catch (Exception ignored) {}
+  for (LocalLink link : privateLinks(c)) if (onSubnet(link, a)) return true;
   return false;
  }
 

@@ -2566,7 +2566,7 @@ export default function POS() {
   const tableCart = tableDraft && {
     tableName: tableDraft.tableName,
     lines: tableDraft.lines,
-    saved: tableSavedLines,
+    saved: tableSavedLines.filter(line => line.orderId === (tableDraft.orderId ?? tableDraft.draftOrderId)),
     busy: tableSaving,
     frozen: Boolean(tableDraft.frozen),
     locked: tableOrderLocked,

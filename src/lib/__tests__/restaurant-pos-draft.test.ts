@@ -40,6 +40,15 @@ async function main() {
   await assert.rejects(confirmPosTableDraft({ ...a, orderId: 'ob' }, null, state, submit), /Order changed/);
   await assert.rejects(confirmPosTableDraft({ ...a, draftOrderId: 'new-order' }, null, state, submit), /Another device/);
   assert.equal(operations.length, before);
+  let attempts = 0;
+  await assert.rejects(confirmPosTableDraft({ ...a, orderId: 'oa', lines: [{ ...tea, id: 'unseen-tea' }] }, null, state, async () => {
+    attempts++;
+    return 'unchanged';
+  }), /Save not confirmed/);
+  assert.equal(attempts, 1);
+  assert.equal(await confirmPosTableDraft(a, 'Waiter', state, async () => {
+    throw new Error('known stable IDs must not be sent again');
+  }), 'done');
   console.log('Restaurant POS drafts: OK (scope, retry, busy table, stale order, no financial ops)');
 }
 

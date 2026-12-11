@@ -44,8 +44,8 @@ import { usePOSShortcuts } from '@/hooks/use-keyboard-shortcuts';
 
 import { getCurrentStoreType, getVisibleSections } from '@/lib/store-type-config';
 import { isItemCounted, isItemSellable, type ItemKind } from '@/lib/restaurant-items';
-import { loadRestaurantState, restaurantView, runRestaurantOp, takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
-import { RESTAURANT_SYSTEM_BARCODES, type RestaurantOrderItem } from '@/lib/restaurant-orders';
+import { loadRestaurantState, pendingRestaurantOps, restaurantView, runRestaurantOp, takeRestaurantPayRequest, RESTAURANT_PAY_EVENT } from '@/lib/cloud/restaurant-cloud';
+import { RESTAURANT_SYSTEM_BARCODES, type RestaurantOrderItem, type RestaurantState } from '@/lib/restaurant-orders';
 import { appendPosTableLine, confirmPosTableDraft, type PosTableDraft, type PosTableTarget } from '@/lib/restaurant-pos-draft';
 import { TableOrderCart } from '@/components/pos/TableOrderCart';
 import { fromUsd } from '@/lib/money-engine';
@@ -1664,13 +1664,14 @@ export default function POS() {
   useEffect(() => {
     if (!tableDraftKey || !tableDraft) return;
     let current = true;
-    const refresh = () => void loadRestaurantState().then(({ state }) => {
-      if (!current) return;
-      const view = restaurantView(state);
+    let base: RestaurantState | null = null;
+    const refresh = () => {
+      if (!current || !base) return;
+      const view = restaurantView(base);
       const id = tableDraft.orderId ?? tableDraft.draftOrderId;
       setTableSavedLines(view.items.filter(i => i.orderId === id && i.status === 'active'));
-    }).catch(() => {});
-    refresh();
+    };
+    void loadRestaurantState().then(({ state }) => { base = state; refresh(); }).catch(() => {});
     const off = subscribeToEvent(LAN_CHANGED, refresh);
     return () => { current = false; off(); };
     // This tracks the selected order, not each item the user stages.
@@ -1730,7 +1731,21 @@ export default function POS() {
     try {
       const { state } = await loadRestaurantState();
       const current = restaurantView(state);
-      if (lanStatus().hub?.lockedOrders.includes(tableDraft.orderId ?? tableDraft.draftOrderId)) {
+      const orderId = tableDraft.orderId ?? tableDraft.draftOrderId;
+      const ids = new Set([orderId, ...tableDraft.lines.map(line => line.id)]);
+      const assertNoLanRefusal = () => {
+        const status = lanStatus();
+        const rejection = status.rejected.find(receipt => ids.has(receipt.opId));
+        if (rejection) throw new Error(rejection.error);
+        for (const id of ids) {
+          const receipt = status.hub?.receipts[id];
+          if (receipt?.error || receipt?.cloud === 'refused') {
+            throw new Error(receipt.error || tableTx('رُفض تثبيت الطلب', 'Order confirmation was refused'));
+          }
+        }
+        return status;
+      };
+      if (assertNoLanRefusal().hub?.lockedOrders.includes(orderId)) {
         throw new Error(tableTx('الطلب قيد الدفع', 'Order is being paid'));
       }
       const result = await confirmPosTableDraft(tableDraft, profile?.full_name || null, current, async (op, id, expectedOwnerId) => {
@@ -1738,6 +1753,9 @@ export default function POS() {
         setTableDrafts((prev) => ({ ...prev, [tableDraftKey]: { ...tableDraft, frozen: true } }));
         return runRestaurantOp(op, id, expectedOwnerId);
       });
+      const status = assertNoLanRefusal();
+      const queued = result === 'queued' || (status.mode === 'waiter' && status.pending > 0) ||
+        pendingRestaurantOps().some(op => op.ownerId === tableDraft.ownerId && ids.has(op.opId));
       setTableDrafts((prev) => {
         const next = { ...prev };
         delete next[tableDraftKey];
@@ -1746,7 +1764,7 @@ export default function POS() {
       setTableDraftKey(null);
       setTableCartOpen(false);
       setRestaurantTab('tables');
-      if (result === 'queued') showToast.info(tableTx('تثبّت على هذا الجهاز بانتظار المزامنة', 'Confirmed on this device, awaiting sync'));
+      if (queued) showToast.info(tableTx('تثبّت على هذا الجهاز بانتظار المزامنة', 'Confirmed on this device, awaiting sync'));
       else showToast.success(tableTx('تم تثبيت طلب الطاولة', 'Table order confirmed'));
     } catch (error) {
       showToast.error(error instanceof Error ? error.message : tableTx('تعذّر تثبيت الطلب', 'Unable to confirm order'));
@@ -2538,9 +2556,9 @@ export default function POS() {
   const cartItemsCount = tableDraft
     ? tableDraft.lines.reduce((sum, line) => sum + line.quantity, 0)
     : cart.reduce((sum, item) => sum + item.quantity, 0);
-  const tableProducts = tableDraft
+  const tableProducts = useMemo(() => tableDraft
     ? products.filter(product => !Object.values(RESTAURANT_SYSTEM_BARCODES).includes(product.barcode ?? ''))
-    : products;
+    : products, [products, Boolean(tableDraft)]);
   const tableFallbackProducts: POSProduct[] = tableDraft && !tableProducts.length
     ? tableMenu.map(({ id, name, salePrice }) => ({ id, name, price: salePrice, quantity: 0, itemKind: 'dish' }))
     : [];
@@ -2931,7 +2949,7 @@ export default function POS() {
           (-translate-x-1/2), so the button jumped half its width to the side under the finger and the release landed on
           the product. It is now centred without a transform (inset-x-0 mx-auto), and ::before adds a 12px touch margin. */}
 
-      {(isMobile || isTablet) && !(isRestaurantStore && restaurantTab === 'tables') && (cartItemsCount > 0 || Boolean(tableDraft)) && (
+      {(tableDraft ? isMobile : isMobile || isTablet) && !(isRestaurantStore && restaurantTab === 'tables') && (cartItemsCount > 0 || Boolean(tableDraft)) && (
 
         <Button
 

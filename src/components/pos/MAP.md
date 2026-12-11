@@ -17,8 +17,8 @@ Omitted as noise: `integrations/supabase/client`, `lib/utils`.
 | `ProductGrid.tsx` | POS product grid (incrementally rendered). | ProductGrid | components/BarcodeScanner, ProductDetailsDialog, components/products/DualUnitDisplay, components/products/ProductImage, hooks/language-context, lib/demo-data, lib/money-engine, lib/restaurant-items (+5) |
 | `RestaurantDeliveryDrawer.tsx` | POS takeaway and delivery order drawer with wholesale unit unpacking | RestaurantDeliveryButton · 2 types | components/RestaurantDrivers, hooks/auth-context, hooks/language-context, hooks/use-smart-toast, hooks/user-role-context, lib/cloud/products-cloud, lib/cloud/restaurant-cloud, lib/currencies (+6) |
 | `RestaurantTablesPanel.tsx` | Compact restaurant table board, order management, incoming tickets, and POS payment handoff | RestaurantTablesPanel · 1 types | components/RestaurantDrivers, components/RestaurantLan, hooks/auth-context, hooks/language-context, hooks/use-smart-toast, hooks/user-role-context, lib/cloud/products-cloud, lib/cloud/restaurant-cloud (+9) |
-| `TableOrderCart.tsx` | Table-labeled cart for confirming restaurant orders without checkout. | TableOrderCart | ui/* |
 | `ScannedProductDialog.tsx` | Dialog for a scanned product. | ScannedProductDialog | hooks/language-context, lib/product-units, lib/store-type-config, ui/* |
 | `SerialPickerDialog.tsx` | Serial-number picker for a sale line. | SerialPickerDialog · 1 types | lib/serials-store, ui/* |
+| `TableOrderCart.tsx` | Table-labeled cart for confirming restaurant orders without checkout. | TableOrderCart | ui/* |
 | `VariantPickerDialog.tsx` | Product variant picker. | VariantPickerDialog | hooks/language-context, lib/product-units, ui/* |
 | `use-sync-state.ts` | Sync state hook used by the POS cart panel. | useSyncState | lib/notification-events-config, lib/sonner-bridge, lib/subscription-lock, lib/sync-queue |

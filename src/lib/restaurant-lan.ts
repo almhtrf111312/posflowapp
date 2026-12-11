@@ -50,7 +50,7 @@ interface NativeLan {
   stop(): Promise<void>;
   heartbeat(a: { ownerId: string }): Promise<void>;
   hostAddress(): Promise<{ host: string }>;
-  diagnostics(): Promise<{ listening: boolean; udpActive: boolean; nsdActive: boolean }>;
+  diagnostics(): Promise<{ listening: boolean; udpActive: boolean; nsdActive: boolean; lastError?: string }>;
   invitation(a: { ownerId: string }): Promise<Record<string, unknown>>;
   connect(a: { ownerId: string; invitation: string; name: string }): Promise<Reply>;
   autoConnect(a: { ownerId: string; lanSecret: string; epoch: string; name: string; directHost?: string; credential?: string }): Promise<Reply>;

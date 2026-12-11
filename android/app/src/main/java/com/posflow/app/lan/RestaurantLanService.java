@@ -48,13 +48,15 @@ public class RestaurantLanService extends Service {
  private NsdManager nsd;
  private NsdManager.RegistrationListener registration;
  volatile boolean nsdRegistered;
+ volatile String lastHandleError = "";
  static JSONObject diagnostics(Context context) throws JSONException {
   RestaurantLanService active = instance;
   DatagramSocket udp = active == null ? null : active.udpSocket;
   return new JSONObject()
     .put("listening", active != null && active.isListening())
     .put("udpActive", udp != null && !udp.isClosed() && udp.isBound())
-    .put("nsdActive", active != null && active.nsdRegistered);
+    .put("nsdActive", active != null && active.nsdRegistered)
+    .put("lastError", active == null ? "" : active.lastHandleError);
  }
  private String invitation = "";
  private long expires;
@@ -416,16 +418,28 @@ public class RestaurantLanService extends Service {
  private void handle(SSLSocket c) {
   try (SSLSocket ignored = c) {
    c.setSoTimeout(5000);
-   if (!localPeer(this, c.getInetAddress()) || SystemClock.elapsedRealtime() - heartbeat > 20000) return;
+   if (!localPeer(this, c.getInetAddress())) {
+    lastHandleError = "peer-not-local:" + (c.getInetAddress() != null ? c.getInetAddress().getHostAddress() : "null");
+    return;
+   }
+   if (SystemClock.elapsedRealtime() - heartbeat > 120000) {
+    lastHandleError = "host-heartbeat-stale";
+    return;
+   }
    c.startHandshake();
+   lastHandleError = "";
    JSONObject r = readFrame(c.getInputStream()), answer;
    try {
     synchronized (LanFiles.class) { answer = exchange(r); }
    } catch (Exception e) {
+    lastHandleError = e.getMessage() == null ? "exchange-error" : e.getMessage();
     answer = new JSONObject().put("error", e.getMessage() == null ? "رفض الاتصال" : e.getMessage());
    }
    writeFrame(c.getOutputStream(), answer);
-  } catch (Exception e) { /* Loss of reply: the waiter retries the same saved event. */ }
+  } catch (Exception e) {
+   lastHandleError = e.getClass().getSimpleName() + ": " + (e.getMessage() == null ? "tls-closed" : e.getMessage());
+   android.util.Log.w("PosFlowLAN", "handle failed: " + lastHandleError, e);
+  }
  }
 
  // Always invoked inside synchronized (LanFiles.class) — never synchronized on `this` to avoid AB-BA deadlock.

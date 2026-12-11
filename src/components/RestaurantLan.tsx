@@ -232,7 +232,8 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
               {diag.transport && st.mode === 'host' && (
                 <p>{tx('TCP / UDP / اكتشاف محلي', 'TCP / UDP / local discovery')}: {[diag.transport.listening, diag.transport.udpActive, diag.transport.nsdActive].map((active) => active ? '✓' : '—').join(' / ')}</p>
               )}
-              {diag.status && <p>{diag.status}</p>}
+              {diag.transport?.lastError && <p className="text-destructive" dir="ltr">{diag.transport.lastError}</p>}
+            {diag.status && <p>{diag.status}</p>}
             </div>
           )}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}

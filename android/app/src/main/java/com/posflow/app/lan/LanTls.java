@@ -7,16 +7,18 @@ import java.security.cert.X509Certificate;
 import java.util.Date;
 import javax.net.ssl.*;
 import javax.security.auth.x500.X500Principal;
-/** Encrypted transport pinned to the exact owner QR identity; no trust-all manager. */
+/** Encrypted transport pinned to the exact owner identity; no trust-all manager. */
 final class LanTls {
- static final String ALIAS="posflow-lan-server-v1";
+ // v2 alias regenerates the EC key with DIGEST_NONE enabled so Android Conscrypt TLS 1.2 (NONEwithECDSA) succeeds.
+ static final String ALIAS="posflow-lan-server-v2";
+ private static boolean isEcKeyType(String t){return t!=null&&(t.equals("EC")||t.startsWith("EC_"));}
  static KeyStore keys()throws Exception{
   KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
   if(!ks.containsAlias(ALIAS)){
    KeyPairGenerator g=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
    g.initialize(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY)
     .setAlgorithmParameterSpec(new java.security.spec.ECGenParameterSpec("secp256r1"))
-    .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384)
+    .setDigests(KeyProperties.DIGEST_NONE,KeyProperties.DIGEST_SHA1,KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512)
     .setCertificateSubject(new X500Principal("CN=PosFlow Local Orders")).setCertificateSerialNumber(BigInteger.ONE)
     .setCertificateNotBefore(new Date(0)).setCertificateNotAfter(new Date(4102444800000L)).build());g.generateKeyPair();
   }return ks;
@@ -37,8 +39,9 @@ final class LanTls {
   X509ExtendedKeyManager km=new X509ExtendedKeyManager(){
    public String[] getClientAliases(String t,Principal[] i){return null;}
    public String chooseClientAlias(String[] t,Principal[] i,Socket s){return null;}
-   public String[] getServerAliases(String t,Principal[] i){return t.equals("EC")?new String[]{ALIAS}:null;}
-   public String chooseServerAlias(String t,Principal[] i,Socket s){return t.equals("EC")?ALIAS:null;}
+   public String[] getServerAliases(String t,Principal[] i){return isEcKeyType(t)?new String[]{ALIAS}:null;}
+   public String chooseServerAlias(String t,Principal[] i,Socket s){return isEcKeyType(t)?ALIAS:null;}
+   public String chooseEngineServerAlias(String t,Principal[] i,SSLEngine e){return isEcKeyType(t)?ALIAS:null;}
    public X509Certificate[] getCertificateChain(String a){try{return new X509Certificate[]{(X509Certificate)ks.getCertificate(ALIAS)};}catch(Exception e){return null;}}
    public PrivateKey getPrivateKey(String a){try{return (PrivateKey)ks.getKey(ALIAS,null);}catch(Exception e){return null;}}
   };

@@ -22,6 +22,10 @@ try{
  ok('owner enables main hub without saved mode or explicit activation',m.lanStatus().mode==='host'&&st.calls.some((c:{method:string})=>c.method==='start')&&!storage.has('posflow_restaurant_lan_mode_'+owner));
  ok('host UI does not claim readiness before heartbeat',!m.lanStatus().connected);
  await m.tickLan();ok('first verified heartbeat shows local network on owner',m.lanStatus().connected);
+ st.setOffline(false);
+ const onlineOp={opId:id(200),at:'2026-12-11T00:00:00Z',kind:'order_open',id:id(201),orderType:'table',tableId:table};
+ ok('online owner keeps normal cloud route even when local hub is listening',await m.submitLanOp(onlineOp)===null&&bridge.lanRestaurantState()===null);
+ st.setOffline(true);
  ok('normal restaurant cloud sees native authoritative snapshot',bridge.lanRestaurantState().tables.length===1);
  await m.saveRestaurantTableSeats(table,6);
  ok('table seat count is written to native hub snapshot without a cloud operation',m.lanStatus().hub.snapshot.tables[0].seats===6&&st.queue.length===0);
@@ -78,9 +82,15 @@ try{
  ok('cashier cannot disconnect with undelivered event',await rejects(()=>m.stopLan()));
  st.setConnectionFailure(false);st.setReply({pendingApproval:true});await m.tickLan();
  ok('pending owner approval is not reported as connected and preserves order outbox',m.lanStatus().waitingForApproval&&!m.lanStatus().connected&&m.lanStatus().pending===1);
+ st.setOffline(false);
+ ok('reconnect retains locally saved pending order rather than sending it to cloud twice',bridge.lanRestaurantState()!==null&&m.lanStatus().pending===1);
+ st.setOffline(true);
  st.setReply({snapshot,menu:[],receipts:{}});await m.tickLan();ok('transport response without receipt is not an acknowledgement',m.lanStatus().pending===1);
  st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'waiting'}}});await m.tickLan();ok('durable main receipt removes cashier pending event',m.lanStatus().pending===0);
  st.setReply({snapshot,menu:[],receipts:{[pending.opId]:{sequence:1,cloud:'refused',error:'رفض الخادم'}}});await m.tickLan();ok('later cloud refusal is visible after LAN acknowledgement',m.lanStatus().rejected.some((r:{opId: string})=>r.opId===pending.opId));
+ st.setOffline(false);
+ ok('cashier returns to cloud route after terminal LAN receipt',await m.submitLanOp({...op,id:id(209),opId:id(210)})===null&&bridge.lanRestaurantState()===null);
+ st.setOffline(true);
  await m.submitLanOp({...op,id:id(40),opId:id(41)});await m.initializeLan('',true);await m.initializeLan(owner,false);ok('cashier pending event survives app restart',m.lanStatus().pending===1);
  await m.startLanWaiter('192.168.1.2');
  ok('switching to explicit address preserves cashier outbox and persists discovery target',m.lanStatus().pending===1&&m.lanStatus().directHost==='192.168.1.2');

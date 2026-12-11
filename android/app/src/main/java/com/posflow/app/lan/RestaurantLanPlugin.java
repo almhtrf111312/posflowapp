@@ -55,7 +55,11 @@ public class RestaurantLanPlugin extends Plugin {
  }
 
  @PluginMethod public void available(PluginCall c) {
-  c.resolve(new JSObject().put("version", 3));
+  c.resolve(new JSObject().put("version", 4).put("credentialSupport", LanCredential.supported()));
+ }
+
+ @PluginMethod public void deviceIdentity(PluginCall c) {
+  work(io, c, () -> new JSONObject().put("pin", LanTls.pin()));
  }
 
  @PluginMethod public void read(PluginCall c) {
@@ -73,10 +77,13 @@ public class RestaurantLanPlugin extends Plugin {
   work(io, c, () -> {
    String o = owner(c);
    String lanSecret = c.getString("lanSecret", "");
+   String credential = c.getString("credential", "");
+   if (LanCredential.supported()) LanCredential.verify(credential, o, "owner", LanTls.pin());
    RestaurantLanService.address(getContext());
    Intent i = new Intent(getContext(), RestaurantLanService.class)
     .putExtra("ownerId", o)
-    .putExtra("lanSecret", lanSecret);
+    .putExtra("lanSecret", lanSecret)
+    .putExtra("credential", credential);
    getContext().startForegroundService(i);
    setKeepScreenOn(true);
    return new JSONObject();
@@ -100,6 +107,7 @@ public class RestaurantLanPlugin extends Plugin {
    RestaurantLanService s = RestaurantLanService.instance;
    if (s == null || !s.owner.equals(owner(c)) || !s.isListening()) throw new IllegalStateException("الرئيسي غير متصل");
    RestaurantLanService.address(getContext()); // A stale service is not a live local link.
+   if (!s.ownerAuthorized()) throw new SecurityException("تصريح الشبكة الداخلية منتهي؛ يتجدد تلقائياً بالإنترنت");
    s.heartbeat = SystemClock.elapsedRealtime();
    return new JSONObject();
   });
@@ -134,9 +142,11 @@ public class RestaurantLanPlugin extends Plugin {
     String id = c.getString("id", "");
     if (c.getBoolean("approve", false)) {
      if (!all.has(id)) throw new IllegalArgumentException("Unknown device");
-     all.getJSONObject(id).put("approved", true);
+     JSONObject peer = all.getJSONObject(id);
+     if (!peer.optBoolean("blocked")) peer.put("approved", true);
     } else {
-     all.remove(id);
+     JSONObject peer = all.optJSONObject(id);
+     if (peer != null) peer.put("approved", false).put("blocked", true);
     }
     LanFiles.write(getContext(), o, "peers", all);
     return new JSONObject();
@@ -182,7 +192,10 @@ public class RestaurantLanPlugin extends Plugin {
    try {
     found = discoverOwnerUdp(o, lanSecret, directHost);
    } catch (IOException ignored) { /* use signed NSD or a previously pinned address */ }
-   if (found == null) found = discoverOwnerNsd(o, lanSecret, epoch, directHost);
+   if (found == null) {
+    JSONObject nsd = discoverOwnerNsd(o, lanSecret, epoch, directHost);
+    if (nsd != null) found = nsd;
+   }
    // With discovery filtered, a previously authenticated owner can still be reached by pinned TLS.
    JSONObject trusted = prior.optJSONObject("connection");
    if (trusted == null) trusted = prior.optJSONObject("trustedConnection");
@@ -223,7 +236,22 @@ public class RestaurantLanPlugin extends Plugin {
    if (prior.has("receipts")) config.put("receipts", prior.get("receipts"));
 
    String authSig = RestaurantLanService.hmacSha256Hex(lanSecret, o + ":" + clientId + ":" + epoch + ":" + serverPin);
-   JSONObject reply = request(o, config, new JSONObject().put("action", "auto_pair").put("authSig", authSig));
+   JSONObject message = new JSONObject().put("action", "auto_pair").put("authSig", authSig);
+   if (LanCredential.supported()) {
+    // First ask for the cloud-signed role assertion over candidate-pinned TLS, without sending
+    // device/session details. An in-store attacker with the shared discovery key still cannot impersonate owner.
+    JSONObject proofReply = request(o, config, new JSONObject().put("action", "owner_proof"));
+    if (proofReply.has("error")) throw new SecurityException(proofReply.getString("error"));
+    LanCredential.verify(proofReply.optString("credential"), o, "owner", serverPin);
+    byte[] cert = LanTls.certificate();
+    String credential = c.getString("credential", "");
+    LanCredential.verify(credential, o, "cashier", LanTls.fingerprint(cert));
+    byte[] proof = LanTls.signDeviceProof(LanCredential.possessionMessage(o, serverPin, epoch, clientId, clientToken));
+    Base64.Encoder enc = Base64.getUrlEncoder().withoutPadding();
+    message.put("action", "auto_pair_v4").put("credential", credential)
+      .put("certificate", enc.encodeToString(cert)).put("proof", enc.encodeToString(proof));
+   }
+   JSONObject reply = request(o, config, message);
    if (reply.has("error")) throw new SecurityException(reply.getString("error"));
    if (reply.has("snapshot")) config.put("snapshot", reply.get("snapshot"));
    if (reply.has("menu")) config.put("menu", reply.get("menu"));
@@ -414,9 +442,8 @@ public class RestaurantLanPlugin extends Plugin {
     s.setEnabledProtocols(new String[]{"TLSv1.2"});
     s.setSoTimeout(5000);
     s.startHandshake();
-    msg.put("ownerId", o)
-     .put("epoch", target.optString("epoch"))
-     .put("clientId", config.getString("clientId"))
+    msg.put("ownerId", o).put("epoch", target.optString("epoch"));
+    if (!"owner_proof".equals(msg.optString("action"))) msg.put("clientId", config.getString("clientId"))
      .put("clientToken", config.getString("clientToken"))
      .put("name", config.optString("name"))
      .put("invite", target.optString("invite"));

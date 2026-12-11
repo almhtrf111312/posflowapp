@@ -34,5 +34,5 @@ export const addUniqueOperation=(type:string,data:Record<string,unknown>,key:str
 export const requestQueueSync=()=>{calls.push({method:'sync'});};
 export const getOwnerIdForInsert=async()=> 'aaaaaaaa-0000-4000-8000-000000000001';
 export const supabase={rpc:async()=>({data:'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',error:null})};
-export const EVENTS={RESTAURANT_UPDATED:'restaurant'};export const emitEvent=()=>{};export const isAppOffline=()=>true;
+export const EVENTS={RESTAURANT_UPDATED:'restaurant'};export const emitEvent=()=>{};export let offline=true;export const isAppOffline=()=>offline;export const setOffline=(value:boolean)=>{offline=value;};
 export const setReply=(v:unknown)=>{reply=v;};export const setDiskFailure=(v:boolean)=>{failWrite=v;};export const setConnectionFailure=(v:boolean)=>{failExchange=v;};

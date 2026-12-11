@@ -57,6 +57,8 @@ repositories {
 }
 
 dependencies {
+    // Maintained Ed25519 verifier on every supported Android (platform Ed25519 is API 33+).
+    implementation "com.google.crypto.tink:tink-android:1.24.0"
     implementation "androidx.documentfile:documentfile:1.0.1"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"

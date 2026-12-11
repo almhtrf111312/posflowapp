@@ -68,7 +68,7 @@ export function RestaurantLanBoundary({ children }: { children: ReactNode }) {
 
       if (!alive) return;
       try {
-        await initializeLan(owner || '', isHub, userName, lanEnabled, snapshot, menu);
+        await initializeLan(owner || '', isHub, userName, lanEnabled, snapshot, menu, userId || '');
       } catch (e) {
         console.error('[RestaurantLAN] auto-init failed', e);
       }

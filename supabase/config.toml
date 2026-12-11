@@ -46,4 +46,6 @@ verify_jwt = false
 [functions.send-boss-push]
 verify_jwt = false
 
-
+# The handler verifies the caller with Auth and refuses inactive/cross-store membership.
+[functions.issue-restaurant-lan-credential]
+verify_jwt = false

@@ -319,7 +319,7 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
     setBusy(true);
     let locked = false;
     try {
-      let products = await loadProductsCloud();
+      const products = await loadProductsCloud();
       const extras = payExtras({
         orderType: 'delivery',
         subtotalUsd: orderTotal(view, payTarget.id),
@@ -329,9 +329,7 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
       });
       let sys = findRestaurantSystemItems(products);
       if (isOwner && extras.some((e) => !sys[e.kind])) {
-        await ensureRestaurantSystemItems(products);
-        products = await loadProductsCloud();
-        sys = findRestaurantSystemItems(products);
+        sys = await ensureRestaurantSystemItems(products, extras);
       }
       const extraLines = payExtraCartLines(extras, sys);
       if (extraLines.missing.length > 0) {

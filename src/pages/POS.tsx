@@ -1903,6 +1903,7 @@ export default function POS() {
       const cloudProduct = await getProductByBarcodeCloud(barcode);
 
       if (cloudProduct) {
+        if (!isItemSellable(cloudProduct, getCurrentStoreType())) return;
 
         if (isItemCounted(cloudProduct, getCurrentStoreType()) && (cloudProduct.quantity <= 0 || cloudProduct.archived)) {
 

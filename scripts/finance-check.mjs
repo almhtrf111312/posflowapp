@@ -20,6 +20,7 @@ const TEST_DIR = path.join(ROOT, 'src/lib/__tests__');
 // Import the same tsx loader directly: the CLI opens an unnecessary IPC socket (blocked in isolated runners).
 
 const REGISTERED = [
+  { file: 'restaurant-fees.test.ts', kind: 'production', covers: 'Restaurant fee creation, cache handoff, concurrent and offline retries' },
   { file: 'financial-parity.test.ts', kind: 'production', covers: 'Offline invoice, payment, customer and debt parity' },
   { file: 'restaurant-pay-recovery.test.ts', kind: 'production', covers: 'Table checkout handoff, pending sale recovery and duplicate payment prevention' },
   { file: 'restaurant-pos-draft.test.ts', kind: 'production', covers: 'Table draft isolation and retries at the POS' },

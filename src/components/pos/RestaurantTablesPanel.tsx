@@ -413,15 +413,12 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
       showSmartToast({ type: 'error', title: tx('الأصناف لم تُحمّل بعد', 'Items are not loaded yet') } as never);
       return;
     }
-    let current = products;
+    const current = products;
     let systemItems = findRestaurantSystemItems(current);
     if (isOwner && payCalc.extras.some((e) => !systemItems[e.kind])) {
       setBusy(true);
       try {
-        await ensureRestaurantSystemItems(current);
-        current = await loadProductsCloud();
-        setProducts(current);
-        systemItems = findRestaurantSystemItems(current);
+        systemItems = await ensureRestaurantSystemItems(current, payCalc.extras);
       } catch (e) {
         console.error('[Restaurant] system items create failed:', e);
       } finally {

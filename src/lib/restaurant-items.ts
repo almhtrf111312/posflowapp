@@ -14,7 +14,25 @@ import { isNoInventoryMode } from './store-type-config';
 export type ItemKind = 'product' | 'dish' | 'ingredient';
 export const ITEM_KINDS: readonly ItemKind[] = ['product', 'dish', 'ingredient'];
 
-export interface KindedItem { itemKind?: string | null }
+export interface KindedItem { itemKind?: string | null; barcode?: string | null }
+
+export const RESTAURANT_SYSTEM_BARCODES = {
+  service: 'POSFLOW-RESTAURANT-SERVICE', delivery: 'POSFLOW-RESTAURANT-DELIVERY', tip: 'POSFLOW-RESTAURANT-TIP',
+};
+const reserved = new Set(Object.values(RESTAURANT_SYSTEM_BARCODES));
+export function isCatalogProduct(item: {barcode?: string | null}) {
+  return !reserved.has(item.barcode?.trim() ?? '');
+}
+
+/** The same fee on two offline devices must replay with the same product primary key. */
+export async function restaurantFeeId(owner: string, barcode: string) {
+  if (!owner || !reserved.has(barcode)) throw new Error('Invalid restaurant fee identity');
+  const input = new TextEncoder().encode(owner + '/' + barcode);
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', input)).slice(0, 16);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(bytes, (b, i) => ([4,6,8,10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+}
 
 /** A valid kind, or undefined (unknown text, empty, null). */
 export function normalizeItemKind(value: unknown): ItemKind | undefined {
@@ -31,6 +49,7 @@ export function isItemCounted(item: KindedItem | null | undefined, storeType: st
 
 /** Whether the item can be sold (an ingredient in a restaurant cannot; the server refuses it too). */
 export function isItemSellable(item: KindedItem | null | undefined, storeType: string): boolean {
+  if (item && !isCatalogProduct(item)) return false;
   return !(storeType === 'restaurant' && normalizeItemKind(item?.itemKind) === 'ingredient');
 }
 

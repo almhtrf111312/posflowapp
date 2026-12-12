@@ -1,3 +1,4 @@
+import { isCatalogProduct } from '@/lib/restaurant-items';
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { minStockLevelValue } from '@/lib/product-units';
 import { SerialsDialog } from '@/components/products/SerialsDialog';
@@ -521,7 +522,7 @@ export default function Products() {
         const localStocks = loadAllWarehouseStocksLocalFirst();
 
         if (localProducts.length > 0) {
-          setProducts(localProducts);
+          setProducts(localProducts.filter(isCatalogProduct));
           if (localCats.length > 0) setCategoryOptions(localCats);
           if (localWarehouses.length > 0) setWarehouses(localWarehouses);
           if (localStocks.length > 0) setWarehouseStocks(localStocks);
@@ -544,7 +545,7 @@ export default function Products() {
       ]);
 
       if (cloudProducts.length > 0) {
-        setProducts(cloudProducts);
+        setProducts(cloudProducts.filter(isCatalogProduct));
       }
       if (cloudCategories.length > 0) {
         setCategoryOptions(cloudCategories);
@@ -584,7 +585,7 @@ export default function Products() {
     }
     try {
       const archived = await loadArchivedProductsCloud();
-      setArchivedProducts(archived);
+      setArchivedProducts(archived.filter(isCatalogProduct));
     } catch (err) {
       console.warn('[Products] Error loading archived products:', err);
     } finally {

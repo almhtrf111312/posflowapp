@@ -656,29 +656,35 @@ export function takeRestaurantPayRequest(): RestaurantPayRequest | null {
 // the missing ones once (kind 'dish': not counted so quantity 0 is fine, cost 0, price 0 — each sale line carries its own amount).
 const SYSTEM_ITEM_NAMES: Record<PayExtraKind, string> = { service: 'رسوم خدمة', delivery: 'أجرة توصيل', tip: 'بقشيش' };
 
-export function findRestaurantSystemItems(products: { id: string; name: string; barcode?: string | null }[]): Partial<Record<PayExtraKind, { id: string; name: string }>> {
+type FeeProduct = Pick<import('./products-cloud').Product, 'id' | 'name' | 'barcode' | 'createdAt' | 'archived'>;
+export function findRestaurantSystemItems(products: FeeProduct[]): Partial<Record<PayExtraKind, { id: string; name: string }>> {
   const out: Partial<Record<PayExtraKind, { id: string; name: string }>> = {};
   for (const kind of Object.keys(RESTAURANT_SYSTEM_BARCODES) as PayExtraKind[]) {
-    const p = products.find(x => x.barcode === RESTAURANT_SYSTEM_BARCODES[kind]);
+    const p = products.filter(x => !x.archived && x.barcode === RESTAURANT_SYSTEM_BARCODES[kind])
+      .sort((a,b) => (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id))[0];
     if (p) out[kind] = { id: p.id, name: p.name };
   }
   return out;
 }
 
-/** Creates the missing system items (owner only; a cashier without the products permission would be refused by the server). */
-export async function ensureRestaurantSystemItems(products: { id: string; name: string; barcode?: string | null }[]): Promise<number> {
+const preparing = new Map<string, Promise<FeeProduct>>();
+export async function ensureRestaurantSystemItems(products: FeeProduct[], extras: {kind: PayExtraKind}[]) {
   const have = findRestaurantSystemItems(products);
-  const { addProductCloud } = await import('./products-cloud');
-  let created = 0;
-  for (const kind of Object.keys(RESTAURANT_SYSTEM_BARCODES) as PayExtraKind[]) {
+  const owner = await getOwnerIdForInsert();
+  if (!owner) throw new Error('تعذر تحديد المتجر');
+  const { resolveRestaurantFee } = await import('./products-cloud');
+  for (const {kind} of extras) {
     if (have[kind]) continue;
-    const p = await addProductCloud({
-      name: SYSTEM_ITEM_NAMES[kind], barcode: RESTAURANT_SYSTEM_BARCODES[kind], category: 'خدمات المطعم',
-      costPrice: 0, salePrice: 0, quantity: 0, itemKind: 'dish',
-    });
-    if (p) created++;
+    const code = RESTAURANT_SYSTEM_BARCODES[kind];
+    const key = owner + '/' + code;
+    let task = preparing.get(key);
+    if (!task) {
+      task = resolveRestaurantFee(owner, code, SYSTEM_ITEM_NAMES[kind]).finally(() => preparing.delete(key));
+      preparing.set(key, task);
+    }
+    have[kind] = await task;
   }
-  return created;
+  return have;
 }
 
 /**

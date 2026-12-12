@@ -144,6 +144,7 @@ interface CartItem {
   itemKind?: string;
   /** Restaurant (phase 1.4): the table/external order this line came from; the checkout marks that order paid. */
   restaurantOrderId?: string;
+  restaurantTableLabel?: string;
 }
 
 interface Currency {
@@ -289,6 +290,14 @@ export function CartPanel({
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [receivedAmount, setReceivedAmount] = useState<number>(0);
   const [receivedCurrencyCode, setReceivedCurrencyCode] = useState<string>(() => selectedCurrency.code);
+
+  // A different order must never inherit the previous customer's ID or down payment.
+  const restaurantOrderId = cart.find(line => line.restaurantOrderId)?.restaurantOrderId;
+  useEffect(() => {
+    setSelectedCustomerId(null);
+    setCustomerPhone('');
+    setReceivedAmount(0);
+  }, [activeCartId, restaurantOrderId]);
 
   // مزامنة عملة المبلغ المقبوض تلقائياً مع العملة المحددة للسلة وتصفير المقبوض
   useEffect(() => {
@@ -901,11 +910,14 @@ export function CartPanel({
       const cashSnap = createCurrencySnapshot(selectedCurrency.code, activeRate);
       const exactCashTotalInCurr = roundForCurr(fromUsd(totalSnapshot, cashSnap.currency_code, cashSnap.exchange_rate), cashSnap.currency_code);
 
+      const restaurantTableLabel = cartSnapshot.find((i) => i.restaurantTableLabel)?.restaurantTableLabel?.trim() || null;
+
       const offlineCashInvoice: Invoice = {
         id: invoiceNumber,
         type: 'sale',
         customerId: resolvedCustomerId,
         customerName: customerNameSnapshot || 'عميل نقدي',
+        restaurantTableLabel: restaurantTableLabel || undefined,
         items: localItems.map(i => ({
           id: i.id,
           name: i.name,
@@ -997,6 +1009,7 @@ export function CartPanel({
           invoiceNumber,
           customerId: resolvedCustomerId,
           customerName: customerNameSnapshot || 'عميل نقدي',
+          restaurantTableLabel: restaurantTableLabel || undefined,
           paymentMethod: payMethod,
           drawerShiftId,
           saleAt: deviceNowIso(), // D-57: corrected device time
@@ -1371,12 +1384,15 @@ export function CartPanel({
       const debtDrawerShiftId = downPaymentSnapshot > 0 && payMethod !== 'digital' ? getCashDrawerId() : null;
       const exactDebtTotalInCurr = roundForCurr(fromUsd(totalSnapshot, debtSnap.currency_code, debtSnap.exchange_rate), debtSnap.currency_code);
 
+      const debtTableLabel = cartSnapshot.find((i) => i.restaurantTableLabel)?.restaurantTableLabel?.trim() || null;
+
       // ✅ إضافة فاتورة الدين للطابور فوراً (محلياً - 0ms)
       const bundle = {
         invoiceNumber,
         customerId: resolvedCustomerId,
         customerName: customerNameSnapshot,
         customerPhone: customerPhoneSnapshot || '',
+        restaurantTableLabel: debtTableLabel || undefined,
         items: localItems,
         subtotal,
         discount: discountAmount,
@@ -1430,6 +1446,7 @@ export function CartPanel({
         customerId: resolvedCustomerId,
         customerName: customerNameSnapshot || (downPaymentSnapshot > 0 ? 'عميل بيع مركب' : 'عميل دين'),
         customerPhone: customerPhoneSnapshot || undefined,
+        restaurantTableLabel: debtTableLabel || undefined,
         items: localItems.map(i => ({
           id: i.id,
           name: i.name,

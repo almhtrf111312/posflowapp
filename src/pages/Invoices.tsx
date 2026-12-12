@@ -119,6 +119,7 @@ import {
   Debt,
 } from '@/lib/cloud/debts-cloud';
 import { debtCreditUsd, maxPayableInCurrency, type DebtFxPolicy } from '@/lib/debt-fx';
+import { invoiceTableNames } from '@/lib/cloud/restaurant-cloud';
 import { useAuth } from '@/hooks/auth-context';
 import { useUserRole } from '@/hooks/user-role-context';
 import { getOwnRefundPermission } from '@/lib/refund-permission';
@@ -207,9 +208,9 @@ const computePartialRefundStats = (invoiceToRefund: Invoice | null, partialRefun
 
 
 export default function Invoices() {
-  const { t, language, isRTL } = useLanguage();
+  const { t, language, isRTL, storeType } = useLanguage();
   const deferWhileHidden = useDeferWhileHidden();
-  const { isBoss, isAdmin } = useUserRole();
+  const { isBoss, isAdmin, ownerId } = useUserRole();
   const canViewInvoiceProfit = isBoss || isAdmin;
 
   // Helper to ensure clean Arabic text and eliminate translation key leaks
@@ -745,6 +746,24 @@ export default function Invoices() {
   const displayedInvoices = useMemo(() =>
     filteredInvoices.slice(currentInvoicePage * invoicePageSize, (currentInvoicePage + 1) * invoicePageSize),
   [filteredInvoices, currentInvoicePage]);
+  const [tableNames, setTableNames] = useState(new Map<string, string>());
+  useEffect(() => {
+    let current = true;
+    setTableNames(new Map());
+    if (storeType !== 'restaurant' || !ownerId || !isOnline) return;
+    const ids = displayedInvoices.flatMap(inv => inv.operationId && !inv.restaurantTableLabel ? [inv.operationId] : []);
+    void invoiceTableNames(ownerId, ids).then(names => {
+      if (current) setTableNames(names);
+    }).catch(error => console.warn('[Invoices] Table labels unavailable', error));
+    return () => { current = false; };
+  }, [storeType, ownerId, displayedInvoices, isOnline]);
+
+  const tableBadge = (invoice: Invoice) => {
+    const name = invoice.restaurantTableLabel || tableNames.get(invoice.operationId || '');
+    if (!name || storeType !== 'restaurant') return null;
+    const label = /^(طاولة|table\b)/i.test(name) ? name : (language === 'en' ? 'Table ' : 'طاولة ') + name;
+    return <Badge variant="outline" className="max-w-full break-all bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30">🍽️ {label}</Badge>;
+  };
   const goToInvoicePage = (page: number) => {
     setInvoicePage(page);
     invoiceListStartRef.current?.scrollIntoView({ block: 'start' });
@@ -2265,6 +2284,9 @@ export default function Invoices() {
                         </Badge>
                       )}
 
+                      {/* شارة فاتورة طاولة (تظهر للنقدي والدين) */}
+                      {tableBadge(invoice)}
+
                       {/* حالة الدفع للديون فقط (لا تظهر للفواتير النقدية لمنع التكرار) */}
                       {invoice.paymentType === 'debt' && (
                         invoice.status === 'paid' ? (
@@ -2441,9 +2463,12 @@ export default function Invoices() {
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t('invoices.payment')}:</span>
-                  <Badge variant={selectedInvoice.paymentType === 'cash' ? 'default' : 'destructive'}>
-                    {selectedInvoice.paymentType === 'cash' ? t('invoices.cash') : t('invoices.credit')}
-                  </Badge>
+                  <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
+                    <Badge variant={selectedInvoice.paymentType === 'cash' ? 'default' : 'destructive'}>
+                      {selectedInvoice.paymentType === 'cash' ? t('invoices.cash') : t('invoices.credit')}
+                    </Badge>
+                    {tableBadge(selectedInvoice)}
+                  </div>
                 </div>
                 <div>
                   <span className="text-muted-foreground">{t('invoices.currency') || 'عملة الفاتورة'}:</span>

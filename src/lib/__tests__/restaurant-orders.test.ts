@@ -1,7 +1,7 @@
 // Restaurant tables and orders (owner 2026-12-10, docs/HANDOFF.md R-4..R-9). Runs the REAL module src/lib/restaurant-orders.ts
 // that the tables screen, the cloud layer and the queue replay use; the server rules are golden RO (migration 20261210110000).
 import {
-  applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, payExtras, payExtraCartLines, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
+  parseRestaurantAmount, applyRestaurantOp, externalOrders, orderCartLines, ordersPaidByCart, uncoveredOrderItems, payExtras, payExtraCartLines, isRestaurantRefusal, orderTotal, restaurantOpRequest, submitRestaurantOp, tableBoard,
   withPendingOps, fromServerRows, tipsByWaiter, type RestaurantOp, type RestaurantState, type RestaurantRequest, type TipLine,
 } from '../restaurant-orders';
 
@@ -170,6 +170,11 @@ const run = async () => {
     && applyRestaurantOp(paid, op({ kind: 'item_add', id: u(47), orderId: O1, productId: P1, productName: 'x', unitPrice: 1, quantity: 1 })).items.length === paid.items.length);
 
   // --- Phase 2: tip (R-10a), service charge (R-14), delivery fee (R-11a) as sale lines ---
+  ok('invalid amounts cannot silently drop a charge', [NaN, Infinity].every(n => throws(() => payExtras({ orderType: 'table', subtotalUsd: 1, servicePct: n })) && throws(() => payExtras({ orderType: 'table', subtotalUsd: 1, servicePct: 0, tipUsd: n }))));
+  ok('restaurant fees accept Arabic digits, decimal separators and optional blank',
+    parseRestaurantAmount('١٢٫٥') === 12.5 && parseRestaurantAmount('2,25') === 2.25 && parseRestaurantAmount('') === 0);
+  ok('reject invalid delivery fees instead of declaring free delivery',
+    ['-1', 'abc', 'Infinity', '1e8', '0x10', '1.2.3'].every(x => parseRestaurantAmount(x) === null));
   const ex = payExtras({ orderType: 'table', subtotalUsd: 33.33, servicePct: 10, tipUsd: 2 });
   ok('R-14: table order gets the settings percentage of its items (10% of 33.33 = 3.333), R-10a tip added',
     ex.length === 2 && ex[0].kind === 'service' && ex[0].amountUsd === 3.333 && ex[1].kind === 'tip' && ex[1].amountUsd === 2);

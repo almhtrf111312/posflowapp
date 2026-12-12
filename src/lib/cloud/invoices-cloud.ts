@@ -22,6 +22,7 @@ type QueuedBundle = {
   type?: string; customerId?: string; customerName?: string; customerPhone?: string;
   currency?: string; currencySymbol?: string; exchangeRate?: unknown; totalInCurrency?: unknown;
   subtotal?: unknown; discount?: unknown; discountPercentage?: unknown; taxRate?: unknown; taxAmount?: unknown; total?: unknown;
+  restaurantTableLabel?: string;
   profit?: unknown; cogs?: unknown; downPayment?: unknown; paymentType?: string; status?: string; notes?: string;
   cashierId?: string; cashierName?: string; invoiceNumber?: string; items?: QueuedItem[];
 };
@@ -61,6 +62,7 @@ export interface CloudInvoice {
   id: string;
   user_id: string;
   invoice_number: string;
+  operation_id?: string | null;
   invoice_type: string;
   date: string;
   time: string;
@@ -137,6 +139,7 @@ export interface Invoice {
   cashierId?: string;
   cashierName?: string;
   exchangeRate?: number;
+  restaurantTableLabel?: string;
   operationId?: string;
   ownerId?: string;
 }
@@ -188,6 +191,7 @@ function toInvoice(cloud: CloudInvoice): Invoice {
 
   return {
     id: cloud.invoice_number || cloud.id,
+    operationId: cloud.operation_id || undefined,
     type: (cloud.invoice_type as InvoiceType) || 'sale',
     customerId: cloud.customer_id || undefined,
     customerName: normalizeCustomerName(cloud.customer_name, cloud.payment_type as PaymentType),
@@ -1358,6 +1362,7 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
 
         queueInvoices.push({
           id: invId,
+          restaurantTableLabel: bundle.restaurantTableLabel,
           type: (bundle.type as InvoiceType) || 'sale',
           customerId: bundle.customerId || data?.customerId,
           customerName: bundle.customerName || 'عميل نقدي',

@@ -280,6 +280,7 @@ interface CartItem {
 
   /** Restaurant (phase 1.4): the order this line came from; the checkout marks that order paid */
   restaurantOrderId?: string;
+  restaurantTableLabel?: string;
 
 }
 
@@ -2363,11 +2364,13 @@ export default function POS() {
         id: p.id, name: p.name, price: l.unitPrice, manualPrice: l.unitPrice, quantity: l.quantity, category: p.category, unit: 'piece',
         bulkUnit: p.bulkUnit, smallUnit: p.smallUnit, conversionFactor: p.conversionFactor, bulkSalePrice: p.bulkSalePrice,
         costPrice: p.costPrice, bulkCostPrice: p.bulkCostPrice, laborCost: p.laborCost,
-        expiryDate: p.expiryDate, batchNumber: p.batchNumber, itemKind: p.itemKind, restaurantOrderId: req.orderId,
+        expiryDate: p.expiryDate, batchNumber: p.batchNumber, itemKind: p.itemKind, restaurantOrderId: req.orderId, restaurantTableLabel: req.tableLabel,
       });
     }
     if (missing.length > 0) {
       showToast.warning(`${t('pos.restaurantMissingItems')}: ${missing.join('، ')}`);
+      await lockLanOrder(req.orderId, false).catch(() => {});
+      return;
     }
     if (lines.length === 0) return;
     if (cart.length > 0) {
@@ -2384,7 +2387,9 @@ export default function POS() {
       setCartCurrency(defaultCurr);
       setActiveCartId(newId);
     } else {
-      setHeldCarts(prev => prev.map(c => c.id === activeCartId ? { ...c, name: req.label } : c));
+      setDiscount(0);
+      setCustomerName('');
+      setHeldCarts(prev => prev.map(c => c.id === activeCartId ? { ...c, discount: 0, customerName: '', name: req.label } : c));
     }
     setCart(lines);
     setRestaurantTab('sale');

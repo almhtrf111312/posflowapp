@@ -197,6 +197,13 @@ const rejects = async (fn: () => Promise<unknown>) => {
 try {
   const cloud = await server.ssrLoadModule('/src/lib/cloud/restaurant-cloud.ts');
   const proof = await server.ssrLoadModule('/src/lib/restaurant-sale-proof.ts');
+  Object.defineProperty(globalThis, 'sessionStorage', { value: localStorage, configurable: true });
+  const request = { orderId: order1, label: 'T1', lines: [{ productId: 'p', quantity: 1, unitPrice: 3, productName: 'A' }], missing: [] };
+  ok('incomplete orders never reach the cashier', await rejects(async () => cloud.requestRestaurantPay({ ...request, missing: ['B'] }, tenantA)) && !cloud.takeRestaurantPayRequest());
+  cloud.requestRestaurantPay({ ...request, tableLabel: 'T1' }, tenantA);
+  ok('table identity survives the handoff once', cloud.takeRestaurantPayRequest()?.tableLabel === 'T1' && !cloud.takeRestaurantPayRequest());
+  cloud.requestRestaurantPay({ ...request, label: 'Delivery' }, tenantA);
+  ok('delivery has no table label', cloud.takeRestaurantPayRequest()?.tableLabel === undefined);
   const cart1 = [{ restaurantOrderId: order1 }];
   const openState = { tables: [], orders: [{ id: order1, orderType: 'table', tableId: 't1', status: 'open', createdAt: '2026-12-11T00:00:00Z' }], items: [] };
 
@@ -251,7 +258,7 @@ try {
   ok('reconcilePendingOrderPay(confirm_paid) keeps pending record when result is queued', cloud.getPendingOrderPay(order3, tenantA) !== null);
   let reqThrew = false;
   try {
-    cloud.requestRestaurantPay({ orderId: order3, label: 'T3', lines: [], missing: [] }, tenantA);
+    cloud.requestRestaurantPay({ ...request, orderId: order3, label: 'T3' }, tenantA);
   } catch {
     reqThrew = true;
   }

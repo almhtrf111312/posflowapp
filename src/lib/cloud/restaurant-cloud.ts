@@ -24,6 +24,21 @@ export const RESTAURANT_REFUSAL_MARKER = 'طلب مطعم مرفوض';
 type Untyped = { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const db = supabase as unknown as Untyped;
 
+// Only fetch the visible invoice page. No customer data or financial columns are modified.
+export async function invoiceTableNames(ownerId: string, ids: string[]): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  if (!ownerId || !ids.length || isAppOffline()) return names;
+  const { data, error } = await db.from('restaurant_orders')
+    .select('sale_operation_id,restaurant_tables(name)')
+    .eq('user_id', ownerId).eq('order_type', 'table').eq('status', 'paid').in('sale_operation_id', ids);
+  if (error) throw error;
+  for (const row of data ?? []) {
+    const name = row.restaurant_tables?.name?.trim();
+    if (name && ids.includes(row.sale_operation_id)) names.set(row.sale_operation_id, name);
+  }
+  return names;
+}
+
 const CACHE_PREFIX = 'posflow_restaurant_cache_';
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
 
@@ -603,7 +618,7 @@ export function markRestaurantOrdersPaid(cart: PayCartLine[], saleOperationId: s
 // Phase 1.4 hand-off from the tables screen to the POS on the same device (session only; never stored for good).
 const PAY_KEY = 'posflow_restaurant_pay_v1';
 export const RESTAURANT_PAY_EVENT = 'posflow:restaurant-pay';
-export interface RestaurantPayRequest { orderId: string; label: string; lines: OrderCartLine[]; missing: string[]; at: number }
+export interface RestaurantPayRequest { tableLabel?: string; orderId: string; label: string; lines: OrderCartLine[]; missing: string[]; at: number }
 
 /** The tables screen asks the POS to open this order in a cart (store-scoped check only). */
 export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>, ownerId?: string | null): void {
@@ -620,7 +635,8 @@ export function requestRestaurantPay(req: Omit<RestaurantPayRequest, 'at'>, owne
     }
     throw new Error('يوجد قبض معلق لهذا الطلب بانتظار تأكيد المزامنة أو المطابقة؛ لا يمكن بدء بيع جديد');
   }
-  try { sessionStorage.setItem(PAY_KEY, JSON.stringify({ ...req, at: Date.now() })); } catch { /* the POS then shows nothing */ }
+  if (req.missing.length || !req.lines.length) throw new Error('لا يمكن قبض طلب ناقص');
+  sessionStorage.setItem(PAY_KEY, JSON.stringify({ ...req, at: Date.now() }));
   emitEvent(RESTAURANT_PAY_EVENT);
 }
 

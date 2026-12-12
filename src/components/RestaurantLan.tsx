@@ -2,6 +2,7 @@
 // Reactive to storeType and profile changes; never locks cashiers out of POS; skips polling when inactive.
 import { type ReactNode, useEffect, useState } from 'react';
 import { Loader2, Wifi, WifiOff } from 'lucide-react';
+import { useCloudSyncContext } from '@/providers/CloudSyncProvider';
 import { useAuth } from '@/hooks/auth-context';
 import { useUserRole } from '@/hooks/user-role-context';
 import { useLanguage } from '@/hooks/language-context';
@@ -154,7 +155,8 @@ export function RestaurantLanBadge({ className }: { className?: string }) {
     return () => { alive = false; };
   }, [open, st.mode, st.connected]);
 
-  if (!st.ready) return null;
+  const { isOnline, hasInternetAccess } = useCloudSyncContext();
+  if (!st.ready || (isOnline && hasInternetAccess && !open && !st.pending && !st.incomingCount)) return null;
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);

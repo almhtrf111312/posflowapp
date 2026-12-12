@@ -10,8 +10,14 @@ Object.assign(globalThis,{__parityQueue:queue});
 const server=await createServer({configFile:false,logLevel:'error',server:{middlewareMode:true,hmr:false,ws:false},
   appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},resolve:{alias:{'@':path.resolve('src')}},
   plugins:[{name:'offline-boundary',enforce:'pre',resolveId(id){
-    if (/\/(partners-cloud|cashbox-cloud|use-network-status|supabase-store|demo-data|local-auto-backup|activity-log|cancellation-registry|sync-queue|events|currencies|utils|supabase\/client)(\.tsx?)?$/.test(id)) return '\0offline-boundary';
+    if (/\/(indexeddb-cache|user-role-context|partners-cloud|cashbox-cloud|use-network-status|supabase-store|demo-data|local-auto-backup|activity-log|cancellation-registry|sync-queue|events|currencies|utils|supabase\/client)(\.tsx?)?$/.test(id)) return '\0offline-boundary';
   },load(id){if(id==='\0offline-boundary') return `
+    const holds=new Map();
+    export const getCurrentUserId=()=>null, getKnownTenantId=()=>null, getCachedRole=()=>null;
+    export const loadProductsFromIDB=async()=>null,saveProductsToIDB=async()=>{};
+    export const getPendingStockDeductions=async()=>Array.from(holds.values());
+    export const savePendingStockDeduction=async d=>{if(holds.has(d.operationId))return false;holds.set(d.operationId,d);return true};
+    export const removePendingStockDeduction=async id=>holds.delete(id);
     export const getOwnerIdForInsert=async()=>'owner',supabase={
       from:table=>({select(){return this},eq(k,v){globalThis.__filters.push([table,k,v]);return this},
         maybeSingle:async()=>({data:table==='invoices'?{invoice_number:'real'}:globalThis.__missing?null:{id:'real-debt'}})}),
@@ -54,6 +60,10 @@ try {
   eq('operation key survives',cash.operationId,'op1');
   queue.length=0;
   queue.push({...op,type:'debt_sale_bundle',data:{localId:'op2',bundle:{...sale,invoiceNumber:'F2',total:0.3,downPayment:0.1}}});
+  queue.push({...queue[0] as object,id:'replay-row',status:'processing'});
+  eq('one sale while original and retry coexist',(await invoices.loadInvoicesCloud()).length,1);
+  eq('one debt while original and retry coexist',(await debts.loadDebtsCloud()).length,1);
+  queue.pop();
   const [inv]=await invoices.loadInvoicesCloud();
   const [debt]=await debts.loadDebtsCloud();
   eq('invoice and debt same number',debt.invoiceId,inv.id);
@@ -118,6 +128,50 @@ try {
   queue.length=0;
   eq('failed queue cannot mark invoice paid',(await invoices.loadInvoicesCloud())[0].debtRemaining,8);
   eq('failed queue cannot mark debt paid',(await debts.loadDebtsCloud())[0].remainingDebt,8);
+  const settlement=await server.ssrLoadModule('/src/lib/debt-settlement.ts');
+  for(const credit of [0,-1,NaN,Infinity]){
+    let refused=false;
+    try{settlement.applyLocalDebtSettlement({totalDebt:8,remainingDebt:8,totalPaid:0},credit)}catch{refused=true}
+    eq('reject invalid debt credit '+credit,refused,true);
+  }
+  const restaurant=await server.ssrLoadModule('/src/lib/restaurant-orders.ts');
+  const tips=['cancelled','refunded','paid'].map(invoiceStatus=>({invoiceStatus,amountUsd:3,operationId:'sale'}));
+  eq('cancelled tips excluded',restaurant.tipsByWaiter(tips,[])[0].amountUsd,3);
+  const drawer=await server.ssrLoadModule('/src/lib/cashbox-store.ts');
+  const shift=await server.ssrLoadModule('/src/lib/shift-adopt.ts');
+  const start=()=>{drawer.saveCashboxState({currentBalance:100,activeShiftId:'test-shift'});
+    drawer.saveShifts([{id:'test-shift',status:'open',openingCash:100,salesTotal:0,expensesTotal:0,depositsTotal:0,withdrawalsTotal:0,
+      currencies:{USD:{opening:100,sales:0,expenses:0,deposits:0,withdrawals:0}}}]);};
+  start();
+  drawer.recordRefundInShift(12,2,10,'previous-day','USD',12,false);
+  eq('drawer after previous sale refund',drawer.loadCashboxState().currentBalance,88);
+  eq('shift expected after previous sale refund',shift.expectedCashOfShift(drawer.getActiveShift()),88);
+  eq('currency after previous sale refund',drawer.getActiveShift().currencies.USD.sales,-12);
+  start();
+  drawer.refundExpenseFromShift(15,'USD',15);
+  eq('prior expense refund expected',shift.expectedCashOfShift(drawer.getActiveShift()),115);
+  drawer.closeLocalShiftFromCloud({id:'test-shift',actual_balance:113,expected_balance:115,variance:-2});
+  eq('remote close uses counted balance',drawer.loadCashboxState().currentBalance,113);
+  const stock=await server.ssrLoadModule('/src/lib/cloud/products-cloud.ts');
+  const row=(id:string,quantity:number)=>({id,name:id,quantity,minStockLevel:1});
+  storage.set('posflow_products_cache',JSON.stringify({products:[row('item',10),row('fraction',0.3),row('parallel',10)]}));
+  const take=(id:string,qty:number,key:string)=>stock.deductProductsLocalCache([{productId:id,quantity:qty}],key);
+  const units=async(id:string)=>(await stock.loadProductsCloud()).find((p:{id:string})=>p.id===id).quantity;
+  await take('item',2,'once');await take('item',2,'once');
+  eq('stock after retry',await units('item'),8);
+  await stock.rollbackPendingStockDeduction('once');
+  eq('stock restored after retry',await units('item'),10);
+  const split=await stock.deductProductsLocalCache([{productId:'fraction',quantity:0.1},{productId:'fraction',quantity:0.2}],'fraction');
+  eq('split quantity 0.1 plus 0.2 accepted',split.success,true);
+  eq('fractional balance exact',await units('fraction'),0);
+  await Promise.all([take('parallel',1,'a'),take('parallel',3,'b')]);
+  eq('concurrent independent sales',await units('parallel'),6);
+  await Promise.all([stock.rollbackPendingStockDeduction('b'),stock.rollbackPendingStockDeduction('b')]);
+  eq('rollback only once',await units('parallel'),9);
+  start();
+  drawer.recordRefundInShift(12,2,10,'previous-day','USD',12,false);
+  eq('prior sale profit reversal',drawer.getActiveShift().grossProfitTotal,-2);
+  eq('prior cost reversal',drawer.getActiveShift().cogsTotal,-10);
 } finally {await server.close()}
 console.log('Passed Cases:',passed,'\nFailed Cases:',failed);
 if(failed) process.exitCode=1;

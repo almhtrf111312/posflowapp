@@ -438,7 +438,7 @@ export const recordPaymentCloud = async (
   creditUsd?: number
 ): Promise<Debt | null> => {
   const amt = round8(amount);
-  if (amt <= 0) throw new Error('أدخل مبلغًا صحيحًا أكبر من الصفر');
+  if (amt <= 0 || (creditUsd != null && (!Number.isFinite(creditUsd) || round8(creditUsd) <= 0))) throw new Error('أدخل مبلغًا صحيحًا أكبر من الصفر');
   if (isGuestDemoMode()) {
     const debts = debtsCache || loadDebtsLocally() || [];
     const target = debts.find(d => d.id === debtId);
@@ -784,7 +784,12 @@ function mergeSyncQueueDebts(debts: Debt[]): Debt[] {
     }
   }
   const existingIds = new Set(debts.map(d => d.invoiceId));
-  const uniqueQueue = queueDebts.filter(qd => !existingIds.has(qd.invoiceId));
+  const seenOperations = new Set<string>();
+  const uniqueQueue = queueDebts.filter(qd => {
+    if (existingIds.has(qd.invoiceId) || seenOperations.has(qd.id)) return false;
+    seenOperations.add(qd.id);
+    return true;
+  });
   const payments = pending.filter(op => op.type === 'debt_payment');
   return [...uniqueQueue, ...debts].map(d => {
     if (d.isWrittenOff || d.isCancelled) return d;

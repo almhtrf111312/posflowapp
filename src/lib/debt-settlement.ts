@@ -8,6 +8,7 @@ interface DebtBalance {
 
 /** F-26: the ledger settles the exact balance when the credit is within five cents. */
 export function applyLocalDebtSettlement(debt: DebtBalance, credit: number) {
+  if (!Number.isFinite(credit) || round8(credit) <= 0) throw new Error('قيمة التسديد غير صالحة');
   const difference = round8(debt.remainingDebt - credit);
   if (difference < -0.05) throw new Error('المبلغ المدخل يتجاوز إجمالي الدين المتبقي');
   if (debt.remainingDebt <= 0) throw new Error('لا يمكن تسديد دين مغلق');

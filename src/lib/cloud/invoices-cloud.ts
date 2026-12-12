@@ -1412,7 +1412,11 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
     }
     const existingIds = new Set(invoices.map(i => i.id));
     const operations = new Set(invoices.map(i => i.operationId).filter(Boolean));
-    const uniqueQueue = queueInvoices.filter(qi => !existingIds.has(qi.id) && !operations.has(qi.operationId));
+    const uniqueQueue = queueInvoices.filter(qi => {
+      if (existingIds.has(qi.id) || operations.has(qi.operationId)) return false;
+      if (qi.operationId) operations.add(qi.operationId);
+      return true;
+    });
     const payments = pending.filter(op => op.type === 'debt_payment');
     if (!payments.length) return [...uniqueQueue, ...invoices];
     return [...uniqueQueue, ...invoices].map(inv => {

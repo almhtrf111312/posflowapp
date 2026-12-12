@@ -368,7 +368,7 @@ export function tipsByWaiter(lines: TipLine[], orders: { saleOperationId?: strin
   for (const o of orders) if (o.saleOperationId) waiterOf.set(o.saleOperationId, (o.openedByName || '').trim());
   const by = new Map<string, WaiterTips>();
   for (const l of lines) {
-    if (l.invoiceStatus === 'refunded') continue;
+    if (l.invoiceStatus === 'refunded' || l.invoiceStatus === 'cancelled') continue;
     const amount = round8(Number(l.amountUsd) || 0);
     if (amount <= 0) continue;
     const waiter = (l.operationId && waiterOf.get(l.operationId)) || '';

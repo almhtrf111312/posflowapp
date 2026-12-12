@@ -68,21 +68,20 @@ export async function getPendingStockDeductions(): Promise<PendingStockDeduction
 export async function savePendingStockDeduction(deduction: PendingStockDeduction): Promise<boolean> {
   try {
     const db = await openDB();
-    const existing = await new Promise<PendingStockDeduction | undefined>((resolve) => {
-      const tx = db.transaction(PENDING_STOCK_STORE, 'readonly');
-      const request = tx.objectStore(PENDING_STOCK_STORE).get(deduction.operationId);
-      request.onsuccess = () => resolve(request.result as PendingStockDeduction | undefined);
-      request.onerror = () => resolve(undefined);
-    });
-    if (existing) return false;
-
+    // Serialize the check and insert in one IndexedDB transaction across tabs.
     const tx = db.transaction(PENDING_STOCK_STORE, 'readwrite');
-    tx.objectStore(PENDING_STOCK_STORE).put(deduction);
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    const store = tx.objectStore(PENDING_STOCK_STORE);
+    return await new Promise<boolean>((resolve, reject) => {
+      let inserted = false;
+      const request = store.get(deduction.operationId);
+      request.onsuccess = () => {
+        if (request.result) return;
+        store.add(deduction);
+        inserted = true;
+      };
+      tx.oncomplete = () => resolve(inserted);
+      tx.onabort = () => reject(tx.error ?? new Error('Stock journal aborted'));
     });
-    return true;
   } catch (error) {
     console.warn('[IDB] Failed to save pending stock deduction:', error);
     throw error;

@@ -371,6 +371,9 @@ export const closeLocalShiftFromCloud = (cloudShift: CloudShiftLike & { actual_b
   saveShifts(shifts);
   const state = loadCashboxState();
   if (state.activeShiftId === cloudShift.id) {
+    if (cloudShift.actual_balance != null && Number.isFinite(Number(cloudShift.actual_balance))) {
+      state.currentBalance = round8(Number(cloudShift.actual_balance));
+    }
     state.activeShiftId = undefined as unknown as typeof state.activeShiftId;
     state.lastUpdated = new Date().toISOString();
     saveCashboxState(state);
@@ -683,13 +686,14 @@ export const recordRefundInShift = (
     if (!shift.currencies) {
       shift.currencies = initShiftCurrencies(shift.openingCash);
     }
+    // Refunds may belong to a prior shift. Net movement can be negative even with a funded drawer.
     const currMap = shift.currencies[currency] || { opening: 0, sales: 0, expenses: 0, deposits: 0, withdrawals: 0 };
-    currMap.sales = Math.max(0, subCur(currMap.sales, roundedCurrAmount, currency));
+    currMap.sales = subCur(currMap.sales, roundedCurrAmount, currency);
     shift.currencies[currency] = currMap;
 
-    shifts[activeIndex].salesTotal = Math.max(0, subUsd(shifts[activeIndex].salesTotal, roundedAmount));
-    shifts[activeIndex].grossProfitTotal = Math.max(0, subUsd(shifts[activeIndex].grossProfitTotal || 0, roundedProfit));
-    shifts[activeIndex].cogsTotal = Math.max(0, subUsd(shifts[activeIndex].cogsTotal || 0, roundedCogs));
+    shifts[activeIndex].salesTotal = subUsd(shifts[activeIndex].salesTotal, roundedAmount);
+    shifts[activeIndex].grossProfitTotal = subUsd(shifts[activeIndex].grossProfitTotal || 0, roundedProfit);
+    shifts[activeIndex].cogsTotal = subUsd(shifts[activeIndex].cogsTotal || 0, roundedCogs);
     saveShifts(shifts);
     emitEvent(EVENTS.CASH_SHIFTS_UPDATED, shifts);
 
@@ -778,11 +782,12 @@ export const refundExpenseFromShift = (
     if (!shift.currencies) {
       shift.currencies = initShiftCurrencies(shift.openingCash);
     }
+    // Refunds may belong to a prior shift. Net movement can be negative even with a funded drawer.
     const currMap = shift.currencies[currency] || { opening: 0, sales: 0, expenses: 0, deposits: 0, withdrawals: 0 };
-    currMap.expenses = Math.max(0, subCur(currMap.expenses, roundedCurrAmount, currency));
+    currMap.expenses = subCur(currMap.expenses, roundedCurrAmount, currency);
     shift.currencies[currency] = currMap;
 
-    shift.expensesTotal = Math.max(0, subUsd(shift.expensesTotal, roundedAmount));
+    shift.expensesTotal = subUsd(shift.expensesTotal, roundedAmount);
     saveShifts(shifts);
     emitEvent(EVENTS.CASH_SHIFTS_UPDATED, shifts);
   }

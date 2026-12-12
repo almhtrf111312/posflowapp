@@ -1,3 +1,4 @@
+import { round8 } from '../money-engine';
 import type { Database } from '@/integrations/supabase/types';
 import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 // Cloud Products Store - Supabase-backed products management
@@ -350,14 +351,14 @@ const applyPendingDeductionsToCloudProducts = async (products: Product[]): Promi
   for (const operation of validPending) {
     if (operation.warehouseId) continue;
     for (const item of operation.items) {
-      totals.set(item.productId, (totals.get(item.productId) || 0) + item.quantity);
+      totals.set(item.productId, round8((totals.get(item.productId) || 0) + item.quantity));
     }
   }
 
   return products.map(product => {
     const deduction = totals.get(product.id) || 0;
     if (deduction === 0) return product;
-    const quantity = Math.max(0, product.quantity - deduction);
+    const quantity = Math.max(0, round8(product.quantity - deduction));
     return { ...product, quantity, status: getStatus(quantity, product.minStockLevel) };
   });
 };
@@ -650,12 +651,27 @@ export const invalidateProductsCache = () => {
 // Apply a sale immediately to the same IndexedDB/local cache rendered by POS.
 // The backend later confirms the operation atomically; this is visual/local
 // state only and is never used to perform another cloud deduction.
-export const deductProductsLocalCache = async (
+// A second sale or rollback must read the result of the previous cache mutation.
+let stockTail: Promise<void> = Promise.resolve();
+function serializeStock<T>(action: () => Promise<T>): Promise<T> {
+  const result = stockTail.then(action);
+  stockTail = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+export const deductProductsLocalCache = (...args: Parameters<typeof deductOnce>) =>
+  serializeStock(() => deductOnce(...args));
+
+const deductOnce = async (
   items: { productId: string; quantity: number }[],
   operationId: string,
   warehouseId?: string,
 ): Promise<{ success: boolean; insufficientItems: Array<{ productId: string; productName: string; requested: number; available: number }> }> => {
   if (!operationId) throw new Error('Missing local stock operation id');
+  if (recentlyConfirmedDeductions.has(operationId) ||
+      (await getPendingStockDeductions()).some(p => p.operationId === operationId)) {
+    return { success: true, insufficientItems: [] };
+  }
   const products = productsCache || await loadFromLocalCache() || [];
   const requestedByProduct = new Map<string, number>();
   for (const item of items) {
@@ -666,7 +682,7 @@ export const deductProductsLocalCache = async (
         insufficientItems: [{ productId: item.productId, productName: item.productId, requested: item.quantity, available: 0 }],
       };
     }
-    requestedByProduct.set(item.productId, (requestedByProduct.get(item.productId) || 0) + quantity);
+    requestedByProduct.set(item.productId, round8((requestedByProduct.get(item.productId) || 0) + quantity));
   }
 
 
@@ -704,37 +720,28 @@ export const deductProductsLocalCache = async (
 
   if (insufficientItems.length > 0) return { success: false, insufficientItems };
 
-  const persisted = await savePendingStockDeduction({
-    operationId,
-    warehouseId,
-    items: Array.from(requestedByProduct, ([productId, quantity]) => ({ productId, quantity })),
-    createdAt: new Date().toISOString(),
-  });
-  if (!persisted) {
-    console.warn('[ProductsCloud] Pending stock deduction save failed; updating in-memory cache to keep UI consistent', {
-      operationId,
-      warehouseId,
+  // False means another writer already journaled this operation. Storage errors throw.
+  const undoWarehouse = async () => {
+    if (!warehouseId) return;
+    const { adjustWarehouseStockLocalCache } = await import('./warehouses-cloud');
+    adjustWarehouseStockLocalCache(warehouseId, Array.from(requestedByProduct,
+      ([productId, quantity]) => ({ productId, quantity })), 'restore');
+  };
+  let persisted: boolean;
+  try {
+    persisted = await savePendingStockDeduction({
+      operationId, warehouseId,
       items: Array.from(requestedByProduct, ([productId, quantity]) => ({ productId, quantity })),
+      createdAt: new Date().toISOString(),
     });
-
-    if (warehouseId) {
-      emitEvent(EVENTS.PRODUCTS_UPDATED, null);
-      return { success: true, insufficientItems: [] };
-    }
-
-    const updatedProducts = products.map(product => {
-      const requested = requestedByProduct.get(product.id);
-      if (!requested) return product;
-      const quantity = Math.max(0, product.quantity - requested);
-      return { ...product, quantity, status: getStatus(quantity, product.minStockLevel) };
-    });
-    productsCache = updatedProducts;
-    cacheTimestamp = Date.now();
-    saveToLocalCache(updatedProducts);
-    emitEvent(EVENTS.PRODUCTS_UPDATED, updatedProducts);
+  } catch (error) {
+    await undoWarehouse();
+    throw error;
+  }
+  if (!persisted) {
+    await undoWarehouse();
     return { success: true, insufficientItems: [] };
   }
-
   if (warehouseId) {
     emitEvent(EVENTS.PRODUCTS_UPDATED, null);
     return { success: true, insufficientItems: [] };
@@ -743,7 +750,7 @@ export const deductProductsLocalCache = async (
   productsCache = products.map(product => {
     const requested = requestedByProduct.get(product.id);
     if (!requested) return product;
-    const quantity = product.quantity - requested;
+    const quantity = round8(product.quantity - requested);
     return { ...product, quantity, status: getStatus(quantity, product.minStockLevel) };
   });
   cacheTimestamp = Date.now();
@@ -752,12 +759,16 @@ export const deductProductsLocalCache = async (
   return { success: true, insufficientItems: [] };
 };
 
-export const confirmPendingStockDeduction = async (operationId: string): Promise<void> => {
+export const confirmPendingStockDeduction = (operationId: string) => serializeStock(async () => {
   recentlyConfirmedDeductions.add(operationId);
   await removePendingStockDeduction(operationId);
-};
+});
 
-export const rollbackPendingStockDeduction = async (operationId: string): Promise<boolean> => {
+export const rollbackPendingStockDeduction = (operationId: string) =>
+  serializeStock(() => rollbackOnce(operationId));
+
+const rollbackOnce = async (operationId: string): Promise<boolean> => {
+  if (recentlyConfirmedDeductions.has(operationId)) return false;
   const pending = (await getPendingStockDeductions()).find(item => item.operationId === operationId);
   if (!pending) return false;
 
@@ -775,7 +786,7 @@ export const rollbackPendingStockDeduction = async (operationId: string): Promis
   productsCache = products.map(product => {
     const restored = restoredByProduct.get(product.id) || 0;
     if (restored === 0) return product;
-    const quantity = product.quantity + restored;
+    const quantity = round8(product.quantity + restored);
     return { ...product, quantity, status: getStatus(quantity, product.minStockLevel) };
   });
   cacheTimestamp = Date.now();

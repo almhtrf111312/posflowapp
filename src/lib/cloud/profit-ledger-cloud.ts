@@ -16,6 +16,7 @@ const sb = supabase;
 
 export interface ProfitLedger {
   payments: ProfitPaymentInput[];
+  cashDetails?: Array<{ debtId: string; cash: number; settled: number; down: boolean }>;
   writeoffs: ProfitWriteoffInput[];
   /**
    * F-27 / D-06: FX differences of foreign-currency debt payments credited at the invoice rate (USD, > 0 gain, < 0 loss).
@@ -140,6 +141,7 @@ function readSavedLedger(userId: string | null): ProfitLedger {
     if (!Array.isArray(parsed.payments) || !Array.isArray(parsed.writeoffs)) return EMPTY_LEDGER;
     return {
       payments: parsed.payments,
+      cashDetails: Array.isArray(parsed.cashDetails) ? parsed.cashDetails : undefined,
       writeoffs: parsed.writeoffs,
       fxDifferences: Array.isArray(parsed.fxDifferences) ? parsed.fxDifferences : [],
       profitSnapshots: Array.isArray(parsed.profitSnapshots) ? parsed.profitSnapshots : [],
@@ -227,6 +229,12 @@ async function fetchLedger(userId: string): Promise<ProfitLedger> {
   }
 
   const ledger: ProfitLedger = {
+    cashDetails: payments.map(p => ({
+      debtId: String(p.debt_id),
+      cash: (p.payment_method || 'cash') === 'cash' ? Number(p.amount) || 0 : 0,
+      settled: Number(p.settled_amount) || Number(p.amount) || 0,
+      down: String(p.operation_id).endsWith(':down'),
+    })),
     payments: payments
       .map(p => ({
         invoiceId: invoiceOfDebt.get(String(p.debt_id)) ?? '',

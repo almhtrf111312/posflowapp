@@ -434,12 +434,12 @@ export const updateCustomerStatsCloud = async (
     resolvedId = match.id;
   }
 
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from('invoices')
-    .select('total, debt_remaining, payment_type, status, created_at')
+    .select('total, debt_remaining, payment_type, status, created_at', { count: 'exact' })
     .eq('customer_id', resolvedId);
 
-  if (error) {
+  if (error || !completeCustomerRows({ data, count })) {
     console.warn('[updateCustomerStatsCloud] failed to recompute:', error);
     return;
   }
@@ -462,12 +462,13 @@ export const updateCustomerStatsCloud = async (
     const cname = customers.find(c => c.id === resolvedId)?.name ?? null;
     const closed = '("fully_paid","written_off","cancelled")';
     const [byId, byName] = await Promise.all([
-      supabase.from('debts').select('remaining_debt').eq('customer_id', resolvedId).not('status', 'in', closed),
+      supabase.from('debts').select('remaining_debt', { count: 'exact' }).eq('customer_id', resolvedId).not('status', 'in', closed),
       cname
-        ? supabase.from('debts').select('remaining_debt').is('customer_id', null).eq('customer_name', cname).not('status', 'in', closed)
-        : Promise.resolve({ data: [] as { remaining_debt: number | null }[], error: null }),
+        ? supabase.from('debts').select('remaining_debt', { count: 'exact' }).is('customer_id', null).eq('customer_name', cname).not('status', 'in', closed)
+        : Promise.resolve({ data: [] as { remaining_debt: number | null }[], count: 0, error: null }),
     ]);
     if (byId.error || byName.error) throw byId.error || byName.error;
+    if (!completeCustomerRows(byId) || !completeCustomerRows(byName)) throw new Error('Incomplete debt response');
     openDebt = [...(byId.data || []), ...(byName.data || [])]
       .reduce((s, d) => s + Math.max(0, Number(d.remaining_debt) || 0), 0);
   } catch (err) {
@@ -568,3 +569,8 @@ function mergeSyncQueueCustomers(customers: Customer[]): Customer[] {
   }
 }
 
+
+// PostgREST may return a successful but capped page. Never overwrite totals from it.
+export function completeCustomerRows(result: {data: unknown[] | null; count: number | null}): boolean {
+  return result.count != null && result.data?.length === result.count;
+}

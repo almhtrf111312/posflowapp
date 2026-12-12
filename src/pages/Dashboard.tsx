@@ -37,7 +37,7 @@ import { EVENTS } from '@/lib/events';
 import { isNoInventoryMode } from '@/lib/store-type-config';
 import { toLocalDateString } from '@/lib/date-utils';
 import { computeProfitSummary } from '@/lib/profit-engine';
-import { ledgerTotal, netWithAdjustments } from '@/lib/report-metrics';
+import { cashCollections, cashPurchasePaid, invoicePaymentKind, ledgerTotal, netWithAdjustments } from '@/lib/report-metrics';
 import { ledgerToastDecision, loadProfitLedgerCloud, onProfitLedgerChange, partialRefundsForEngine, withProfitSnapshots, type LedgerCoreStatus } from '@/lib/cloud/profit-ledger-cloud';
 import { isAppOffline } from '@/hooks/use-network-status';
 import { showSmartToast } from '@/hooks/use-smart-toast';
@@ -323,29 +323,14 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
       const totalSalesCash = invoices
         .filter(inv => isActiveInvoice(inv))
         .reduce((sum, inv) => {
-          if (inv.paymentType === 'cash') return sum + inv.total;
+          if (invoicePaymentKind(inv) === 'cash' && (inv.paymentType as string) !== 'split') return sum + inv.total;
           if ((inv.paymentType as string) === 'split' && (inv as typeof inv & { downPayment?: number }).downPayment) return sum + Number((inv as typeof inv & { downPayment?: number }).downPayment);
           return sum;
         }, 0);
 
       // 3. الديون المحصلة نقداً
-      const debtPaidInvoices = invoices
-        .filter(inv => isActiveInvoice(inv))
-        .reduce((sum, inv) => sum + (inv.debtPaid || 0), 0);
-      const debtPaidTable = debts.reduce((sum, d) => sum + (d.totalPaid || 0), 0);
-      const totalDebtPaid = Math.max(debtPaidInvoices, debtPaidTable);
-
-      // 4. فواتير الشراء المسددة نقداً فقط (فواتير الآجل لا تُخصم من السيولة النقدية حتى تُسدد)
-      const isCashPurchase = (pi: { paymentType?: string; payment_type?: string; notes?: string }) => {
-        const pType = pi.paymentType || pi.payment_type;
-        if (pType === 'debt' || pType === 'credit') return false;
-        if (typeof pi.notes === 'string' && (pi.notes.includes('آجل') || pi.notes.includes('دين'))) return false;
-        return true;
-      };
-
-      const cashPurchasesPaid = purchaseInvoices
-        .filter(pi => pi.status === 'finalized' && isCashPurchase(pi))
-        .reduce((sum, pi) => sum + (pi.actual_grand_total || pi.expected_grand_total || 0), 0);
+      const totalDebtPaid = cashCollections(debts, invoices, profitLedger.cashDetails);
+      const cashPurchasesPaid = purchaseInvoices.reduce((sum, pi) => sum + cashPurchasePaid(pi), 0);
 
       // 5. المصاريف
       const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
@@ -604,7 +589,7 @@ export default function Dashboard({ embedded }: { embedded?: boolean }) {
             sparklineData={stats.dailyProfit}
           />
           <StatCard
-            title={t('dashboard.liquidCapital')}
+            title={t('dashboard.liquidCapital') + (language === 'ar' ? ' (تقديري)' : ' ≈')}
             value={formatCurrency(stats.liquidCapital)}
             subtitle={
               stats.deficit > 0

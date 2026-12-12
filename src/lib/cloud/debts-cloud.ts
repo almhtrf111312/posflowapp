@@ -1,6 +1,6 @@
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { assertCurrencyUsable } from '../money-engine';
-import { getPendingOperations } from '../sync-queue';
+import { queuedOccurredAt } from '../occurred-at';
 import { isOperationCancelled } from '../cancellation-registry';
 // Cloud Debts Store - Supabase-backed debts management
 import {
@@ -14,11 +14,11 @@ import {
 import { emitEvent, EVENTS } from '../events';
 import { isGuestDemoMode } from '../demo-data';
 import { triggerAutoBackup } from '../local-auto-backup';
-import { updateInvoiceCloud } from './invoices-cloud';
+import { invalidateInvoicesCache, updateInvoiceCloud } from './invoices-cloud';
 import { supabase } from '@/integrations/supabase/client';
-import { addToQueue, hasQueueBacklog, requestQueueSync } from '../sync-queue';
+import { loadQueue, addToQueue, hasQueueBacklog, requestQueueSync } from '../sync-queue';
 import { round8 } from '../utils';
-import { applyLocalDebtSettlement } from '../debt-settlement';
+import { applyLocalDebtSettlement, projectedCollection } from '../debt-settlement';
 import { toLocalDateString, getLocalDayUtcRange } from '../date-utils';
 
 import { submitManualDebt, ManualDebtRefusedError } from './manual-debt-rpc';
@@ -31,6 +31,7 @@ export interface CloudDebt {
   id: string;
   user_id: string;
   invoice_id: string | null;
+  customer_id?: string | null;
   customer_name: string;
   customer_phone: string | null;
   total_debt: number;
@@ -65,6 +66,8 @@ export interface Debt {
   cashierName?: string;
   /** دين مشطوب كمعدوم: الحالة تُعرض «مسدد» لإغلاقه، وهذا الحقل يميّزه في التقارير */
   isWrittenOff?: boolean;
+  isCancelled?: boolean;
+  saleOperationId?: string;
   /** المبلغ الذي شُطب (المتبقي لحظة الشطب) */
   writtenOffAmount?: number;
 }
@@ -75,7 +78,7 @@ const cashierNamesCache: Record<string, string> = {};
 // Transform cloud to legacy
 function toDebt(cloud: CloudDebt & { cashier_name?: string }): Debt {
   const today = toLocalDateString(new Date());
-  let status = cloud.status as DebtStatus;
+  let status: DebtStatus = cloud.status === 'partial' ? 'partially_paid' : cloud.status as DebtStatus;
   // الدين المشطوب أو الملغى مُغلق: لا يظهر كمتأخر أو مستحق
   const isClosed = (cloud.status as string) === 'written_off' || (cloud.status as string) === 'cancelled';
   if (isClosed) {
@@ -90,6 +93,8 @@ function toDebt(cloud: CloudDebt & { cashier_name?: string }): Debt {
   return {
     id: cloud.id,
     invoiceId: cloud.invoice_id || '',
+    customerId: cloud.customer_id || undefined,
+    isCancelled: cloud.status === 'cancelled',
     customerName: cloud.customer_name,
     customerPhone: cloud.customer_phone || '',
     totalDebt: Number(cloud.total_debt) || 0,
@@ -464,17 +469,25 @@ export const recordPaymentCloud = async (
   const cashShiftId = await resolveCashShiftId();
   if (method === 'cash' && !cashShiftId) throw new Error('قبض دفعة نقدية يتطلب وردية أصلية مفتوحة');
 
-  const queuePayment = (): Debt | null => {
+  const queuePayment = (): Debt => {
     // الحالة المحلية فقط؛ الحركة السحابية تُسجَّل عند المزامنة عبر الدالة الذرية
-    const list = (debtsCache || loadDebtsLocally() || []).map(d => {
-      if (d.id !== debtId) return d;
-      // F-27: a foreign-currency payment is credited at the invoice rate (creditUsd), not at the cash value
-      return { ...d, ...applyLocalDebtSettlement(d, creditUsd ?? amt) };
-    });
-    addToQueue('debt_payment', { debtId, amount: amt, operationId: opId, currency, currencyAmount, exchangeRate, method, shiftId: cashShiftId }, 10);
-    debtsCache = list; cacheTimestamp = Date.now(); saveDebtsLocally(list);
+    const base = debtsCache ?? loadDebtsLocally() ?? [];
+    const current = mergeSyncQueueDebts(base).find(d => d.id === debtId);
+    if (!current) throw new Error('تعذّر التحقق من رصيد الدين قبل تسجيل الدفعة');
+    if (loadQueue().some(op => op.type === 'debt_payment' && op.data.operationId === opId)) {
+      throw new Error('الدفعة مسجلة بالفعل، راجع المزامنة');
+    }
+    const next = applyLocalDebtSettlement(current, creditUsd ?? amt);
+    const queued = addToQueue('debt_payment', {
+      debtId, amount: amt, operationId: opId, currency, currencyAmount, exchangeRate, method, shiftId: cashShiftId,
+      invoiceId: current.isCashDebt ? undefined : current.invoiceId, saleOperationId: current.saleOperationId,
+      originalDebt: current.totalDebt, beforePaid: current.totalPaid, afterPaid: next.totalPaid,
+    }, 10);
+    if (queued.status === 'failed') throw new Error(queued.error || 'تعذّر حفظ الدفعة');
+    // Keep the last confirmed cache untouched. Both screens project the same durable queue.
     emitEvent(EVENTS.DEBTS_UPDATED, null);
-    return list.find(d => d.id === debtId) || null;
+    emitEvent(EVENTS.INVOICES_UPDATED, null);
+    return { ...current, ...next, pending_sync: true };
   };
   assertCurrencyUsable(currency); // F-05: refuse a currency that is not set up instead of converting at rate 1
   if (isLocalDataMode()) return queuePayment();
@@ -499,6 +512,7 @@ export const recordPaymentCloud = async (
   logDirectSync(`direct-${opId}`, 'debt_payment', payLabel, true, undefined, undefined, 'debt');
   const res = (data || {}) as Record<string, unknown>;
   invalidateDebtsCache();
+  invalidateInvoicesCache();
   import('./partners-cloud').then(({ invalidatePartnersCache }) => {
     invalidatePartnersCache();
   }).catch(() => {});
@@ -515,6 +529,15 @@ export const recordPaymentCloud = async (
 
 
 
+  // A stale local fallback after a successful RPC must not undo the payment on screen.
+  if (fresh && res.remaining_debt != null && res.total_paid != null && Number(res.total_paid) > fresh.totalPaid &&
+      !fresh.isWrittenOff && !fresh.isCancelled && Number(res.total_debt) === fresh.totalDebt) {
+    const confirmed: Debt = { ...fresh, totalPaid: Number(res.total_paid), remainingDebt: Number(res.remaining_debt),
+      status: Number(res.remaining_debt) > 0 ? 'partially_paid' : 'fully_paid' };
+    debtsCache = debts.map(d => d.id === debtId ? confirmed : d);
+    saveDebtsLocally(debtsCache);
+    return confirmed;
+  }
   if (fresh) return fresh;
   return {
     id: debtId,
@@ -711,7 +734,7 @@ export const writeOffDebtCloud = async (
 };
 
 export const getDebtsStatsCloud = async () => {
-  const debts = await loadDebtsCloud();
+  const debts = (await loadDebtsCloud()).filter(d => !d.isCancelled);
   return {
     total: debts.reduce((sum, d) => sum + d.totalDebt, 0),
     remaining: debts.reduce((sum, d) => sum + d.remainingDebt, 0),
@@ -722,11 +745,11 @@ export const getDebtsStatsCloud = async () => {
   };
 };
 
-function mergeSyncQueueDebts(debts) {
-  const pending = getPendingOperations();
-  const queueDebts = [];
+function mergeSyncQueueDebts(debts: Debt[]): Debt[] {
+  const pending = loadQueue().filter(op => op.status === 'processing' || op.status === 'pending' || (op.status === 'failed' && op.retryCount < op.maxRetries));
+  const queueDebts: Debt[] = [];
   for (const op of pending) {
-    if (op.type === 'debt_sale_bundle') {
+    if (op.type === 'debt_sale_bundle' || (op.type === 'maintenance_invoice' && (op.data.bundle as {paymentType?: string})?.paymentType === 'debt')) {
       const opKey = String(op.data.operationId || op.data.localId || op.data.uniqueKey || op.id);
       const bInv = (op.data?.bundle as { invoiceNumber?: string } | undefined)?.invoiceNumber || op.data?.invoiceNumber;
       if (isOperationCancelled(opKey) || (bInv && isOperationCancelled(String(bInv)))) {
@@ -735,23 +758,25 @@ function mergeSyncQueueDebts(debts) {
       const data = op.data as Record<string, unknown>;
       // The queued bundle fields this replay reads; values are passed through as the original code did.
       const bundle = (data?.bundle || {}) as {
-        total?: number; downPayment?: number; customerId?: string; customerName?: string; customerPhone?: string; dueDate?: string;
+        saleAt?: string; total?: number; downPayment?: number; customerId?: string; customerName?: string; customerPhone?: string; dueDate?: string;
       };
-      const remaining = (bundle.total || 0) - (bundle.downPayment || 0);
+      const remaining = round8((bundle.total || 0) - (bundle.downPayment || 0));
+      const time = bundle.saleAt || queuedOccurredAt(op) || new Date().toISOString();
+      const due = new Date(time);
+      due.setUTCDate(due.getUTCDate() + 30);
       if (remaining <= 0) continue;
       queueDebts.push({
-        id: op.data.operationId || op.data.localId || op.id,
-        invoiceId: op.data.operationId || op.data.localId || op.id,
+        id: opKey, saleOperationId: opKey,
+        invoiceId: String(bInv || opKey),
         customerId: bundle.customerId,
         customerName: bundle.customerName || 'عميل',
         customerPhone: bundle.customerPhone || '',
         totalDebt: bundle.total || 0,
         totalPaid: bundle.downPayment || 0,
         remainingDebt: remaining,
-        dueDate: bundle.dueDate || new Date().toISOString(),
-        status: 'pending',
-        createdAt: op.timestamp || op.createdAt || new Date().toISOString(),
-        updatedAt: op.timestamp || op.createdAt || new Date().toISOString(),
+        dueDate: bundle.dueDate || due.toISOString().slice(0,10),
+        status: (bundle.downPayment || 0) > 0 ? 'partially_paid' : 'due',
+        createdAt: time, updatedAt: time,
         pending_sync: true,
         sync_failed: op.status === 'failed',
         isCashDebt: false,
@@ -760,7 +785,12 @@ function mergeSyncQueueDebts(debts) {
   }
   const existingIds = new Set(debts.map(d => d.invoiceId));
   const uniqueQueue = queueDebts.filter(qd => !existingIds.has(qd.invoiceId));
-  return [...uniqueQueue, ...debts];
+  const payments = pending.filter(op => op.type === 'debt_payment');
+  return [...uniqueQueue, ...debts].map(d => {
+    if (d.isWrittenOff || d.isCancelled) return d;
+    const projected = projectedCollection(payments, d);
+    return projected ? { ...d, ...projected, pending_sync: true } : d;
+  });
 }
 
 /**

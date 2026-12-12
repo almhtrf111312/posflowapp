@@ -297,7 +297,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
     if (selectedFilter === 'active') {
       matchesFilter = debt.remainingDebt > 0 && debt.status !== 'fully_paid';
     } else if (selectedFilter === 'fully_paid') {
-      matchesFilter = debt.remainingDebt <= 0 || debt.status === 'fully_paid';
+      matchesFilter = !debt.isWrittenOff && !debt.isCancelled && (debt.remainingDebt <= 0 || debt.status === 'fully_paid');
     } else if (selectedFilter !== 'all') {
       matchesFilter = debt.status === selectedFilter;
     }
@@ -525,7 +525,7 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
             paymentMethod: 'cash',
             totalDebt: latest.totalDebt,
             remainingBefore: remainingNow,
-            remainingAfter: Math.max(0, Math.round((remainingNow - finalPaymentUSD) * 100) / 100),
+            remainingAfter: updatedDebt?.remainingDebt,
           }
         );
       }
@@ -534,14 +534,15 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
       setDebts(debtsData);
 
       setShowPaymentDialog(false);
-      const paidAmountSnapshot = finalPaymentUSD;
+      const paidAmountSnapshot = parseFloat(paymentAmountInput) || finalPaymentUSD;
       const customerSnapshot = selectedDebt?.customerName;
       setSelectedDebt(null);
       setPaymentAmountInput('');
       setPaymentAmount(0);
       showSmartToast({
         type: 'debt_sale',
-        title: isEn ? 'Debt payment recorded successfully' : 'تم تسجيل دفعة الدين بنجاح',
+        title: updatedDebt?.pending_sync ? (isEn ? 'Payment saved locally, awaiting sync' : 'حُفظت الدفعة محلياً بانتظار المزامنة')
+          : isEn ? 'Debt payment recorded successfully' : 'تم تسجيل دفعة الدين بنجاح',
         subtitle: customerSnapshot ? (isEn ? `Customer: ${customerSnapshot}` : `العميل: ${customerSnapshot}`) : undefined,
         primaryLabel: isEn ? 'Amount Paid' : 'المبلغ المدفوع',
         primaryValue: `${paidAmountSnapshot} ${paymentCurrency}`,
@@ -718,7 +719,9 @@ export default function Debts({ embedded, onAddDebt, onAddDebtChange }: DebtsPro
           </div>
         ) : (
           filteredDebts.map((debt) => {
-            const status = statusConfig[debt.status] || statusConfig.due;
+            const status = debt.isWrittenOff || debt.isCancelled
+              ? { ...statusConfig.due, label: debt.isCancelled ? (isEn ? 'Cancelled' : 'ملغى') : (isEn ? 'Written off' : 'مشطوب') }
+              : statusConfig[debt.status] || statusConfig.due;
             const StatusIcon = status.icon || Clock;
             const progress = debt.totalDebt > 0 ? Math.min(100, Math.round((debt.totalPaid / debt.totalDebt) * 100)) : 0;
 

@@ -45,6 +45,7 @@ export interface InvoiceCanvasData {
   exchangeRate?: number;
   exchange_rate?: number;
   totalUSD?: number;
+  paymentMethod?: string;
   paymentType: 'cash' | 'debt' | 'split' | string;
   downPayment?: number;
   /** Non-USD currencies the paid part was collected in (note only, no rate). */
@@ -426,9 +427,9 @@ export async function generateInvoiceCanvas(data: InvoiceCanvasData): Promise<HT
   ctx.fillText(`${data.date} ${data.time || ''}`.trim(), metaLeftX + 190, metaY + 26);
 
   const paymentLabel = data.paymentType === 'cash'
-    ? 'نقدي 💵'
+    ? (data.paymentMethod === 'digital' ? 'رقمي' : 'نقدي 💵')
     : (data.paymentType === 'split' || (data.downPayment !== undefined && data.downPayment > 0))
-      ? 'آجل مع دفعة نقدية 📋'
+      ? 'آجل مع دفعة 📋'
       : 'آجل (دين) 📋';
 
   ctx.fillStyle = '#64748b';
@@ -646,7 +647,7 @@ export async function generateInvoiceCanvas(data: InvoiceCanvasData): Promise<HT
       ctx.font = `12px ${FONT_FAMILY}`;
       // A payment on a credit invoice is a debt payment, not a cash sale: label it "paid", note the collection currency.
       const paidNote = data.paidInCurrencies && data.paidInCurrencies.length > 0 ? ` (دُفع بـ ${data.paidInCurrencies.join('، ')})` : '';
-      ctx.fillText(`${data.paymentType === 'debt' ? 'المدفوع' : 'المدفوع نقداً'}: ${formatCanvasPrice(data.downPayment, effectiveSymbol, undefined, rawCurrency, data.currencyName)}${paidNote}`, detailsRightX, detailsY);
+      ctx.fillText(`${'المدفوع'}: ${formatCanvasPrice(data.downPayment, effectiveSymbol, undefined, rawCurrency, data.currencyName)}${paidNote}`, detailsRightX, detailsY);
 
       detailsY += 20;
       ctx.fillStyle = '#dc2626';

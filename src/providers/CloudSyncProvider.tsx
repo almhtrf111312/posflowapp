@@ -501,6 +501,11 @@ export function CloudSyncProvider({ children }: CloudSyncProviderProps) {
 
         if (operation.type === 'invoice_refund') processedRefund = true;
         else processedNonRefund = true;
+        if (operation.type === 'invoice_create' || operation.type === 'debt_sale_bundle') {
+          const sale = operation.data.bundle as { saleAt?: string } | undefined;
+          const originalTime = queuedOccurredAt(operation);
+          if (sale && !sale.saleAt && originalTime) sale.saleAt = originalTime;
+        }
         if (operation.type === 'debt_sale_bundle') {
           return await processDebtSaleBundleFromQueue((operation.data as unknown) as Parameters<typeof processDebtSaleBundleFromQueue>[0]);
         }

@@ -325,6 +325,7 @@
   "src/lib/export-semantics.ts": "Shared tones/colors for PDF and Excel exports (pure).",
   "src/lib/file-download.ts": "Cross-platform file download (web and Capacitor).",
   "src/lib/fonts/": "Arabic font loading for PDF export.",
+  "src/lib/complete-pages.ts": "Read exact-count ordered pages and reject incomplete or overlapping results.",
   "src/lib/full-backup.ts": "Backup file export and parsing. Blocks full restore until a safe server-side restore is available.",
   "src/lib/i18n.ts": "Translation system: languages, lazy loading, key types.",
   "src/lib/image-cache.ts": "Cache-first product image cache.",

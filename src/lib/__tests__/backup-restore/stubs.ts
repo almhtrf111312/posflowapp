@@ -11,7 +11,7 @@ export const supabase = {
       reads.push(table);
       const result = failRead.has(table)
         ? { data: null, error: { message: `permission denied for table ${table}` } }
-        : { data: [{ id: `${table}-1`, user_id: 'owner' }], error: null };
+        : { data: [{ id: `${table}-1`, user_id: 'owner' }], count: 1, error: null };
       const q: any = {
         eq: () => q, in: () => q, order: () => q, range: () => q,
         then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve(result).then(ok, ko),

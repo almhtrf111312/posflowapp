@@ -75,8 +75,13 @@ export default function CashShifts() {
   const [showFx, setShowFx] = useState(false);
   const [supplierMoney, setSupplierMoney] = useState<ShiftSupplierMoney | null>(null);
   useEffect(() => {
-    if (!openShift) { setSupplierMoney(null); return; }
-    loadShiftSupplierMoney(openShift.id, openShift.openedAt).then(setSupplierMoney).catch(() => setSupplierMoney(null));
+    let active = true;
+    setSupplierMoney(null);
+    if (!openShift) return;
+    loadShiftSupplierMoney(openShift.id, openShift.openedAt)
+      .then(money => { if (active) setSupplierMoney(money); })
+      .catch(error => console.error('loadShiftSupplierMoney', error));
+    return () => { active = false; };
   }, [openShift]);
   const [shiftStatus, setShiftStatus] = useState({ cashSales: 0, cashExpenses: 0, expectedCash: 0 });
 

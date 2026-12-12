@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
-import { assertCurrencyUsable } from '../money-engine';
+import { completePages } from '../complete-pages';
+import { assertCurrencyUsable, round8 } from '../money-engine';
 import { emitEvent, EVENTS } from '@/lib/events';
 import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 import { addToQueue, getPendingOperations } from '@/lib/sync-queue';
@@ -51,14 +52,12 @@ function withPendingSuppliers(list: SupplierBalance[]): SupplierBalance[] {
 
 export async function loadSuppliersCloud(): Promise<SupplierBalance[]> {
   if (isLocalDataMode()) return withPendingSuppliers(readSuppliersCache());
-  const res = await raceNetwork(supabase.from('supplier_balances').select('*').order('name'), SUPPLIERS_TIMEOUT_MS);
-  if (res === NETWORK_TIMED_OUT) return withPendingSuppliers(readSuppliersCache());
-  const { data, error } = res;
-  if (error) {
-    console.error('loadSuppliersCloud', error);
-    return withPendingSuppliers(readSuppliersCache());
-  }
-  const list: SupplierBalance[] = (data || []).map((r) => ({
+  const data = await raceNetwork(completePages((from, to) => supabase
+    .from('supplier_balances').select('*', { count: 'exact' })
+    .order('name').order('id').range(from, to)), SUPPLIERS_TIMEOUT_MS)
+    .catch(error => { console.error('loadSuppliersCloud', error); return null; });
+  if (data === NETWORK_TIMED_OUT || !data) return withPendingSuppliers(readSuppliersCache());
+  const list: SupplierBalance[] = data.map((r) => ({
     id: (r as { supplier_id?: string }).supplier_id ?? r.id,
     name: r.name,
     company: r.company,
@@ -96,17 +95,14 @@ export async function createSupplierCloud(input: { name: string; company?: strin
 }
 
 export async function loadSupplierLedgerCloud(supplierId: string): Promise<SupplierLedgerRow[]> {
-  const { data, error } = await supabase
+  if (isPendingSupplierId(supplierId)) return [];
+  const data = await completePages((from, to) => supabase
     .from('supplier_ledger_entries')
-    .select('id, entry_type, amount, payment_method, payment_source, note, created_at')
+    .select('id, entry_type, amount, payment_method, payment_source, note, created_at', { count: 'exact' })
     .eq('supplier_id', supplierId)
-    .order('created_at', { ascending: false })
-    .limit(200);
-  if (error) {
-    console.error('loadSupplierLedgerCloud', error);
-    return [];
-  }
-  return (data || []).map((r) => ({ ...r, amount: Number(r.amount) || 0 })) as SupplierLedgerRow[];
+    .order('created_at', { ascending: false }).order('id')
+    .range(from, to));
+  return data.map((r) => ({ ...r, amount: Number(r.amount) || 0 })) as SupplierLedgerRow[];
 }
 
 interface MoneyArgs {
@@ -176,17 +172,20 @@ export interface ShiftSupplierMoney {
 /** دفعات/استردادات الموردين خلال وردية: ما خرج/دخل الصندوق مقابل ما تمّ خارجه */
 export async function loadShiftSupplierMoney(shiftId: string, openedAt: string): Promise<ShiftSupplierMoney> {
   const out: ShiftSupplierMoney = { drawerPaid: 0, drawerRefunded: 0, externalPaid: 0, externalRefunded: 0 };
-  const [{ data: tx }, { data: led }] = await Promise.all([
-    supabase.from('shift_transactions').select('type, amount').eq('shift_id', shiftId).in('type', ['supplier_payment', 'supplier_refund']),
-    supabase.from('supplier_ledger_entries').select('entry_type, amount').eq('payment_source', 'external').in('entry_type', ['payment', 'refund']).gte('created_at', openedAt),
+  const [tx, led] = await Promise.all([
+    completePages((from, to) => supabase.from('shift_transactions').select('id, type, amount', { count: 'exact' })
+      .eq('shift_id', shiftId).in('type', ['supplier_payment', 'supplier_refund']).order('id').range(from, to)),
+    completePages((from, to) => supabase.from('supplier_ledger_entries').select('id, entry_type, amount', { count: 'exact' })
+      .eq('payment_source', 'external').in('entry_type', ['payment', 'refund']).gte('created_at', openedAt)
+      .order('id').range(from, to)),
   ]);
-  for (const r of tx || []) {
-    if (r.type === 'supplier_payment') out.drawerPaid += Number(r.amount) || 0;
-    else out.drawerRefunded += Number(r.amount) || 0;
+  for (const r of tx) {
+    if (r.type === 'supplier_payment') out.drawerPaid = round8(out.drawerPaid + (Number(r.amount) || 0));
+    else out.drawerRefunded = round8(out.drawerRefunded + (Number(r.amount) || 0));
   }
-  for (const r of led || []) {
+  for (const r of led) {
     const a = Math.abs(Number(r.amount) || 0);
-    if (r.entry_type === 'payment') out.externalPaid += a; else out.externalRefunded += a;
+    if (r.entry_type === 'payment') out.externalPaid = round8(out.externalPaid + a); else out.externalRefunded = round8(out.externalRefunded + a);
   }
   return out;
 }

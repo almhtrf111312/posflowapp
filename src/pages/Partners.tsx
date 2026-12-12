@@ -302,7 +302,7 @@ export default function Partners() {
         phone: formData.phone.trim(),
         email: formData.email?.trim() || undefined,
         sharePercentage: mainShare,
-        expenseSharePercentage: formData.expenseSharePercentage || 0,
+        expenseSharePercentage: formData.sharesExpenses ? Number(formData.expenseSharePercentage || 0) : 0,
         categoryShares: formData.categoryShares,
         accessAll: formData.accessAll,
         sharesExpenses: formData.sharesExpenses,

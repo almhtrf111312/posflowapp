@@ -22,6 +22,7 @@ const TEST_DIR = path.join(ROOT, 'src/lib/__tests__');
 const REGISTERED = [
   { file: 'restaurant-fees.test.ts', kind: 'production', covers: 'Restaurant fee creation, cache handoff, concurrent and offline retries' },
   { file: 'financial-parity.test.ts', kind: 'production', covers: 'Offline invoice, payment, customer and debt parity' },
+  { file: 'financial-followup.test.ts', kind: 'production', covers: 'Supplier pages, partner expense opt-out, payment reports, complete exports and refund permissions' },
   { file: 'restaurant-pay-recovery.test.ts', kind: 'production', covers: 'Table checkout handoff, pending sale recovery and duplicate payment prevention' },
   { file: 'restaurant-pos-draft.test.ts', kind: 'production', covers: 'Table draft isolation and retries at the POS' },
   { file: 'restaurant-lan-runtime.test.ts', kind: 'production', covers: 'LAN native journal boundary: durability, serialized host queue, waiter outbox, no waiter cloud uploads, restart, late cloud refusal and epoch stop (transport mocked)' },

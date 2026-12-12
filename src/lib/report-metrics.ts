@@ -504,7 +504,7 @@ export function salesGrowthPercent(current: number, previous: number): number | 
 export type PaymentKind = 'cash' | 'digital' | 'debt';
 export function invoicePaymentKind(inv: { paymentType?: string; paymentMethod?: string }): PaymentKind {
   if (inv.paymentType === 'debt') return 'debt';
-  if (inv.paymentMethod === 'digital') return 'digital';
+  if (['digital', 'card', 'network'].includes(inv.paymentMethod || '') || ['card', 'network', 'digital'].includes(inv.paymentType || '')) return 'digital';
   return 'cash';
 }
 
@@ -758,4 +758,45 @@ export function returnsReportRows(
     rows.push({ id: r.invoiceNumber, day, saleDay: inv ? dayOf(inv.createdAt) : '-', customer: inv?.customerName || 'عميل نقدي', cashier: inv?.cashierName || '-', amount: round8m(num(r.amountUsd)), partial: true });
   }
   return rows.sort((a, b) => b.day.localeCompare(a.day));
+}
+
+/** Estimated liquid capital inputs. Cash received can differ from credit applied (FX and transfers). */
+export function cashCollections(
+  debts: Array<{id: string; invoiceId: string; totalPaid: number; isCashDebt?: boolean; isCancelled?: boolean}>,
+  invoices: Array<{id: string; paymentMethod?: string; paymentType?: string; status?: string; paidAtSale?: number; debtPaid?: number}>,
+  details: Array<{debtId: string; cash: number; settled: number; down: boolean}> = [],
+) {
+  const sales = new Map(invoices.map(i => [i.id, i]));
+  const seen = new Set<string>();
+  const receipts = new Map<string, typeof details>();
+  for (const p of details) {
+    const rows = receipts.get(p.debtId) || [];
+    rows.push(p);
+    receipts.set(p.debtId, rows);
+  }
+  let total = 0;
+  for (const d of debts) {
+    const inv = d.isCashDebt ? undefined : sales.get(d.invoiceId);
+    if (inv) seen.add(inv.id);
+    if (d.isCancelled || inv?.status === 'cancelled' || inv?.status === 'refunded' || !d.totalPaid) continue;
+    const rows = receipts.get(d.id) || [];
+    const digital = inv?.paymentMethod === 'digital';
+    const settled = rows.reduce((s,p) => s + p.settled, 0);
+    const cash = rows.reduce((s,p) => s + (digital && p.down ? 0 : p.cash), 0);
+    // Older debts can have an opening payment without a ledger row.
+    const opening = digital && !rows.some(p => p.down) ? inv.paidAtSale || 0 : 0;
+    total += settled > d.totalPaid + 1e-8 ? 0 : cash + Math.max(0, d.totalPaid - settled - opening);
+  }
+  for (const i of invoices) {
+    if (i.paymentType !== 'debt' || seen.has(i.id) || i.status === 'cancelled' || i.status === 'refunded') continue;
+    total += Math.max(0, (i.debtPaid || 0) - (i.paymentMethod === 'digital' ? i.paidAtSale || 0 : 0));
+  }
+  return round8m(total);
+}
+
+export function cashPurchasePaid(pi: {status: string; payment_method?: string; amount_paid?: number; actual_grand_total?: number | null; expected_grand_total?: number; notes?: string | null}) {
+  if (pi.status !== 'finalized' || ['digital','transfer','card','bank'].includes(pi.payment_method || '')) return 0;
+  if (pi.amount_paid != null) return Math.max(0, Number(pi.amount_paid) || 0);
+  if (['credit','debt'].includes(pi.payment_method || '') || (!pi.payment_method && /آجل|دين/.test(pi.notes || ''))) return 0;
+  return Number(pi.actual_grand_total ?? pi.expected_grand_total) || 0;
 }

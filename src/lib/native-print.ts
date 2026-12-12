@@ -149,6 +149,7 @@ export interface PrintableInvoice {
   exchangeRate?: number;
   exchange_rate?: number;
   totalUSD?: number;
+  paymentMethod?: string;
   paymentType: 'cash' | 'debt' | 'split';
   notes?: string;
 }
@@ -416,7 +417,7 @@ export function generateReceiptHTML(invoice: PrintableInvoice): string {
 
       <div style="text-align: center; margin-top: 8px;">
         <span class="payment-badge ${invoice.paymentType === 'cash' ? 'cash' : 'debt'}">
-          ${invoice.paymentType === 'cash' ? '💵 نقدي' : '📋 آجل'}
+          ${invoice.paymentType === 'split' ? 'مركب' : invoice.paymentType === 'debt' ? '📋 آجل' : invoice.paymentMethod === 'digital' ? 'رقمي' : '💵 نقدي'}
         </span>
       </div>
     </div>
@@ -640,7 +641,7 @@ export function invoiceToReceiptLines(invoice: PrintableInvoice): ReceiptLine[] 
   });
 
   // 6. Payment & Footer
-  const paymentText = invoice.paymentType === 'debt' ? 'آجل (ذمة)' : invoice.paymentType === 'split' ? 'مركب' : 'نقداً';
+  const paymentText = invoice.paymentType === 'debt' ? 'آجل (ذمة)' : invoice.paymentType === 'split' ? 'مركب' : invoice.paymentMethod === 'digital' ? 'رقمي' : 'نقداً';
   lines.push({ text: `طريقة الدفع: ${paymentText}`, align: 'right' });
 
   if (printSettings.footer) {

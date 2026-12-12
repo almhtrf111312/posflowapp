@@ -71,7 +71,7 @@ import {
 } from '@/lib/cloud/customers-cloud';
 import { loadInvoicesCloud, Invoice } from '@/lib/cloud/invoices-cloud';
 import {
-  loadCustomersStatsMap,
+  loadCustomersStatsMap, customerStatementTotals, invoicePaidAmount, standaloneDebts,
   getCustomerStatsFrom,
   filterCustomerInvoices,
   remainingDebtOf,
@@ -289,9 +289,12 @@ export default function Customers() {
       const statsMap = await loadCustomersStatsMap();
       const stats = getCustomerStatsFrom(statsMap, { id: selectedCustomer.id, name: selectedCustomer.name });
       totalDebt = Math.max(totalDebt, stats.totalDebt || 0);
-    } catch { /* intentionally empty */ }
+    } catch {
+      toast.error('تعذر التحقق من رصيد العميل قبل الحذف');
+      return;
+    }
 
-    if (totalDebt > 0.001) {
+    if (totalDebt > 0) {
       toast.error(`لا يمكن حذف العميل "${selectedCustomer.name}" لوجود ذمم وديون قائمة بقيمة $${totalDebt.toFixed(2)}`);
       setShowDeleteDialog(false);
       return;
@@ -339,11 +342,11 @@ export default function Customers() {
         loadDebtsCloud().catch(() => []),
       ]);
       const matchedInvoices = filterCustomerInvoices(allInvoices, { id: customer.id, name: customer.name });
-      const matchedDebts = allDebts.filter(d =>
-        (customer.id && d.customerId === customer.id) ||
-        (d.customerName && d.customerName.trim().toLowerCase() === customer.name.trim().toLowerCase()) ||
-        (customer.phone && d.customerPhone === customer.phone)
-      );
+      const matchedDebts = allDebts.filter(d => !d.isCancelled && (
+        customer.id && d.customerId ? d.customerId === customer.id :
+          d.customerName ? d.customerName.trim().toLowerCase() === customer.name.trim().toLowerCase() :
+            Boolean(customer.phone && d.customerPhone === customer.phone)
+      ));
       setCustomerInvoices(matchedInvoices);
       setCustomerDebts(matchedDebts);
     } catch (e) {
@@ -356,34 +359,31 @@ export default function Customers() {
   const handleShareStatementImage = async () => {
     if (!selectedCustomer) return;
     const store = getStoreSettings();
-    const totalPurchases = customerInvoices.reduce((s, i) => s + i.total, 0);
-    const totalDebt = customerInvoices.reduce((s, i) => s + remainingDebtOf(i), 0) +
-      customerDebts.filter(d => d.isCashDebt).reduce((s, d) => s + d.remainingDebt, 0);
-    const totalPaid = Math.max(0, totalPurchases - totalDebt);
+    const { totalPurchases, totalDebt, totalPaid } = customerStatementTotals(customerInvoices, customerDebts);
 
     const dateLocale = language === 'ar' ? 'ar-SA' : language === 'tr' ? 'tr-TR' : language === 'fa' ? 'fa-IR' : language === 'ku' ? 'ckb-IQ' : 'en-US';
     const statementRows = [
       ...customerInvoices.map(inv => {
         const remaining = remainingDebtOf(inv);
-        const paid = Math.max(0, inv.total - remaining);
+        const paid = invoicePaidAmount(inv);
         return {
           id: inv.id,
           date: new Date(inv.createdAt).toLocaleDateString(dateLocale),
-          type: inv.paymentType === 'cash' ? 'بيع نقدي' : 'بيع آجل',
+          type: inv.status === 'written_off' ? 'دين مشطوب' : inv.paymentMethod === 'digital' && inv.paymentType === 'cash' ? 'بيع إلكتروني' : inv.paymentType === 'cash' ? 'بيع نقدي' : 'بيع آجل',
           total: inv.total,
           paid,
           remaining,
-          status: remaining <= 0 ? 'مسدد' : (paid > 0 ? 'مسدد جزئياً' : 'مستحق'),
+          status: inv.status === 'written_off' ? 'مشطوب' : remaining <= 0 ? 'مسدد' : (paid > 0 ? 'مسدد جزئياً' : 'مستحق'),
         };
       }),
-      ...customerDebts.filter(d => d.isCashDebt).map(d => ({
+      ...standaloneDebts(customerInvoices, customerDebts).map(d => ({
         id: d.invoiceId,
         date: new Date(d.createdAt).toLocaleDateString(dateLocale),
-        type: 'دين نقدي (سلفة)',
+        type: d.isCashDebt ? 'دين نقدي (سلفة)' : 'رصيد فاتورة غير محملة',
         total: d.totalDebt,
         paid: d.totalPaid,
-        remaining: d.remainingDebt,
-        status: d.remainingDebt <= 0 ? 'مسدد' : (d.totalPaid > 0 ? 'مسدد جزئياً' : 'مستحق'),
+        remaining: d.isWrittenOff ? 0 : d.remainingDebt,
+        status: d.isWrittenOff ? 'مشطوب' : d.remainingDebt <= 0 ? 'مسدد' : (d.totalPaid > 0 ? 'مسدد جزئياً' : 'مستحق'),
       }))
     ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
@@ -802,10 +802,7 @@ export default function Customers() {
 
               {/* ✅ إحصائيات حية محسوبة من الفواتير والديون */}
               {(() => {
-                const totalPurchases = customerInvoices.reduce((s, i) => s + i.total, 0);
-                const totalDebt = customerInvoices.reduce((s, i) => s + remainingDebtOf(i), 0) +
-                  customerDebts.filter(d => d.isCashDebt).reduce((s, d) => s + d.remainingDebt, 0);
-                const totalPaid = Math.max(0, totalPurchases - totalDebt);
+                const { totalPurchases, totalDebt, totalPaid } = customerStatementTotals(customerInvoices, customerDebts);
 
                 return (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -848,28 +845,28 @@ export default function Customers() {
                   const statementItems = [
                     ...customerInvoices.map(inv => {
                       const remaining = remainingDebtOf(inv);
-                      const paid = Math.max(0, inv.total - remaining);
+                      const paid = invoicePaidAmount(inv);
                       return {
                         id: inv.id,
                         date: inv.createdAt,
-                        type: inv.paymentType === 'cash' ? 'بيع نقدي' : 'بيع آجل',
+                        type: inv.status === 'written_off' ? 'دين مشطوب' : inv.paymentMethod === 'digital' && inv.paymentType === 'cash' ? 'بيع إلكتروني' : inv.paymentType === 'cash' ? 'بيع نقدي' : 'بيع آجل',
                         paymentType: inv.paymentType,
                         total: inv.total,
                         paid,
                         remaining,
-                        status: remaining <= 0 ? 'fully_paid' : (paid > 0 ? 'partially_paid' : 'due'),
+                        status: inv.status === 'written_off' ? 'مشطوب' : remaining <= 0 ? 'fully_paid' : (paid > 0 ? 'partially_paid' : 'due'),
                         items: inv.items || [],
                       };
                     }),
-                    ...customerDebts.filter(d => d.isCashDebt).map(d => ({
+                    ...standaloneDebts(customerInvoices, customerDebts).map(d => ({
                       id: d.invoiceId,
                       date: d.createdAt,
-                      type: 'سلفة نقدية',
+                      type: !d.isCashDebt ? 'رصيد فاتورة غير محملة' : d.isWrittenOff ? 'سلفة مشطوبة' : 'سلفة نقدية',
                       paymentType: 'cash_debt',
                       total: d.totalDebt,
                       paid: d.totalPaid,
-                      remaining: d.remainingDebt,
-                      status: d.remainingDebt <= 0 ? 'fully_paid' : (d.totalPaid > 0 ? 'partially_paid' : 'due'),
+                      remaining: d.isWrittenOff ? 0 : d.remainingDebt,
+                      status: d.isWrittenOff ? 'مشطوب' : d.remainingDebt <= 0 ? 'fully_paid' : (d.totalPaid > 0 ? 'partially_paid' : 'due'),
                     }))
                   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 

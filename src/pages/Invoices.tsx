@@ -1,3 +1,4 @@
+import { invoicePaymentKind } from '@/lib/report-metrics';
 import { isSyncPendingSubscription, SYNC_PENDING_SUBSCRIPTION_SHORT } from '@/lib/subscription-lock';
 import { capsuleOuter, capsuleOuterScroll, capsuleItem, capsuleActive, capsuleIdle } from '@/components/ui/SegmentedCapsule';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
@@ -690,11 +691,7 @@ export default function Invoices() {
     }
 
     if (filterPayment !== 'all') {
-      if (filterPayment === 'card') {
-        result = result.filter(inv => (inv.paymentType as string) === 'card' || (inv.paymentType as string) === 'network' || (inv as typeof inv & { paymentMethod?: string }).paymentMethod === 'card');
-      } else {
-        result = result.filter(inv => inv.paymentType === filterPayment);
-      }
+      result = result.filter(inv => invoicePaymentKind(inv) === (filterPayment === 'card' ? 'digital' : filterPayment));
     }
 
     // Date filtering (Quick filters + Custom date picker)
@@ -1346,6 +1343,12 @@ export default function Invoices() {
       const debtsList = await loadDebtsCloud();
       let targetDebt = debtsList.find(d => d.invoiceId === invoice.id || d.id === invoice.id);
 
+      if (!targetDebt && invoice.pending_sync) {
+        toast.dismiss('loading-debt-dialog');
+        toast.error('انتظر مزامنة الفاتورة قبل التسديد');
+        return;
+      }
+
       // الدين غير موجود في القائمة المحلية: نسأل الخادم أولاً، فدالة البيع تُنشئ دين الفاتورة الآجلة.
       // كان إنشاء دين جديد هنا مباشرة يسجّل الدين مرتين على العميل.
       if (!targetDebt && invoice.paymentType === 'debt') {
@@ -1497,7 +1500,7 @@ export default function Invoices() {
             paymentMethod: 'cash',
             totalDebt: latest.totalDebt,
             remainingBefore: remainingNow,
-            remainingAfter: Math.max(0, Math.round((remainingNow - finalPaymentUSD) * 100) / 100),
+            remainingAfter: updatedDebt?.remainingDebt,
           }
         );
       }
@@ -1519,7 +1522,7 @@ export default function Invoices() {
       setPaymentAmountInput('');
       showSmartToast({
         type: 'debt_sale',
-        title: 'تم تسجيل دفعة الدين بنجاح',
+        title: updatedDebt?.pending_sync ? 'حُفظت الدفعة محلياً بانتظار المزامنة' : 'تم تسجيل دفعة الدين بنجاح',
         subtitle: debtCustSnapshot ? `العميل: ${debtCustSnapshot}` : undefined,
         primaryLabel: 'المبلغ المدفوع',
         primaryValue: `${paidAmountSnapshot} ${paymentCurrency}`,
@@ -1605,6 +1608,7 @@ export default function Invoices() {
         currencyName: printFinancials.name,
         currency: printFinancials.code,
         paymentType: invoice.paymentType,
+        paymentMethod: invoicePaymentKind(invoice) === 'digital' ? 'digital' : invoice.paymentMethod,
         notes: (invoice as typeof invoice & { notes?: string }).notes,
       };
       printInvoice(invoiceData);
@@ -1791,7 +1795,7 @@ export default function Invoices() {
             <div><strong>العميل:</strong> <span>${escapeHtml(invoice.customerName)}</span></div>
             ${invoice.customerPhone ? `<div><strong>الهاتف:</strong> <span>${escapeHtml(invoice.customerPhone)}</span></div>` : ''}
             <div><strong>النوع:</strong> <span>${invoice.type === 'sale' ? 'مبيعات' : 'صيانة'}</span></div>
-            <div><strong>الدفع:</strong> <span>${invoice.paymentType === 'cash' ? 'نقدي' : 'آجل'}</span></div>
+            <div><strong>الدفع:</strong> <span>${invoicePaymentKind(invoice) === 'digital' ? 'رقمي' : invoice.paymentType === 'cash' ? 'نقدي' : 'آجل'}</span></div>
           </div>
           <table>
             <thead>
@@ -1874,6 +1878,7 @@ export default function Invoices() {
         exchangeRate: rate,
         totalUSD: invoice.total,
         paymentType: invoice.paymentType,
+        paymentMethod: invoicePaymentKind(invoice) === 'digital' ? 'digital' : invoice.paymentMethod,
         downPayment: invoice.debtPaid ? invoice.debtPaid * rate : undefined,
         paidInCurrencies: invoice.debtPaid ? await import('@/lib/cloud/debts-cloud').then(m => m.loadInvoicePaymentCurrencies(invoice.id)).catch(() => []) : undefined,
         debtRemaining: ((invoice.debtRemaining !== undefined && invoice.debtRemaining !== null) ? invoice.debtRemaining : (invoice.paymentType === 'debt' ? invoice.total : 0)) * rate,
@@ -1948,6 +1953,7 @@ export default function Invoices() {
         exchangeRate: rate,
         totalUSD: invoice.total,
         paymentType: invoice.paymentType,
+        paymentMethod: invoicePaymentKind(invoice) === 'digital' ? 'digital' : invoice.paymentMethod,
         // Same paid/remaining lines as «مشاركة نص الفاتورة» (agent test I3).
         downPayment: invoice.debtPaid ? invoice.debtPaid * rate : undefined,
         paidInCurrencies: invoice.debtPaid ? await import('@/lib/cloud/debts-cloud').then(m => m.loadInvoicePaymentCurrencies(invoice.id)).catch(() => []) : undefined,
@@ -2274,7 +2280,9 @@ export default function Invoices() {
                       <span className="font-bold text-foreground text-xs truncate max-w-full" title={invoice.customerName}>{displayCustomerName(invoice.customerName)}</span>
                       
                       {/* طريقة الدفع */}
-                      {invoice.paymentType === 'cash' ? (
+                      {invoicePaymentKind(invoice) === 'digital' ? (
+                        <Badge variant="outline">{t('pos.payDigital' as never)}</Badge>
+                      ) : invoice.paymentType === 'cash' ? (
                         <Badge variant="outline" className="bg-success/15 text-success border-success/30">
                           {t('invoices.cash') || 'نقدي'}
                         </Badge>
@@ -2289,6 +2297,8 @@ export default function Invoices() {
 
                       {/* حالة الدفع للديون فقط (لا تظهر للفواتير النقدية لمنع التكرار) */}
                       {invoice.paymentType === 'debt' && (
+                        invoice.status === 'written_off' ? <Badge variant="outline">مشطوب</Badge> :
+                        invoice.status === 'refunded' || invoice.status === 'cancelled' ? null :
                         invoice.status === 'paid' ? (
                           <Badge className="bg-success text-success-foreground border-success/30">
                             {t('invoices.paid') || 'تم السداد'}
@@ -2465,7 +2475,7 @@ export default function Invoices() {
                   <span className="text-muted-foreground">{t('invoices.payment')}:</span>
                   <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
                     <Badge variant={selectedInvoice.paymentType === 'cash' ? 'default' : 'destructive'}>
-                      {selectedInvoice.paymentType === 'cash' ? t('invoices.cash') : t('invoices.credit')}
+                      {invoicePaymentKind(selectedInvoice) === 'digital' ? t('pos.payDigital' as never) : selectedInvoice.paymentType === 'cash' ? t('invoices.cash') : t('invoices.credit')}
                     </Badge>
                     {tableBadge(selectedInvoice)}
                   </div>
@@ -2831,7 +2841,7 @@ export default function Invoices() {
               </div>
               {invoiceToRefund && (
                 <Badge variant={invoiceToRefund.paymentType === 'cash' ? 'default' : 'destructive'}>
-                  {invoiceToRefund.paymentType === 'cash' ? t('invoices.cash') : t('invoices.debtCredit')}
+                  {invoicePaymentKind(invoiceToRefund) === 'digital' ? t('pos.payDigital' as never) : invoiceToRefund.paymentType === 'cash' ? t('invoices.cash') : t('invoices.debtCredit')}
                 </Badge>
               )}
             </DialogTitle>

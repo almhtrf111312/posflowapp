@@ -1,10 +1,12 @@
 /**
  * Customer Stats - Single Source of Truth
  * =======================================
- * كل أرقام العميل (عدد الفواتير، المشتريات، الديون) تُحسب من الفواتير النشطة فقط.
+ * كل أرقام العميل (عدد الفواتير، المشتريات، الديون) تُحسب من الفواتير النشطة والسلف النقدية.
  * الفواتير المستردة أو الملغاة لا تُحتسب إطلاقاً.
  */
 
+import type { Debt } from './debts-cloud';
+import { round8 } from '../money-engine';
 import { loadInvoicesCloud, Invoice } from './invoices-cloud';
 
 export interface CustomerStats {
@@ -27,54 +29,73 @@ export const isActiveInvoice = (invoice: Invoice): boolean =>
 /** الرصيد المتبقي على فاتورة بيع مؤجل (0 للنقدي أو المسدّد) */
 export const remainingDebtOf = (invoice: Invoice): number => {
   if (invoice.paymentType !== 'debt') return 0;
-  if (invoice.status === 'paid') return 0;
+  if (!isActiveInvoice(invoice) || invoice.status === 'paid' || invoice.status === 'written_off') return 0;
   return typeof invoice.debtRemaining === 'number'
     ? Math.max(0, invoice.debtRemaining)
-    : (Number(invoice.total) || 0);
+    : Math.max(0, round8(invoice.total - (invoice.debtPaid || 0)));
 };
 
 export const normalizeCustomerKey = (name?: string | null): string =>
   (name || '').trim().toLowerCase();
 
-const accumulate = (map: Map<string, CustomerStats>, key: string, invoice: Invoice) => {
-  if (!key) return;
-  const current = map.get(key) || { ...EMPTY_CUSTOMER_STATS };
-  current.invoiceCount += 1;
-  current.totalPurchases = Math.round((current.totalPurchases + (Number(invoice.total) || 0)) * 100) / 100;
-  current.totalDebt = Math.round((current.totalDebt + remainingDebtOf(invoice)) * 100) / 100;
-  map.set(key, current);
-};
+export function invoicePaidAmount(inv: Invoice) {
+  if (!isActiveInvoice(inv)) return 0;
+  if (inv.status === 'written_off') return inv.debtPaid || 0;
+  return Math.max(0, round8(inv.total - remainingDebtOf(inv)));
+}
 
-/**
- * يبني خريطة إحصاءات مفهرسة بمعرّف العميل وباسمه المُطبَّع معاً،
- * حتى تعمل المطابقة مع الفواتير القديمة غير المربوطة بمعرّف.
- */
-export function buildCustomersStatsMap(invoices: Invoice[]): Map<string, CustomerStats> {
-  const byId = new Map<string, CustomerStats>();
-  const byName = new Map<string, CustomerStats>();
+// The local invoice window can be shorter than the life of an outstanding debt.
+export function standaloneDebts(invoices: Invoice[], debts: Debt[]) {
+  const loaded = new Set(invoices.map(i => i.id));
+  return debts.filter(d => !d.isCancelled && (d.isCashDebt ||
+    (!loaded.has(d.invoiceId) && !d.isWrittenOff && d.remainingDebt > 0)));
+}
 
-  for (const invoice of invoices) {
-    if (!isActiveInvoice(invoice)) continue;
-    if (invoice.customerId) accumulate(byId, invoice.customerId, invoice);
-    accumulate(byName, normalizeCustomerKey(invoice.customerName), invoice);
-  }
+export function customerStatementTotals(invoices: Invoice[], debts: Debt[]) {
+  const active = invoices.filter(isActiveInvoice);
+  const loans = standaloneDebts(invoices, debts);
+  return {
+    totalPurchases: round8(active.reduce((sum,i) => sum + i.total, 0)),
+    totalPaid: round8(active.reduce((sum,i) => sum + invoicePaidAmount(i), 0)
+      + loans.reduce((sum,d) => sum + d.totalPaid, 0)),
+    totalDebt: round8(active.reduce((sum,i) => sum + remainingDebtOf(i), 0)
+      + loans.reduce((sum,d) => sum + (d.isWrittenOff ? 0 : d.remainingDebt), 0)),
+  };
+}
 
-  // الاسم لا يُدمج مع المعرّف لتفادي العدّ المزدوج — المعرّف له الأولوية عند القراءة
-  const merged = new Map<string, CustomerStats>();
-  byName.forEach((value, key) => merged.set(`name:${key}`, value));
-  byId.forEach((value, key) => merged.set(`id:${key}`, value));
-  return merged;
+export function buildCustomersStatsMap(invoices: Invoice[], debts: Debt[] = []): Map<string, CustomerStats> {
+  const map = new Map<string, CustomerStats>();
+  const add = (row: Invoice | Debt, purchases: number, debt: number, count: number) => {
+    const name = normalizeCustomerKey(row.customerName);
+    // Keep unlinked legacy rows separate from other customers sharing this name.
+    const keys = [row.customerId ? 'id:' + row.customerId : name && 'legacy:' + name, name && 'name:' + name];
+    for (const key of keys) {
+      if (!key) continue;
+      const stats = map.get(key) || { ...EMPTY_CUSTOMER_STATS };
+      stats.invoiceCount += count;
+      stats.totalPurchases = round8(stats.totalPurchases + purchases);
+      stats.totalDebt = round8(stats.totalDebt + debt);
+      map.set(key, stats);
+    }
+  };
+  for (const inv of invoices) if (isActiveInvoice(inv)) add(inv, inv.total, remainingDebtOf(inv), 1);
+  for (const d of standaloneDebts(invoices, debts)) if (!d.isWrittenOff) add(d, 0, d.remainingDebt, 0);
+  return map;
 }
 
 export function getCustomerStatsFrom(
   map: Map<string, CustomerStats>,
   customer: { id?: string | null; name?: string | null }
 ): CustomerStats {
-  if (customer.id) {
-    const byId = map.get(`id:${customer.id}`);
-    if (byId) return byId;
-  }
-  return map.get(`name:${normalizeCustomerKey(customer.name)}`) || { ...EMPTY_CUSTOMER_STATS };
+  const name = normalizeCustomerKey(customer.name);
+  if (!customer.id) return map.get('name:' + name) || { ...EMPTY_CUSTOMER_STATS };
+  const linked = map.get('id:' + customer.id) || EMPTY_CUSTOMER_STATS;
+  const legacy = map.get('legacy:' + name) || EMPTY_CUSTOMER_STATS;
+  return {
+    invoiceCount: linked.invoiceCount + legacy.invoiceCount,
+    totalPurchases: round8(linked.totalPurchases + legacy.totalPurchases),
+    totalDebt: round8(linked.totalDebt + legacy.totalDebt),
+  };
 }
 
 /** فواتير عميل واحد النشطة — مطابقة بالمعرّف مع رجوع للاسم */
@@ -92,6 +113,7 @@ export function filterCustomerInvoices(
 
 /** يحمّل الفواتير ويبني الخريطة (يستفيد من كاش الفواتير) */
 export async function loadCustomersStatsMap(): Promise<Map<string, CustomerStats>> {
-  const invoices = await loadInvoicesCloud();
-  return buildCustomersStatsMap(invoices);
+  const { loadDebtsCloud } = await import('./debts-cloud');
+  const [invoices, debts] = await Promise.all([loadInvoicesCloud(), loadDebtsCloud()]);
+  return buildCustomersStatsMap(invoices, debts);
 }

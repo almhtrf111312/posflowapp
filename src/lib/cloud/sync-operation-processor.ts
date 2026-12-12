@@ -183,8 +183,21 @@ export async function processGenericQueuedOperation(operation: QueuedOperation):
           throw new Error('دفعة نقدية مؤجلة بلا وردية أصلية. يلزم مطابقتها قبل ترحيلها.');
         }
       }
+      let debtId = String(data.debtId);
+      // A sale created offline has a provisional invoice number, not a server debt UUID.
+      if (data.saleOperationId) {
+        const owner = await getOwnerIdForInsert();
+        if (!owner) throw new Error('تعذر التحقق من مالك الدين');
+        const sale = await sb.from('invoices').select('invoice_number').eq('user_id', owner)
+          .eq('operation_id', String(data.saleOperationId)).maybeSingle();
+        if (sale.error || !sale.data?.invoice_number) throw new Error(sale.error?.message || 'فاتورة الدين بانتظار المزامنة');
+        const debt = await sb.from('debts').select('id').eq('user_id', owner)
+          .eq('invoice_id', sale.data.invoice_number).eq('is_cash_debt', false).maybeSingle();
+        if (debt.error || !debt.data?.id) throw new Error(debt.error?.message || 'تعذر مطابقة الدين مع فاتورة البيع');
+        debtId = debt.data.id;
+      }
       const { error } = await sb.rpc('record_debt_payment_atomic', withOccurredAt({
-        _debt_id: String(data.debtId),
+        _debt_id: debtId,
         _amount: Number(data.amount),
         _operation_id: String(data.operationId),
         _shift_id: replayShiftId,

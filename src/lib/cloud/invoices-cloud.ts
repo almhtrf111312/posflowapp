@@ -1,7 +1,9 @@
 import { isLocalDataMode } from '@/hooks/use-network-status';
 import { realizedProfitToDate } from '../profit-engine';
 import { storedTaxMode } from '../sale-discount';
-import { getPendingOperations, addToQueue } from '../sync-queue';
+import { queuedOccurredAt } from '../occurred-at';
+import { projectedCollection } from '../debt-settlement';
+import { loadQueue, addToQueue } from '../sync-queue';
 // Cloud Invoices Store - Supabase-backed invoices management
 import {
   fetchFromSupabase,
@@ -16,12 +18,13 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
 
 /** One line of a queued sale bundle, as the offline replay reads it. */
-type QueuedItem = { id?: string; name?: string; price?: unknown; quantity?: unknown; total?: unknown; costPrice?: unknown; profit?: unknown; category?: string };
+type QueuedItem = { unit?: string; conversionFactor?: number; id?: string; name?: string; price?: unknown; quantity?: unknown; total?: unknown; costPrice?: unknown; profit?: unknown; category?: string };
 /** A queued sale bundle, as the offline replay reads it (text fields are text; numeric fields go through Number()). */
 type QueuedBundle = {
   type?: string; customerId?: string; customerName?: string; customerPhone?: string;
   currency?: string; currencySymbol?: string; exchangeRate?: unknown; totalInCurrency?: unknown;
   subtotal?: unknown; discount?: unknown; discountPercentage?: unknown; taxRate?: unknown; taxAmount?: unknown; total?: unknown;
+  paymentMethod?: string; taxMode?: 'inclusive' | 'exclusive'; saleAt?: string;
   restaurantTableLabel?: string;
   profit?: unknown; cogs?: unknown; downPayment?: unknown; paymentType?: string; status?: string; notes?: string;
   cashierId?: string; cashierName?: string; invoiceNumber?: string; items?: QueuedItem[];
@@ -186,7 +189,8 @@ function toInvoice(cloud: CloudInvoice): Invoice {
   const total = Number(cloud.total) || 0;
   const totalInCurrency = isForeign ? roundForCurrency(fromUsd(total, rawCurrency, exchangeRate), rawCurrency) : total;
   const subtotalInCurrency = isForeign ? roundForCurrency(fromUsd(subtotal, rawCurrency, exchangeRate), rawCurrency) : subtotal;
-  const debtRemaining = Number(cloud.debt_remaining) || 0;
+  const debtRemaining = cloud.payment_type !== 'debt' || ['paid','refunded','cancelled','written_off'].includes(cloud.status)
+    ? 0 : Math.max(0, round8(Number(cloud.debt_remaining ?? total - Number(cloud.debt_paid || 0))));
   const debtRemainingInCurrency = isForeign ? roundForCurrency(fromUsd(debtRemaining, rawCurrency, exchangeRate), rawCurrency) : debtRemaining;
 
   return {
@@ -551,9 +555,9 @@ const fetchInvoicesFromCloud = async (userId: string): Promise<Invoice[]> => {
       const localInvoices = loadInvoicesFromLocalCache();
       if (localInvoices && localInvoices.length > 0) {
         console.log('[InvoicesCloud] ⚠️ Cloud returned empty, using local cache');
-        invoicesCache = mergeSyncQueueInvoices(localInvoices);
+        invoicesCache = localInvoices;
         cacheTimestamp = Date.now();
-        return invoicesCache;
+        return mergeSyncQueueInvoices(localInvoices);
       }
     }
 
@@ -634,8 +638,8 @@ const fetchInvoicesFromCloud = async (userId: string): Promise<Invoice[]> => {
       : invoicesWithItems;
 
     // دمج العمليات المعلقة في طابور المزامنة لمنع اختفاء الفواتير غير المرفوعة
-    const mergedWithQueue = mergeSyncQueueInvoices(allInvoices);
-    invoicesCache = mergedWithQueue;
+    // Persist only confirmed balances. Reapply the queue at read time.
+    invoicesCache = allInvoices;
     cacheTimestamp = Date.now();
 
     // Save to local cache for offline access
@@ -643,7 +647,7 @@ const fetchInvoicesFromCloud = async (userId: string): Promise<Invoice[]> => {
       saveInvoicesToLocalCache(invoicesCache);
     }
 
-    return invoicesCache;
+    return mergeSyncQueueInvoices(invoicesCache);
   } catch (error) {
     console.error('[InvoicesCloud] Cloud fetch failed:', error);
     const localInvoices = loadInvoicesFromLocalCache();
@@ -1258,7 +1262,7 @@ export const getInvoiceByIdCloud = async (id: string): Promise<Invoice | null> =
 export const getInvoiceStatsCloud = async () => {
   const invoices = await loadInvoicesCloud();
   // ✅ Exclude refunded invoices from stats
-  const activeInvoices = invoices.filter(inv => inv.status !== 'refunded');
+  const activeInvoices = invoices.filter(inv => inv.status !== 'refunded' && inv.status !== 'cancelled');
   const today = new Date().toDateString();
   const todayInvoices = activeInvoices.filter(inv =>
     new Date(inv.createdAt).toDateString() === today
@@ -1307,7 +1311,7 @@ export const updateInvoiceByNumberCloud = async (
 
 function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
   try {
-    const pending = getPendingOperations();
+    const pending = loadQueue().filter(op => op.status === 'processing' || op.status === 'pending' || (op.status === 'failed' && op.retryCount < op.maxRetries));
     const persistedSymbols = (() => {
       try {
         const s = localStorage.getItem('posflow_settings_v1');
@@ -1348,7 +1352,7 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
           total: Number(it.total) || (Number(it.price) || 0) * (Number(it.quantity) || 1),
           costPrice: Number(it.costPrice) || 0,
           profit: typeof it.profit === 'number' ? it.profit : ((Number(it.price) || 0) - (Number(it.costPrice) || 0)) * (Number(it.quantity) || 1),
-          category: it.category || 'عام',
+          category: it.category || 'عام', unit: it.unit, conversionFactor: it.conversionFactor,
         }));
 
         const discount = Number(bundle.discount) || 0;
@@ -1360,7 +1364,17 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
 
         const invId = bundle.invoiceNumber || data?.invoiceNumber || data?.operationId || data?.localId || op.id;
 
+        const credit = op.type === 'debt_sale_bundle' || bundle.paymentType === 'debt';
+        const total = Number(bundle.total) || 0;
+        const paid = credit ? round8(Math.min(total, Math.max(0, Number(bundle.downPayment) || 0))) : 0;
+        const remaining = credit ? Math.max(0, round8(total - paid)) : 0;
+        const time = bundle.saleAt || queuedOccurredAt(op) || new Date().toISOString();
+        const original = (usd: number) => rawCurr === 'USD' ? usd : roundForCurrency(fromUsd(usd, rawCurr, exRate), rawCurr);
         queueInvoices.push({
+          operationId: opKey,
+          paymentMethod: bundle.paymentMethod,
+          taxMode: bundle.taxMode,
+          currencyCode: rawCurr,
           id: invId,
           restaurantTableLabel: bundle.restaurantTableLabel,
           type: (bundle.type as InvoiceType) || 'sale',
@@ -1369,13 +1383,13 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
           customerPhone: bundle.customerPhone || undefined,
           items,
           subtotal: Number(bundle.subtotal) || 0,
-          subtotalInCurrency: Number(bundle.totalInCurrency) || Number(bundle.subtotal) || 0,
+          subtotalInCurrency: original(Number(bundle.subtotal) || 0),
           discount,
           discountPercentage: Number(bundle.discountPercentage) || 0,
           taxRate: Number(bundle.taxRate) || 0,
           taxAmount: Number(bundle.taxAmount) || 0,
           total: Number(bundle.total) || 0,
-          totalInCurrency: Number(bundle.totalInCurrency) || Number(bundle.total) || 0,
+          totalInCurrency: original(total),
           currency: rawCurr,
           currencySymbol: sym,
           exchangeRate: exRate,
@@ -1384,22 +1398,33 @@ function mergeSyncQueueInvoices(invoices: Invoice[]): Invoice[] {
           // A credit sale with a down payment is still a 'debt' sale (the server stores it that way, with debt_paid = the down payment),
           // so an unsynced one must be classified like a synced one in reports ('split' is only a receipt label in the POS).
           paymentType: (op.type === 'debt_sale_bundle' ? 'debt' : (bundle.paymentType || 'cash')) as PaymentType,
-          status: op.type === 'debt_sale_bundle' ? ((Number(bundle.downPayment) || 0) >= (Number(bundle.total) || 0) ? 'paid' : 'pending') : (bundle.status as InvoiceStatus || 'paid'),
+          status: credit ? (remaining > 0 ? 'pending' : 'paid') : (bundle.status as InvoiceStatus || 'paid'),
           serviceDescription: bundle.notes || undefined,
-          createdAt: op.timestamp || op.createdAt || new Date().toISOString(),
-          updatedAt: op.timestamp || op.createdAt || new Date().toISOString(),
+          createdAt: time, updatedAt: time,
           pending_sync: true,
           sync_failed: isFailed,
           cashierId: bundle.cashierId,
           cashierName: bundle.cashierName,
-          debtPaid: Number(bundle.downPayment) || 0,
-          debtRemaining: op.type === 'maintenance_invoice' && bundle.paymentType !== 'debt' ? 0 : (Number(bundle.total) || 0) - (Number(bundle.downPayment) || 0)
+          debtPaid: paid, paidAtSale: credit ? paid : undefined,
+          debtRemaining: remaining, debtRemainingInCurrency: original(remaining),
         });
       }
     }
     const existingIds = new Set(invoices.map(i => i.id));
-    const uniqueQueue = queueInvoices.filter(qi => !existingIds.has(qi.id));
-    return [...uniqueQueue, ...invoices];
+    const operations = new Set(invoices.map(i => i.operationId).filter(Boolean));
+    const uniqueQueue = queueInvoices.filter(qi => !existingIds.has(qi.id) && !operations.has(qi.operationId));
+    const payments = pending.filter(op => op.type === 'debt_payment');
+    if (!payments.length) return [...uniqueQueue, ...invoices];
+    return [...uniqueQueue, ...invoices].map(inv => {
+      if (inv.paymentType !== 'debt' || inv.status !== 'pending') return inv;
+      const result = projectedCollection(payments, { invoiceId: inv.id, saleOperationId: inv.operationId,
+        totalDebt: inv.total, totalPaid: inv.debtPaid ?? 0 });
+      if (!result) return inv;
+      const remaining = result.remainingDebt;
+      return { ...inv, pending_sync: true, debtRemaining: remaining, debtPaid: result.totalPaid,
+        status: remaining === 0 ? 'paid' as const : 'pending' as const,
+        debtRemainingInCurrency: inv.currency === 'USD' ? remaining : roundForCurrency(fromUsd(remaining, inv.currency, inv.exchangeRate), inv.currency) };
+    });
   } catch {
     return invoices;
   }

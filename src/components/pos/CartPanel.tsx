@@ -375,6 +375,7 @@ export function CartPanel({
     selectedCurrency: Currency;
     taxAmount: number;
     effectiveTaxRate: number;
+    paymentMethod?: string;
     paymentType?: 'cash' | 'debt' | 'split';
     downPayment?: number;
     debtRemaining?: number;
@@ -529,6 +530,7 @@ export function CartPanel({
     const snap = createCurrencySnapshot(selectedCurrency.code, selectedCurrency.rate || activeRate);
     const symbolToUse = customCurrencySymbol || snap.currency_symbol;
     setLastSale({
+      paymentMethod: payMethod,
       cart: [...cartData],
       customerName: custName,
       totalInCurrency,
@@ -912,6 +914,7 @@ export function CartPanel({
 
       const restaurantTableLabel = cartSnapshot.find((i) => i.restaurantTableLabel)?.restaurantTableLabel?.trim() || null;
 
+      const saleAt = deviceNowIso();
       const offlineCashInvoice: Invoice = {
         id: invoiceNumber,
         type: 'sale',
@@ -948,10 +951,11 @@ export function CartPanel({
         profit: discountedProfit,
         partsCost: totalCOGS,
         paymentType: 'cash',
+        paymentMethod: payMethod,
         status: 'paid',
         pending_sync: true,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: saleAt,
+        updatedAt: saleAt,
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
         warehouseId: stockWarehouseId,
@@ -974,7 +978,7 @@ export function CartPanel({
         exchangeRate: cashSnap.exchange_rate,
         paymentType: 'cash',
         cashierName: profile?.full_name || user?.email || undefined,
-        createdAt: new Date().toISOString(),
+        createdAt: saleAt,
         items: localItems.map(i => ({
           productId: i.id,
           productName: i.name,
@@ -1012,7 +1016,7 @@ export function CartPanel({
           restaurantTableLabel: restaurantTableLabel || undefined,
           paymentMethod: payMethod,
           drawerShiftId,
-          saleAt: deviceNowIso(), // D-57: corrected device time
+          saleAt, // D-57: corrected device time
           items: localItems.map(i => ({ ...i, profit: lineDiscountedProfit(i) })),
           subtotal,
           discount: effectiveDiscountAmount,
@@ -1106,6 +1110,7 @@ export function CartPanel({
         },
         taxAmount,
         effectiveTaxRate,
+        paymentMethod: payMethod,
         paymentType: 'cash' as const,
         downPayment: 0,
         debtRemaining: 0,
@@ -1387,7 +1392,9 @@ export function CartPanel({
       const debtTableLabel = cartSnapshot.find((i) => i.restaurantTableLabel)?.restaurantTableLabel?.trim() || null;
 
       // ✅ إضافة فاتورة الدين للطابور فوراً (محلياً - 0ms)
+      const saleAt = deviceNowIso();
       const bundle = {
+        saleAt,
         invoiceNumber,
         customerId: resolvedCustomerId,
         customerName: customerNameSnapshot,
@@ -1455,10 +1462,11 @@ export function CartPanel({
           total: i.total,
           costPrice: i.costPrice,
           profit: i.profit,
-          category: i.category,
+          category: i.category, unit: i.unit, conversionFactor: i.conversionFactor,
         })),
         subtotal,
-        subtotalInCurrency: exactDebtTotalInCurr,
+        taxMode: bundle.taxMode,
+        subtotalInCurrency: roundForCurr(fromUsd(subtotal, debtSnap.currency_code, debtSnap.exchange_rate), debtSnap.currency_code),
         discount: discountAmount,
         discountPercentage: discountType === 'percent' ? discount : 0,
         taxRate: effectiveTaxRate,
@@ -1473,12 +1481,14 @@ export function CartPanel({
         profit: discountedProfit,
         partsCost: totalCOGS,
         paymentType: 'debt',
+        paymentMethod: payMethod, paidAtSale: downPaymentSnapshot,
         status: downPaymentSnapshot >= totalSnapshot ? 'paid' : 'pending',
         pending_sync: true,
         debtPaid: downPaymentSnapshot,
-        debtRemaining: totalSnapshot - downPaymentSnapshot,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        debtRemaining: debtRemainingSnapshot,
+        debtRemainingInCurrency: roundForCurr(fromUsd(debtRemainingSnapshot, debtSnap.currency_code, debtSnap.exchange_rate), debtSnap.currency_code),
+        createdAt: saleAt,
+        updatedAt: saleAt,
         cashierId: user?.id,
         cashierName: profile?.full_name || user?.email || undefined,
         warehouseId: stockWarehouseId,
@@ -1501,7 +1511,7 @@ export function CartPanel({
         exchangeRate: debtSnap.exchange_rate,
         paymentType: downPaymentSnapshot > 0 ? 'split' : 'debt',
         cashierName: profile?.full_name || user?.email || undefined,
-        createdAt: new Date().toISOString(),
+        createdAt: saleAt,
         items: localItems.map(i => ({
           productId: i.id,
           productName: i.name,
@@ -1622,6 +1632,7 @@ export function CartPanel({
         selectedCurrency,
         taxAmount,
         effectiveTaxRate,
+        paymentMethod: payMethod,
         paymentType: (downPaymentSnapshot > 0 ? 'split' : 'debt') as 'split' | 'debt',
         downPayment: downPaymentSnapshot,
         debtRemaining: debtRemainingSnapshot,
@@ -1826,6 +1837,7 @@ export function CartPanel({
         currencySymbol: printCurrency.symbol || '$',
         currencyName: printCurrency.name,
         currency: printCurrency.code,
+        paymentMethod: data?.paymentMethod,
         paymentType: data?.paymentType === 'split' ? 'split' : data?.paymentType === 'debt' ? 'debt' : 'cash',
       };
       printInvoice(invoiceData);
@@ -1981,6 +1993,7 @@ export function CartPanel({
       currency: shareCurrency.code,
       exchangeRate: shareCurrency.rate,
       totalUSD: round8(data.subtotal - data.discountAmount + data.taxAmount),
+      paymentMethod: data.paymentMethod,
       paymentType: sharePaymentType,
       downPayment: shareDownPayment,
       debtRemaining: shareDebtRemaining,

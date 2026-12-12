@@ -258,6 +258,7 @@ export interface InvoiceShareData {
   currency?: string;
   exchangeRate?: number;
   totalUSD?: number;
+  paymentMethod?: string;
   paymentType: 'cash' | 'debt' | 'split' | string;
   downPayment?: number;
   paidInCurrencies?: string[];
@@ -306,9 +307,9 @@ export function generateInvoiceShareText(data: InvoiceShareData): string {
     : `🔧 ${serviceDescription || 'خدمة صيانة'}`;
 
   const paymentLabel = paymentType === 'cash' 
-    ? '💵 نقدي' 
+    ? (data.paymentMethod === 'digital' ? 'رقمي' : '💵 نقدي')
     : (paymentType === 'split' || (downPayment && downPayment > 0))
-      ? '📋 آجل مع دفعة نقدية'
+      ? '📋 آجل مع دفعة'
       : '📋 آجل (دين)';
 
   return `────────────────
@@ -329,7 +330,7 @@ ${itemsList}
 ────────────────
 ${items.length > 1 ? `📊 المجموع الفرعي: ${formatInvoiceAmount(subtotal)}\n` : ''}${discount && discount > 0 ? `✂️ الخصم: -${formatInvoiceAmount(discount)}\n` : ''}${data.taxAmount && data.taxAmount > 0 ? `🧾 الضريبة${data.taxRate ? ` (${data.taxRate}%)` : ''}: ${formatInvoiceAmount(data.taxAmount)}\n` : ''}💰 الإجمالي: ${formatInvoiceAmount(total)}${data.currency && data.currency !== 'USD' && data.totalUSD ? ` (المعادل: ${formatMoney(data.totalUSD, 'USD', 2)})` : ''}
 💳 طريقة الدفع: ${paymentLabel}
-${(paymentType === 'split' || paymentType === 'debt' || (downPayment && downPayment > 0)) ? (downPayment && downPayment > 0 ? `💵 ${paymentType === 'debt' ? 'المدفوع' : 'المدفوع نقداً'}: ${formatInvoiceAmount(downPayment)}${paidInCurrencies && paidInCurrencies.length > 0 ? ` (دُفع بـ ${paidInCurrencies.join('، ')})` : ''}\n📋 المتبقي كدين: ${formatInvoiceAmount(debtRemaining !== undefined && debtRemaining !== null ? debtRemaining : (total - downPayment))}\n` : `📋 مستحق كدين: ${formatInvoiceAmount(debtRemaining !== undefined && debtRemaining !== null ? debtRemaining : total)}\n`) : ''}
+${(paymentType === 'split' || paymentType === 'debt' || (downPayment && downPayment > 0)) ? (downPayment && downPayment > 0 ? `💵 ${'المدفوع'}: ${formatInvoiceAmount(downPayment)}${paidInCurrencies && paidInCurrencies.length > 0 ? ` (دُفع بـ ${paidInCurrencies.join('، ')})` : ''}\n📋 المتبقي كدين: ${formatInvoiceAmount(debtRemaining !== undefined && debtRemaining !== null ? debtRemaining : (total - downPayment))}\n` : `📋 مستحق كدين: ${formatInvoiceAmount(debtRemaining !== undefined && debtRemaining !== null ? debtRemaining : total)}\n`) : ''}
 
 ────────────────
 ${storePhone ? `📞 للتواصل: ${storePhone}` : ''}
@@ -371,6 +372,7 @@ export async function shareInvoice(data: InvoiceShareData): Promise<boolean> {
       exchangeRate: data.exchangeRate,
       totalUSD: data.totalUSD,
       paymentType: data.paymentType,
+      paymentMethod: data.paymentMethod,
       downPayment: data.downPayment,
       paidInCurrencies: data.paidInCurrencies,
       debtRemaining: data.debtRemaining,

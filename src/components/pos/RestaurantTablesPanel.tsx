@@ -52,32 +52,31 @@ import {
   orderTotal,
   payExtraCartLines,
   payExtras,
+  parseRestaurantAmount as parseAmount,
   tableBoard,
   type PayExtraKind,
   type RestaurantState,
   type RestaurantSubmitResult,
   type WaiterTips,
 } from '@/lib/restaurant-orders';
-import { fromUsd, round8, toUsd } from '@/lib/money-engine';
+import { getCurrencyDef, fromUsd, round8, toUsd } from '@/lib/money-engine';
 import { getActiveStoreCurrency } from '@/lib/currencies';
 import type { PosTableTarget } from '@/lib/restaurant-pos-draft';
 
 const EMPTY: RestaurantState = { tables: [], orders: [], items: [] };
 const SERVICE_PCT_KEY = 'posflow_restaurant_service_pct';
-const readServicePct = () => {
+function serviceSettings(key: string) {
   try {
-    const v = Number(localStorage.getItem(SERVICE_PCT_KEY));
-    return Number.isFinite(v) && v > 0 && v <= 100 ? v : 0;
+    const saved = key ? localStorage.getItem(key) : null;
+    const value = Number(saved ?? localStorage.getItem(SERVICE_PCT_KEY) ?? 0);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+      return { servicePct: saved === null ? 0 : value, needsServiceReview: saved === null && value > 0, suggested: value };
+    }
   } catch {
-    return 0;
+    // Refuse to assume that service is free when the setting cannot be read.
   }
-};
-const parseAmount = (v: string): number | null => {
-  const t = v.trim().replace(',', '.');
-  if (!t) return 0;
-  const n = Number(t);
-  return Number.isFinite(n) && n >= 0 ? n : null;
-};
+  return { servicePct: 0, needsServiceReview: true, suggested: 0 };
+}
 
 function minutesSince(iso: string | null | undefined): number | null {
   const t = iso ? Date.parse(iso) : NaN;
@@ -113,11 +112,13 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
   const { language, isRTL } = useLanguage();
   const isEn = language === 'en';
   const tx = useCallback((ar: string, en: string) => (isEn ? en : ar), [isEn]);
-  const { isOwner } = useUserRole();
+  const { isOwner, ownerId: storeOwner } = useUserRole();
   const { profile } = useAuth();
   const myName = profile?.full_name || null;
 
-  const [servicePct, setServicePct] = useState(readServicePct);
+  const serviceKey = storeOwner ? SERVICE_PCT_KEY + '_' + storeOwner : '';
+  const [, refreshService] = useState(0);
+  const { servicePct, needsServiceReview, suggested } = serviceSettings(serviceKey);
   const [serviceDialog, setServiceDialog] = useState<string | null>(null);
   const [driversOpen, setDriversOpen] = useState(false);
   const [tipPeriod, setTipPeriod] = useState<'today' | 'week' | 'month' | null>(null);
@@ -222,7 +223,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
   const money = useCallback(
     (usd: number) => {
       const converted = fromUsd(usd, payCurrency.code, payCurrency.rate);
-      const decimals = payCurrency.rate >= 100 ? 0 : 2;
+      const decimals = getCurrencyDef(payCurrency.code).decimals;
       return formatCurrency(converted, payCurrency.symbol, decimals, payCurrency.code, payCurrency.name);
     },
     [payCurrency.code, payCurrency.rate, payCurrency.symbol, payCurrency.name]
@@ -299,12 +300,13 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
       return;
     }
     try {
-      if (n > 0) localStorage.setItem(SERVICE_PCT_KEY, String(n));
-      else localStorage.removeItem(SERVICE_PCT_KEY);
+      if (!serviceKey) throw new Error('Store unavailable');
+      localStorage.setItem(serviceKey, String(n));
     } catch {
-      /* ignore */
+      showSmartToast({ type: 'error', title: tx('تعذّر حفظ نسبة الخدمة', 'Could not save the service charge') } as never);
+      return;
     }
-    setServicePct(n > 0 ? n : 0);
+    refreshService(v => v + 1);
     setServiceDialog(null);
   };
 
@@ -384,7 +386,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
   const payOrder = payDialog ? view.orders.find((o) => o.id === payDialog.orderId) || null : null;
   const paySubtotal = payDialog ? orderTotal(view, payDialog.orderId) : 0;
   const payCalc = (() => {
-    if (!payDialog || !payOrder) return null;
+    if (!payDialog || !payOrder || needsServiceReview || payOrder.status !== 'open' || payOrder.tableId !== openTableId || paySubtotal <= 0) return null;
     const tip = parseAmount(payDialog.tip);
     if (tip === null) return null;
     try {
@@ -393,7 +395,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
         subtotalUsd: paySubtotal,
         servicePct,
         deliveryFeeUsd: 0,
-        tipUsd: toUsd(tip, payCurrency.code),
+        tipUsd: toUsd(tip, payCurrency.code, payCurrency.rate),
       });
       return { extras, totalUsd: round8(extras.reduce((t, e) => t + e.amountUsd, paySubtotal)) };
     } catch {
@@ -406,7 +408,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
 
   const confirmPay = async () => {
     const d = payDialog;
-    if (!d || !payOrder || !payCalc) return;
+    if (!d || !payOrder || !payCalc || !isOwner || !storeOwner || payOrder.status !== 'open' || payOrder.tableId !== openTableId || paySubtotal <= 0) return;
     if (products.length === 0) {
       showSmartToast({ type: 'error', title: tx('الأصناف لم تُحمّل بعد', 'Items are not loaded yet') } as never);
       return;
@@ -436,10 +438,15 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
       return;
     }
     const out = orderCartLines(view, d.orderId, new Set(current.map((p) => p.id)));
+    if (out.missing.length || !out.lines.length) {
+      showSmartToast({ type: 'error', title: tx('تعذّر القبض، راجع الأصناف الناقصة', 'Cannot pay an incomplete order'), description: out.missing.join('، ') } as never);
+      return;
+    }
     const ownerId = await getOwnerIdForInsert().catch(() => null);
+    if (!ownerId || ownerId !== storeOwner) return;
     try {
       await lockLanOrder(d.orderId, true, view);
-      requestRestaurantPay({ orderId: d.orderId, label: d.label, lines: [...out.lines, ...extra.lines], missing: out.missing }, ownerId);
+      requestRestaurantPay({ orderId: d.orderId, label: d.label, tableLabel: d.label, lines: [...out.lines, ...extra.lines], missing: out.missing }, ownerId);
     } catch (e) {
       await lockLanOrder(d.orderId, false).catch(() => {});
       const pending = ownerId ? getPendingOrderPay(d.orderId, ownerId) : null;
@@ -515,7 +522,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
               <HandCoins className="w-4 h-4 me-1" />
               {tx('البقشيش', 'Tips')}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setServiceDialog(servicePct > 0 ? String(servicePct) : '')}>
+            <Button size="sm" variant="outline" onClick={() => setServiceDialog(needsServiceReview ? String(suggested) : servicePct > 0 ? String(servicePct) : '')}>
               <Percent className="w-4 h-4 me-1" />
               {servicePct > 0 ? `${servicePct}%` : tx('الخدمة', 'Service')}
             </Button>
@@ -607,18 +614,25 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
                     : 'border-emerald-500/50 bg-emerald-50/50 dark:bg-emerald-950/20'
                 )}
               >
-                <button type="button" aria-label={tx(`طلب طاولة ${card.table.name}`, `Order for table ${card.table.name}`)}
+                <button type="button" aria-label={card.busy ? tx(`إدارة طلب طاولة ${card.table.name}`, `Manage order for table ${card.table.name}`) : tx(`طلب طاولة ${card.table.name}`, `Order for table ${card.table.name}`)}
                   className="absolute inset-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                  onClick={() => onOpenOrderInPos({
-                    tableId: card.table.id, tableName: card.table.name, orderId: card.openOrders[0]?.id ?? null,
-                  })}
+                  onClick={() => {
+                    if (card.busy) {
+                      setOpenTableId(card.table.id);
+                      setActiveOrderId(card.openOrders[0]?.id ?? null);
+                    } else {
+                      onOpenOrderInPos({
+                        tableId: card.table.id, tableName: card.table.name, orderId: null,
+                      });
+                    }
+                  }}
                 />
                 <div className="flex items-center justify-between gap-1">
                   <div className="min-w-0">
                       <div className="font-bold text-sm break-words">{card.table.name}</div>
                       <div className="text-xs text-muted-foreground">{seats ? tx(`الكراسي: ${seats}`, `Seats: ${seats}`) : tx('عدد الكراسي غير محدد', 'Seats not set')}</div>
                   </div>
-                  {(isOwner || card.busy) && (
+                  {isOwner && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                         <Button variant="ghost" size="icon" className="relative z-10 size-11 shrink-0" aria-label={tx('خيارات الطاولة', 'Table options')}>
@@ -626,13 +640,6 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent onClick={(e) => e.stopPropagation()}>
-                        {card.busy && <DropdownMenuItem onClick={() => {
-                          setOpenTableId(card.table.id);
-                          setActiveOrderId(card.openOrders[0]?.id ?? null);
-                        }}>
-                          <UtensilsCrossed className="w-4 h-4 me-2" />
-                          {tx('إدارة الطلب', 'Manage order')}
-                        </DropdownMenuItem>}
                         {isOwner && <>
                         <DropdownMenuItem onClick={() => setTableDialog({ mode: 'rename', id: card.table.id, name: card.table.name, seats: seats?.toString() ?? '' })}>
                           <Pencil className="w-4 h-4 me-2" />
@@ -738,7 +745,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-destructive"
-                            disabled={busy}
+                            disabled={busy || isActiveOrderLocked}
                             onClick={() => act(() => runRestaurantOp({ kind: 'item_cancel', id: it.id, orderId: it.orderId }))}
                           >
                             <X className="w-4 h-4" />
@@ -761,61 +768,90 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
 
             </div>
           </DialogBody>
-          <DialogFooter className="flex-wrap gap-2">
-            {openCard && <Button
-              className="min-h-11"
-              disabled={busy || isActiveOrderLocked}
-              onClick={() => onOpenOrderInPos({
-                tableId: openCard.table.id, tableName: openCard.table.name, orderId: activeOrder?.id ?? null,
-              })}
-            >
-              <Plus className="size-4 me-1" aria-hidden />
-              {tx('إضافة من نقطة البيع', 'Add from POS')}
-            </Button>}
-            {activeOrder && (
-              <>
-                {isOwner && (
-                  <>
-                    <Button
-                      disabled={busy || orderTotal(view, activeOrder.id) <= 0}
-                      onClick={() => {
-                        const idx = tableOrders.findIndex((o) => o.id === activeOrder.id);
-                        const label = `${openCard?.table.name ?? ''}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
-                        setPayDialog({ orderId: activeOrder.id, label, tip: '' });
-                      }}
-                    >
-                      <CreditCard className="w-4 h-4 me-1" />
-                      {tx('قبض على نقطة البيع', 'Pay at POS')}
-                    </Button>
-                    <Button variant="outline" disabled={busy || activeItems.every((i) => i.status !== 'active')} onClick={() => void handlePrintActiveOrder()}>
-                      <Printer className="w-4 h-4 me-1" />
-                      {tx('طباعة الطلب', 'Print ticket')}
-                    </Button>
-                    {isActiveOrderLocked && (
-                      <Button variant="outline" disabled={busy} onClick={() => void handleUnlockActiveOrder()}>
-                        <Unlock className="w-4 h-4 me-1" />
-                        {tx('فك الحجز', 'Unlock')}
-                      </Button>
-                    )}
-                  </>
-                )}
-                <Button variant="outline" disabled={busy || board.length < 2} onClick={() => setMoveOrderId(activeOrder.id)}>
-                  <ArrowLeftRight className="w-4 h-4 me-1" />
-                  {tx('نقل لطاولة أخرى', 'Move table')}
-                </Button>
-                <Button
-                  variant="destructive"
-                  disabled={busy}
+          <DialogFooter className="pt-2">
+            <div className="grid grid-cols-2 gap-2.5 w-full">
+              {activeOrder && isOwner && (
+                <button
+                  type="button"
+                  disabled={busy || !serviceKey || orderTotal(view, activeOrder.id) <= 0}
+                  onClick={() => {
+                    if (needsServiceReview) {
+                      setServiceDialog(String(suggested));
+                      return;
+                    }
+                    const idx = tableOrders.findIndex((o) => o.id === activeOrder.id);
+                    const rawName = (openCard?.table.name ?? '').trim();
+                    const baseLabel = /^(طاولة|table\b)/i.test(rawName) ? rawName : tx(`طاولة ${rawName}`, `Table ${rawName}`);
+                    const label = `${baseLabel}${tableOrders.length > 1 ? ` (${idx + 1})` : ''}`;
+                    setPayDialog({ orderId: activeOrder.id, label, tip: '' });
+                  }}
+                  className="col-span-2 min-h-[3.5rem] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-2 px-4 py-2.5 text-base font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  <CreditCard className="w-5 h-5" />
+                  <span>{tx('قبض', 'Pay')}</span>
+                </button>
+              )}
+              {openCard && (
+                <button
+                  type="button"
+                  disabled={busy || isActiveOrderLocked}
+                  onClick={() => onOpenOrderInPos({
+                    tableId: openCard.table.id, tableName: openCard.table.name, orderId: activeOrder?.id ?? null,
+                  })}
+                  className="min-h-[3.75rem] rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-700 dark:border-orange-800 dark:bg-orange-950/40 dark:hover:bg-orange-950/60 dark:text-orange-300 flex flex-col items-center justify-center gap-1 px-3 py-2 text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  <Plus className="w-5 h-5" aria-hidden />
+                  <span>{tx('إضافة أصناف', 'Add items')}</span>
+                </button>
+              )}
+              {activeOrder && isOwner && (
+                <button
+                  type="button"
+                  disabled={busy || activeItems.every((i) => i.status !== 'active')}
+                  onClick={() => void handlePrintActiveOrder()}
+                  className="min-h-[3.75rem] rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:hover:bg-sky-950/60 dark:text-sky-300 flex flex-col items-center justify-center gap-1 px-3 py-2 text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  <Printer className="w-5 h-5" />
+                  <span>{tx('طباعة الطلب', 'Print ticket')}</span>
+                </button>
+              )}
+              {activeOrder && (
+                <button
+                  type="button"
+                  disabled={busy || isActiveOrderLocked || board.length < 2}
+                  onClick={() => setMoveOrderId(activeOrder.id)}
+                  className="min-h-[3.75rem] rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:hover:bg-amber-950/60 dark:text-amber-300 flex flex-col items-center justify-center gap-1 px-3 py-2 text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  <ArrowLeftRight className="w-5 h-5" />
+                  <span>{tx('نقل لطاولة', 'Move table')}</span>
+                </button>
+              )}
+              {activeOrder && (
+                <button
+                  type="button"
+                  disabled={busy || isActiveOrderLocked}
                   onClick={() => {
                     setCancelReason('');
                     setConfirmCancelOrder(activeOrder.id);
                   }}
+                  className="min-h-[3.75rem] rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:hover:bg-red-950/60 dark:text-red-300 flex flex-col items-center justify-center gap-1 px-3 py-2 text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
                 >
-                  <Ban className="w-4 h-4 me-1" />
-                  {tx('إلغاء الطلب', 'Cancel order')}
-                </Button>
-              </>
-            )}
+                  <Ban className="w-5 h-5" />
+                  <span>{tx('إلغاء الطلب', 'Cancel order')}</span>
+                </button>
+              )}
+              {activeOrder && isOwner && isActiveOrderLocked && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUnlockActiveOrder()}
+                  className="col-span-2 min-h-[3.25rem] rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 px-3 py-2 text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>{tx('فك الحجز', 'Unlock')}</span>
+                </button>
+              )}
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -982,6 +1018,7 @@ export function RestaurantTablesPanel({ onPayInPos, onOpenOrderInPos }: Restaura
         <DialogContent className="max-w-xs">
           <DialogHeader><DialogTitle>{tx('نسبة رسوم الخدمة للطاولات', 'Table service charge %')}</DialogTitle></DialogHeader>
           <DialogBody>
+            {needsServiceReview && <p>{tx('أكد نسبة الخدمة لهذا المتجر قبل القبض. أدخل 0 لإيقافها.', 'Confirm the service charge for this store before payment. Enter 0 to disable.')}</p>}
             <Input dir="ltr" inputMode="decimal" value={serviceDialog ?? ''} onChange={(e) => setServiceDialog(e.target.value)} placeholder="0 - 100" />
           </DialogBody>
           <DialogFooter>

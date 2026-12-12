@@ -31,12 +31,13 @@ import {
   orderTotal,
   payExtraCartLines,
   payExtras,
+  parseRestaurantAmount,
   type PayExtraKind,
   type RestaurantOrder,
   type RestaurantState,
 } from '@/lib/restaurant-orders';
 import { printRestaurantOrderTicket } from '@/lib/restaurant-ticket-print';
-import { fromUsd, round8, toUsd } from '@/lib/money-engine';
+import { getCurrencyDef, fromUsd, round8, toUsd } from '@/lib/money-engine';
 import { getActiveStoreCurrency } from '@/lib/currencies';
 
 export interface DeliveryCartLine {
@@ -70,7 +71,7 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
   const { language, isRTL } = useLanguage();
   const isEn = language === 'en';
   const tx = useCallback((ar: string, en: string) => (isEn ? en : ar), [isEn]);
-  const { isOwner } = useUserRole();
+  const { isOwner, ownerId } = useUserRole();
   const { profile } = useAuth();
   const myName = profile?.full_name || null;
 
@@ -102,7 +103,7 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
   const money = useCallback(
     (usd: number) => {
       const converted = fromUsd(usd, activeCurrency.code, activeCurrency.rate);
-      const decimals = activeCurrency.rate >= 100 ? 0 : 2;
+      const decimals = getCurrencyDef(activeCurrency.code).decimals;
       return formatCurrency(converted, activeCurrency.symbol, decimals, activeCurrency.code, activeCurrency.name);
     },
     [activeCurrency.code, activeCurrency.rate, activeCurrency.symbol, activeCurrency.name]
@@ -309,12 +310,16 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
     k === 'service' ? tx('رسوم خدمة', 'Service charge') : k === 'delivery' ? tx('أجرة توصيل', 'Delivery fee') : tx('بقشيش', 'Tip');
 
   const handleLoadDeliveryForPayment = async () => {
-    if (!payTarget) return;
+    if (!payTarget || !isOwner || !ownerId || busy) return;
+    const fee = parseRestaurantAmount(deliveryFeeInput);
+    if (fee === null) {
+      showSmartToast({ type: 'error', title: tx('أجرة التوصيل غير صالحة', 'Invalid delivery fee') } as never);
+      return;
+    }
     setBusy(true);
+    let locked = false;
     try {
       let products = await loadProductsCloud();
-      const feeRaw = Number(deliveryFeeInput.trim().replace(',', '.') || '0');
-      const fee = Number.isFinite(feeRaw) && feeRaw > 0 ? feeRaw : 0;
       const extras = payExtras({
         orderType: 'delivery',
         subtotalUsd: orderTotal(view, payTarget.id),
@@ -338,8 +343,13 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
         return;
       }
       const out = orderCartLines(view, payTarget.id, new Set(products.map((p) => p.id)));
+      if (out.missing.length || !out.lines.length) {
+        showSmartToast({ type: 'error', title: tx('تعذّر القبض، راجع الأصناف الناقصة', 'Cannot pay an incomplete order'), description: out.missing.join('، ') } as never);
+        return;
+      }
       try {
         await lockLanOrder(payTarget.id, true, view);
+        locked = true;
       } catch (e) {
         showSmartToast({ type: 'warning', title: String((e as Error).message) } as never);
         void reload();
@@ -351,11 +361,12 @@ export function RestaurantDeliveryButton({ cart, selectedCurrency, defaultCustom
         label,
         lines: [...out.lines, ...extraLines.lines],
         missing: out.missing,
-      });
+      }, ownerId);
       setPayTarget(null);
       setDeliveryFeeInput('');
       setOpen(false);
     } catch (e) {
+      if (locked) await lockLanOrder(payTarget.id, false).catch(() => {});
       showSmartToast({ type: 'error', title: tx('تعذر تحميل الطلب للقبض', 'Failed to load delivery'), description: String((e as Error)?.message || e) } as never);
     } finally {
       setBusy(false);

@@ -315,6 +315,14 @@ export type PayExtraKind = 'service' | 'delivery' | 'tip';
 export const RESTAURANT_SYSTEM_BARCODES: Record<PayExtraKind, string> = {
   service: 'POSFLOW-RESTAURANT-SERVICE', delivery: 'POSFLOW-RESTAURANT-DELIVERY', tip: 'POSFLOW-RESTAURANT-TIP',
 };
+export const parseRestaurantAmount = (v: string): number | null => {
+  const t = v.trim().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[,٫]/, '.');
+  if (!t) return 0;
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
 export interface PayExtrasInput { orderType: OrderType; subtotalUsd: number; servicePct: number; deliveryFeeUsd?: number; tipUsd?: number }
 
 /**
@@ -323,7 +331,8 @@ export interface PayExtrasInput { orderType: OrderType; subtotalUsd: number; ser
  * only; tip = R-10a: typed amount, any order. A negative amount or a percentage outside 0..100 is refused.
  */
 export function payExtras(i: PayExtrasInput): { kind: PayExtraKind; amountUsd: number }[] {
-  const pct = Number(i.servicePct) || 0, fee = Number(i.deliveryFeeUsd) || 0, tip = Number(i.tipUsd) || 0, sub = Number(i.subtotalUsd) || 0;
+  const { servicePct: pct, deliveryFeeUsd: fee = 0, tipUsd: tip = 0, subtotalUsd: sub } = i;
+  if (![pct, fee, tip, sub].every(Number.isFinite)) throw new Error('قيمة الطلب أو الرسوم غير صالحة');
   if (pct < 0 || pct > 100) throw new Error('نسبة الخدمة يجب أن تكون بين 0 و100');
   if (fee < 0) throw new Error('أجرة التوصيل لا تكون سالبة');
   if (tip < 0) throw new Error('البقشيش لا يكون سالباً');

@@ -37,15 +37,34 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
   const [newPhone, setNewPhone] = useState('');
   const currencies = getEnabledCurrencies();
 
-  const refresh = useCallback(async (keepId?: string) => {
-    setLoading(true);
-    const list = await loadSuppliersCloud();
-    setSuppliers(list);
-    const cur = list.find(s => s.id === (keepId ?? selected?.id)) || null;
+  const [ledgerFailed, setLedgerFailed] = useState(false);
+  const requestId = useRef(0);
+  const readLedger = useCallback(async (cur: SupplierBalance | null, request: number) => {
     setSelected(cur);
-    setLedger(cur ? await loadSupplierLedgerCloud(cur.id) : []);
-    setLoading(false);
-  }, [selected?.id]);
+    setLedger([]);
+    setLedgerFailed(false);
+    if (!cur) return;
+    try {
+      const rows = await loadSupplierLedgerCloud(cur.id);
+      if (request === requestId.current) setLedger(rows);
+    } catch (error) {
+      console.error('loadSupplierLedgerCloud', error);
+      if (request === requestId.current) setLedgerFailed(true);
+    }
+  }, []);
+
+  const refresh = useCallback(async (keepId?: string) => {
+    const request = ++requestId.current;
+    setLoading(true);
+    try {
+      const list = await loadSuppliersCloud();
+      if (request !== requestId.current) return;
+      setSuppliers(list);
+      await readLedger(list.find(s => s.id === (keepId ?? selected?.id)) || null, request);
+    } finally {
+      if (request === requestId.current) setLoading(false);
+    }
+  }, [selected?.id, readLedger]);
 
   // Refresh only when the dialog opens (not whenever the selected supplier changes)
   const refreshRef = useRef(refresh);
@@ -74,8 +93,11 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
   };
 
   const pick = async (s: SupplierBalance) => {
-    setSelected(s); setMode(null);
-    setLedger(await loadSupplierLedgerCloud(s.id));
+    const request = ++requestId.current;
+    setMode(null);
+    setLoading(true);
+    try { await readLedger(s, request); }
+    finally { if (request === requestId.current) setLoading(false); }
   };
 
   // One operation id per payment/refund, reused if the user retries after an error (F-20); renewed per new action.
@@ -155,7 +177,7 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
 
           {selected && (
             <div className="space-y-3">
-              <Button variant="ghost" size="sm" onClick={() => { setSelected(null); setMode(null); }}>
+              <Button variant="ghost" size="sm" onClick={() => { ++requestId.current; setLoading(false); setSelected(null); setMode(null); }}>
                 <ArrowLeft className="w-4 h-4 rtl:rotate-180" /> كل الموردين
               </Button>
               <div className="rounded-xl border border-border p-3 flex items-center justify-between">
@@ -209,6 +231,11 @@ export function SuppliersDialog({ open, onOpenChange, embedded = false }: { open
               )}
 
               <div className="space-y-1.5">
+                {ledgerFailed && (
+                  <Button variant="outline" size="sm" disabled={loading} onClick={() => pick(selected)}>
+                    تعذّر تحميل كشف المورد بالكامل. إعادة المحاولة
+                  </Button>
+                )}
                 {ledger.map(r => (
                   <div key={r.id} className="flex items-center justify-between text-xs rounded-lg border border-border px-3 py-2">
                     <div>

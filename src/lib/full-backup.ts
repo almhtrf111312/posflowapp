@@ -2,6 +2,7 @@
  * PosFlow — تصدير النسخة الاحتياطية وقراءة ملفاتها.
  * يحتفظ بصفوف الجداول المدرجة وصور المنتجات بصيغة يمكن مراجعتها.
  */
+import { completePages } from './complete-pages';
 import { supabase } from '@/integrations/supabase/client';
 import { loadCategoriesLocally } from '@/lib/cloud/categories-cloud';
 
@@ -52,14 +53,14 @@ type Row = Record<string, unknown>;
 // Table names are dynamic here (backup/restore walks a list), so the typed client cannot be used;
 // this describes only the query methods this file calls.
 type DbError = { message: string } | null;
-interface LooseQuery extends PromiseLike<{ data: unknown[] | null; error: DbError }> {
+interface LooseQuery extends PromiseLike<{ data: Row[] | null; count: number | null; error: DbError }> {
   in(column: string, values: string[]): LooseQuery;
   eq(column: string, value: string): LooseQuery;
   order(column: string, options: { ascending: boolean }): LooseQuery;
   range(from: number, to: number): LooseQuery;
 }
 interface LooseTable {
-  select(columns: string): LooseQuery;
+  select(columns: string, options: {count: 'exact'}): LooseQuery;
 }
 const db = supabase as unknown as { from: (t: string) => LooseTable; storage: typeof supabase.storage };
 
@@ -77,20 +78,12 @@ export interface FullBackup {
   readFailures?: string[];
 }
 
-const PAGE = 1000;
-
 async function fetchAll(table: string, apply: (q: LooseQuery) => LooseQuery): Promise<Row[]> {
-  const out: Row[] = [];
-  for (let from = 0; ; from += PAGE) {
-    let q = apply(db.from(table).select('*'));
+  return completePages<Row>((from, to) => {
+    let q = apply(db.from(table).select('*', { count: 'exact' }));
     if (!NO_ID_TABLES.has(table)) q = q.order('id', { ascending: true });
-    const { data, error } = await q.range(from, from + PAGE - 1);
-    if (error) throw new Error(`${table}: ${error.message}`);
-    const rows = (data || []) as Row[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-  return out;
+    return q.range(from, to);
+  });
 }
 
 async function fetchByParent(table: string, fk: string, ids: string[]): Promise<Row[]> {

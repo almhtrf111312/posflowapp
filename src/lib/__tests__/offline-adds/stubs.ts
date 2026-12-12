@@ -56,7 +56,7 @@ function builder(table: string) {
   let write: { kind: string; payload: unknown; options?: unknown } | null = null;
   let one = false;
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'order', 'limit', 'in', 'match']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'order', 'range', 'limit', 'in', 'match']) b[m] = () => b;
   for (const m of ['single', 'maybeSingle']) b[m] = () => { one = true; return b; };
   for (const k of ['insert', 'upsert', 'update', 'delete']) b[k] = (payload: unknown, options?: unknown) => { write = { kind: k, payload, options }; return b; };
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
@@ -65,7 +65,7 @@ function builder(table: string) {
     if (write && g.__writeError) return Promise.resolve({ data: null, error: g.__writeError }).then(res, rej); // a server rule refused the write
     const p = (write?.payload ?? {}) as Record<string, unknown>;
     const data = write ? { ...p, created_at: new Date().toISOString() } : (one ? null : []); // a single-row read finds nothing
-    return Promise.resolve({ data, error: null }).then(res, rej);
+    return Promise.resolve({ data, count: Array.isArray(data) ? data.length : null, error: null }).then(res, rej);
   };
   return b;
 }

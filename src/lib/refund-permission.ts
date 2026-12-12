@@ -43,8 +43,9 @@ export async function getOwnRefundPermission(): Promise<boolean> {
       .select('can_refund')
       .eq('user_id', userId)
       .maybeSingle();
-    if (error || !data) return readCache(userId) ?? false;
-    const allowed = data.can_refund === true;
+    // A successful lookup with no role revokes the grant. Only a failed lookup may use an offline answer.
+    if (error) return readCache(userId) ?? false;
+    const allowed = data?.can_refund === true;
     writeCache(userId, allowed);
     return allowed;
   } catch {

@@ -129,7 +129,7 @@ function toPartner(cloud: CloudPartner): Partner {
     expenseSharePercentage: cloud.expense_share_percentage ? Number(cloud.expense_share_percentage) : undefined,
     categoryShares: cloud.category_shares || [],
     accessAll: cloud.access_all,
-    sharesExpenses: true,
+    sharesExpenses: Number(cloud.expense_share_percentage) > 0,
     initialCapital: Number(cloud.initial_capital) || 0,
     currentCapital: Number(cloud.current_capital) || 0,
     capitalWithdrawals: cloud.withdrawal_history?.filter(w => w.type === 'capital') || [],
@@ -386,7 +386,7 @@ export const addPartnerCloud = async (
     phone: partnerData.phone || null,
     email: partnerData.email || null,
     share_percentage: partnerData.sharePercentage,
-    expense_share_percentage: partnerData.expenseSharePercentage || null,
+    expense_share_percentage: partnerData.sharesExpenses === false ? 0 : partnerData.expenseSharePercentage || null,
     category_shares: partnerData.categoryShares || [],
     access_all: partnerData.accessAll,
     initial_capital: partnerData.initialCapital || 0,
@@ -411,7 +411,7 @@ export const addPartnerCloud = async (
       toast.error('إضافة شريك برأس مال تحتاج اتصالاً بالإنترنت');
       return null;
     }
-    const refusal = checkPartnerSharesLocally(existingPartners, partnerData);
+    const refusal = checkPartnerSharesLocally(existingPartners, { ...partnerData, expenseSharePercentage: row.expense_share_percentage ?? 0 });
     if (refusal) { toast.error(refusal); return null; }
     addToQueue('partner_create', row as unknown as Record<string, unknown>, 10);
     const nowIso = new Date().toISOString();

@@ -502,9 +502,10 @@ export function salesGrowthPercent(current: number, previous: number): number | 
 
 /** How an invoice was paid: cash drawer, digital (paymentType cash + paymentMethod digital) or credit. */
 export type PaymentKind = 'cash' | 'digital' | 'debt';
+const isDigitalMethod = (method?: string) => ['digital', 'card', 'network'].includes(method || '');
 export function invoicePaymentKind(inv: { paymentType?: string; paymentMethod?: string }): PaymentKind {
   if (inv.paymentType === 'debt') return 'debt';
-  if (['digital', 'card', 'network'].includes(inv.paymentMethod || '') || ['card', 'network', 'digital'].includes(inv.paymentType || '')) return 'digital';
+  if (isDigitalMethod(inv.paymentMethod) || isDigitalMethod(inv.paymentType)) return 'digital';
   return 'cash';
 }
 
@@ -780,22 +781,22 @@ export function cashCollections(
     if (inv) seen.add(inv.id);
     if (d.isCancelled || inv?.status === 'cancelled' || inv?.status === 'refunded' || !d.totalPaid) continue;
     const rows = receipts.get(d.id) || [];
-    const digital = inv?.paymentMethod === 'digital';
+    const digital = isDigitalMethod(inv?.paymentMethod);
     const settled = rows.reduce((s,p) => s + p.settled, 0);
     const cash = rows.reduce((s,p) => s + (digital && p.down ? 0 : p.cash), 0);
     // Older debts can have an opening payment without a ledger row.
-    const opening = digital && !rows.some(p => p.down) ? inv.paidAtSale || 0 : 0;
+    const opening = digital && !rows.some(p => p.down) ? inv?.paidAtSale || 0 : 0;
     total += settled > d.totalPaid + 1e-8 ? 0 : cash + Math.max(0, d.totalPaid - settled - opening);
   }
   for (const i of invoices) {
     if (i.paymentType !== 'debt' || seen.has(i.id) || i.status === 'cancelled' || i.status === 'refunded') continue;
-    total += Math.max(0, (i.debtPaid || 0) - (i.paymentMethod === 'digital' ? i.paidAtSale || 0 : 0));
+    total += Math.max(0, (i.debtPaid || 0) - (isDigitalMethod(i.paymentMethod) ? i.paidAtSale || 0 : 0));
   }
   return round8m(total);
 }
 
 export function cashPurchasePaid(pi: {status: string; payment_method?: string; amount_paid?: number; actual_grand_total?: number | null; expected_grand_total?: number; notes?: string | null}) {
-  if (pi.status !== 'finalized' || ['digital','transfer','card','bank'].includes(pi.payment_method || '')) return 0;
+  if (pi.status !== 'finalized' || isDigitalMethod(pi.payment_method) || ['transfer','bank'].includes(pi.payment_method || '')) return 0;
   if (pi.amount_paid != null) return Math.max(0, Number(pi.amount_paid) || 0);
   if (['credit','debt'].includes(pi.payment_method || '') || (!pi.payment_method && /آجل|دين/.test(pi.notes || ''))) return 0;
   return Number(pi.actual_grand_total ?? pi.expected_grand_total) || 0;

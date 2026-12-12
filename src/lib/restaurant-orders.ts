@@ -312,9 +312,7 @@ export async function submitRestaurantOp(op: RestaurantOp, ownerId: string, deps
 // existing rules then post them as revenue and profit, cash into the drawer, partner shares, and reverse them on a refund.
 export type PayExtraKind = 'service' | 'delivery' | 'tip';
 /** Fixed barcodes that identify the store's system items (one each, created once by the owner). */
-export const RESTAURANT_SYSTEM_BARCODES: Record<PayExtraKind, string> = {
-  service: 'POSFLOW-RESTAURANT-SERVICE', delivery: 'POSFLOW-RESTAURANT-DELIVERY', tip: 'POSFLOW-RESTAURANT-TIP',
-};
+export { RESTAURANT_SYSTEM_BARCODES } from './restaurant-items';
 export const parseRestaurantAmount = (v: string): number | null => {
   const t = v.trim().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[,٫]/, '.');
   if (!t) return 0;

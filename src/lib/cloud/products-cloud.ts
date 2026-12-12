@@ -1,3 +1,4 @@
+import type { Database } from '@/integrations/supabase/types';
 import { isLocalDataMode, raceNetwork, NETWORK_TIMED_OUT } from '@/hooks/use-network-status';
 // Cloud Products Store - Supabase-backed products management
 import {
@@ -16,7 +17,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import { splitStockUpdate, type StockChange } from '../stock-adjust';
 import { splitPriceUpdate } from '../atomic-fields';
-import { normalizeItemKind, type ItemKind } from '../restaurant-items';
+import { restaurantFeeId, normalizeItemKind, type ItemKind } from '../restaurant-items';
 const sb = supabase;
 import {
   saveProductsToIDB,
@@ -878,8 +879,48 @@ export const validateCartProducts = async (
   };
 };
 
-// Add product to cloud
-export const addProductCloud = async (product: Omit<Product, 'id' | 'status'>): Promise<Product | null> => {
+// Look up older stores' random IDs before using the shared key. Never enqueue a
+// random replacement after a failed read, a lost response or a uniqueness race.
+export async function resolveRestaurantFee(owner: string, barcode: string, name: string): Promise<Product> {
+  const fields = { barcode, name, category: 'خدمات المطعم', itemKind: 'dish' as const, quantity: 0, salePrice: 0, costPrice: 0 };
+  const saved = productsCache ?? await loadFromLocalCache() ?? [];
+  const existing = saved.find(p =>
+    p.barcode === barcode && !isProductArchivedOrDeleted(p));
+  if (existing) return existing;
+  const id = await restaurantFeeId(owner, barcode);
+  if (isGuestDemoMode() || isLocalDataMode()) {
+    productsCache ??= saved;
+    const local = await addProductCloud(fields, id);
+    if (!local) throw new Error('تعذر تجهيز بند المطعم');
+    return local;
+  }
+  const read = async () => {
+    const {data,error} = await sb.from('products').select('*').eq('user_id',owner).eq('barcode',barcode)
+      .or('archived.is.null,archived.eq.false').order('created_at').order('id').limit(1).maybeSingle();
+    if (error) throw error;
+    return data;
+  };
+  let row = await read();
+  if (!row) {
+    const { error } = await sb.from('products').upsert(
+      { ...toCloudProduct(fields), name, id, user_id: owner } as Database['public']['Tables']['products']['Insert'],
+      { onConflict: 'id', ignoreDuplicates: true });
+    if (error && error.code !== '23505') throw error;
+    row = await read();
+  }
+  if (!row) throw new Error('تعذر التحقق من بند المطعم');
+  const result = toProduct(row as unknown as CloudProduct);
+  // The order-to-cart handoff reads the full local catalogue immediately. Invalidating
+  // here would reload the old IndexedDB snapshot and hide the newly created fee.
+  if (getCurrentUserId() !== owner) throw new Error('تغيّر حساب المتجر');
+  productsCache = [...(productsCache ?? saved).filter(p => p.id !== result.id), result];
+  cacheTimestamp = Date.now();
+  saveToLocalCache(productsCache);
+  emitEvent(EVENTS.PRODUCTS_UPDATED, null);
+  return result;
+}
+
+export const addProductCloud = async (product: Omit<Product, 'id' | 'status'>, offlineFeeId?: string): Promise<Product | null> => {
   if (isGuestDemoMode()) {
     const tempId = `demo_prod_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
     const demoProduct: Product = {
@@ -913,7 +954,7 @@ export const addProductCloud = async (product: Omit<Product, 'id' | 'status'>): 
 
   // === OFFLINE SUPPORT ===
   if (isLocalDataMode()) {
-    const tempId = generateProductUUID();
+    const tempId = offlineFeeId ?? generateProductUUID();
     const userId = getCurrentUserId() || 'offline';
     const now = new Date().toISOString();
 

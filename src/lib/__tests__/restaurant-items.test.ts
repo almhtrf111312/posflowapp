@@ -6,6 +6,13 @@ let passed = 0, failed = 0;
 const ok = (n: string, c: boolean) => { if (c) { passed++; console.log(`PASS ${n}`); } else { failed++; console.log(`FAIL ${n}`); } };
 
 const R = 'restaurant';
+for (const kind of ['SERVICE','TIP','DELIVERY']) {
+  const fee = { barcode: 'POSFLOW-RESTAURANT-' + kind, itemKind: 'dish' };
+  ok(kind + ' hidden from direct sales', !isItemSellable(fee, R));
+  ok(kind + ' hidden after changing store', !isItemSellable(fee, 'general'));
+}
+const normal = { barcode: 'POSFLOW-RESTAURANT-OTHER', name: 'بقشيش', salePrice: 0, quantity: 0, itemKind: 'dish' };
+ok('never hide by prefix, zero amount or display name', isItemSellable(normal,R));
 ok('restaurant product is counted', isItemCounted({ itemKind: 'product' }, R));
 ok('restaurant ingredient is counted', isItemCounted({ itemKind: 'ingredient' }, R));
 ok('restaurant dish is not counted', !isItemCounted({ itemKind: 'dish' }, R));
